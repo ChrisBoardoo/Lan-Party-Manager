@@ -4,6 +4,7 @@ import { ProRataResult, SettlementLine, User } from '../types'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { eventsApi, expensesApi, usersApi } from '../lib/api'
 import { apiErrorMessage } from '../lib/apiError'
 import { formatDate } from '../lib/formatDate'
@@ -124,6 +125,7 @@ export default function ProRataTable({ data, onSettlementChange }: ProRataTableP
   const { currency } = useAppConfig()
   const { user, isTreasurer } = useAuth()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [busyKey, setBusyKey] = useState<string | null>(null)
   // user id whose stay is being edited; 'new' = adding a member not in the split yet
   const [editing, setEditing] = useState<number | 'new' | null>(null)
@@ -162,8 +164,8 @@ export default function ProRataTable({ data, onSettlementChange }: ProRataTableP
     line.transfer_id != null
       ? isTreasurer || (line.recorded_by_user_id === user?.id && line.from_user_id === user?.id)
       : user?.id === line.from_user_id
-  const deleteLine = (line: SettlementLine) => {
-    if (!confirm(t('finances.transfer.deleteConfirm', { amount: money(line.amount), from: line.from_username, to: line.to_username }))) return
+  const deleteLine = async (line: SettlementLine) => {
+    if (!(await confirm({ message: t('finances.transfer.deleteConfirm', { amount: money(line.amount), from: line.from_username, to: line.to_username }), destructive: true }))) return
     run(
       `del-${line.transfer_id ?? `${line.from_user_id}-${line.to_user_id}`}`,
       () => line.transfer_id != null
@@ -173,8 +175,8 @@ export default function ProRataTable({ data, onSettlementChange }: ProRataTableP
     )
   }
 
-  const recalculate = () => {
-    if (data.event_id == null || !confirm(t('finances.transfer.recalculateConfirm'))) return
+  const recalculate = async () => {
+    if (data.event_id == null || !(await confirm(t('finances.transfer.recalculateConfirm')))) return
     const eventId = data.event_id
     run('recalculate', () => expensesApi.recalculatePlan(eventId), t('finances.transfer.planRecalculated'))
   }

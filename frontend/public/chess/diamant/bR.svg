@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Tour · Noirs · Club Diamant III</title>
+  <defs>
+    <linearGradient id="alloy" x1="0" y1="0" x2="1" y2=".8" gradientUnits="objectBoundingBox">
+      <stop stop-color="#526073"/><stop offset=".48" stop-color="#293547"/><stop offset="1" stop-color="#141e2a"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <path d="M30 31H45V41H56V29H71V41H82V31H98V54L88 65 86 92 95 104 90 109H38L33 104 42 92 40 65 30 54Z" fill="url(#alloy)" stroke="#d9d9c6" stroke-width="5.5"/>
+    <path d="M30 31H45V41H56V29H71V41H82V31H98V54L88 65 86 92 95 104 90 109H38L33 104 42 92 40 65 30 54Z" fill="url(#alloy)" stroke="#121c27" stroke-width="2.6"/>
+    <path d="M33 33H41V45H59V32H66V49H33Z" fill="#69788a"/>
+    <path d="M85 34H95V53L85 62H76L80 54Z" fill="#172331"/>
+    <path d="M33 51H95L87 61H41Z" fill="#26303b"/>
+    <path d="M43 54H85L81 57H47Z" fill="#8fdbcf"/>
+    <path d="M69 63H85L82 92 89 103H61L70 92Z" fill="#172331"/>
+    <path d="M43 64H53L52 86 45 93Z" fill="#69788a"/>
+    <path d="M44 64H84V91L80 96H48L44 91Z" fill="#17232a"/>
+    <path transform="translate(47.5 68) scale(3)" d="M5 0h1v1h-1zM3 1h5v1h-5zM2 2h7v1h-7zM1 3h3v1h-3zM7 3h3v1h-3zM1 4h3v1h-3zM5 4h1v1h-1zM7 4h3v1h-3zM1 5h9v1h-9zM1 6h1v1h-1zM3 6h2v1h-2zM6 6h2v1h-2zM9 6h1v1h-1zM0 7h1v1h-1zM3 7h1v1h-1zM7 7h1v1h-1zM10 7h1v1h-1z" fill="#8fdbcf"/>
+    <path d="M42 103H86L94 110V116L89 120H39L34 116V110Z" fill="#172331" stroke="#d9d9c6" stroke-width="5"/>
+    <path d="M42 103H86L94 110V116L89 120H39L34 116V110Z" fill="url(#alloy)" stroke="#121c27" stroke-width="2.6"/>
+    <path d="M37 111H91V115L88 117H40L37 115Z" fill="#26303b"/>
+    <path d="M55 112H73L70 115H58Z" fill="#8fdbcf"/>
+  </g>
+</svg>

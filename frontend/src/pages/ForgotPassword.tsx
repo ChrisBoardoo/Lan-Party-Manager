@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { authApi } from '../lib/api'
+import { apiErrorMessage } from '../lib/apiError'
+import { useToast } from '../contexts/ToastContext'
 import Input from '../components/ui/Input'
 import Button from '../components/ui/Button'
 import LanguageToggle from '../components/ui/LanguageToggle'
@@ -14,6 +16,7 @@ interface FormData {
 
 export default function ForgotPassword() {
   const { t } = useTranslation()
+  const { push } = useToast()
   const [submitted, setSubmitted] = useState(false)
   const {
     register,
@@ -22,7 +25,14 @@ export default function ForgotPassword() {
   } = useForm<FormData>()
 
   const onSubmit = async (data: FormData) => {
-    await authApi.forgotPassword(data.email)
+    try {
+      await authApi.forgotPassword(data.email)
+    } catch (e) {
+      // The server answers the same for every address; what fails here is
+      // the network or the rate limit, and the member has to know to retry.
+      push(apiErrorMessage(e, t), 'error')
+      return
+    }
     setSubmitted(true)
   }
 

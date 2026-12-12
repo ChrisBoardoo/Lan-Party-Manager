@@ -1,15 +1,35 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
-import { useUpcomingEvent } from '../contexts/UpcomingEventContext'
+import { useChatUnread } from '../hooks/useChatUnread'
 import { settingsApi } from '../lib/api'
+import { desktopPrimaryTabs, isDesktopMenuActive, isNavActive, menuSections, type NavItemId } from '../lib/nav'
 import ExternalLink from './ui/ExternalLink'
 import {
-  LogOut, User, DollarSign, Trophy, LayoutDashboard,
-  CalendarDays, CalendarClock, Radio, ImageIcon, Menu, X, Settings, ShieldAlert, Gift, Gamepad2, MessageCircle,
+  LogOut, DollarSign, Trophy, LayoutDashboard, LayoutGrid, ChevronDown,
+  CalendarDays, CalendarClock, Radio, ImageIcon, Settings, ShieldAlert, Gift,
+  Gamepad2, MessageCircle, Shirt, Layers, Sparkles, type LucideIcon,
 } from 'lucide-react'
+
+export const NAV_ICONS: Record<NavItemId, LucideIcon> = {
+  hub: LayoutDashboard,
+  chat: MessageCircle,
+  events: CalendarDays,
+  planning: CalendarClock,
+  finances: DollarSign,
+  prizes: Gift,
+  arena: Trophy,
+  games: Gamepad2,
+  minigames: Sparkles,
+  media: ImageIcon,
+  collection: Layers,
+  streams: Radio,
+  merch: Shirt,
+  settings: Settings,
+  audit: ShieldAlert,
+}
 
 const DiscordIcon = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
@@ -19,15 +39,31 @@ const DiscordIcon = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
 
 export default function Navbar() {
   const { user, logout } = useAuth()
-  const { treasuryEnabled, prizesEnabled, planningEnabled, streamsEnabled, gamesEnabled, lolStatsEnabled, gametimeEnabled } = useAppConfig()
-  const { chatEvent } = useUpcomingEvent()
+  const config = useAppConfig()
+  const chatUnread = useChatUnread(config.cravingChatEnabled)
   const { t } = useTranslation()
   const { pathname } = useLocation()
-  const [menuOpen, setMenuOpen] = useState(false)
   const [discordInvite, setDiscordInvite] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuContainerRef = useRef<HTMLDivElement>(null)
 
-  // Close on route change
   useEffect(() => { setMenuOpen(false) }, [pathname])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false) }
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [menuOpen])
 
   useEffect(() => {
     if (!user) return
@@ -35,60 +71,27 @@ export default function Navbar() {
   }, [user])
 
   const isAdmin = user?.role === 'admin'
+  const primaryTabs = desktopPrimaryTabs(config)
+  const allSections = menuSections(config, isAdmin)
+  const mainSections = allSections.filter((s) => s.id !== 'admin')
+  const adminSection = allSections.find((s) => s.id === 'admin')
+  const menuActive = menuOpen || isDesktopMenuActive(pathname, config, isAdmin)
+  const settingsActive = isNavActive(pathname, '/settings')
+  const profileActive = isNavActive(pathname, '/profile')
 
-  const navItems = [
-    { to: '/', label: t('nav.hub'), icon: LayoutDashboard, adminOnly: false, show: true },
-    // Temporary on purpose — only exists while a Craving Chat is actually
-    // reachable (30 days before an event through 15 days after), so it never
-    // permanently eats space in a nav that's already tight at the desktop
-    // app's default width — see md/2.features/Craving_chat_v2.md's follow-up feedback.
-    // A real page (CravingChatPage.tsx), not an anchor scroll on the Hub —
-    // the scroll version felt unsatisfying as a nav destination reachable
-    // from any page in the app.
-    { to: '/craving-chat', label: t('nav.cravingChat'), icon: MessageCircle, adminOnly: false, show: !!chatEvent },
-    { to: '/profile', label: t('nav.player'), icon: User, adminOnly: false, show: true },
-    { to: '/events', label: t('nav.lanParty'), icon: CalendarDays, adminOnly: false, show: true },
-    { to: '/finances', label: t('nav.treasury'), icon: DollarSign, adminOnly: false, show: treasuryEnabled },
-    { to: '/prizes', label: t('nav.prizes'), icon: Gift, adminOnly: false, show: prizesEnabled },
-    { to: '/planning', label: t('nav.planning'), icon: CalendarClock, adminOnly: false, show: planningEnabled },
-    { to: '/tournaments', label: t('nav.arena'), icon: Trophy, adminOnly: false, show: true },
-    { to: '/streams', label: t('nav.live'), icon: Radio, adminOnly: false, show: streamsEnabled },
-    { to: '/media', label: t('nav.media'), icon: ImageIcon, adminOnly: false, show: true },
-    { to: '/games-finder', label: t('nav.games'), icon: Gamepad2, adminOnly: false, show: gamesEnabled || lolStatsEnabled || gametimeEnabled },
-    { to: '/settings', label: t('nav.settings'), icon: Settings, adminOnly: true, show: true },
-    { to: '/audit', label: t('nav.audit'), icon: ShieldAlert, adminOnly: true, show: true },
-  ].filter((item) => item.show && (!item.adminOnly || isAdmin))
+  const unreadBadge = (id: NavItemId) =>
+    id === 'chat' && chatUnread > 0 ? (
+      <span className="font-mono text-[9px] leading-none px-1 py-0.5 bg-accent text-accent-foreground">
+        {chatUnread > 99 ? '99+' : chatUnread}
+      </span>
+    ) : null
 
   const roleLabel = (role: string) => t(`nav.role.${role}`, role)
 
   return (
-    <>
-      <nav className="sticky top-0 z-50 bg-background/95 backdrop-blur border-b border-border">
-        {/* Full-bleed, not max-w-6xl mx-auto: the logo needs to sit flush at
-            the window's true top-left corner, and — just as importantly —
-            the nav needs every available px of window width to fit Hub
-            through Disconnect without scrolling (a centered max-w-6xl column
-            was capping the flex row at 1152px even in a 1456px-wide window,
-            ~300px it didn't need to give up). EN/FR moved to the footer
-            instead of trying to also fit it here — see Footer.tsx.
-
-            No justify-between/gap on this row either: Hub needs to line up
-            with page content's own left edge (e.g. Dashboard's "// War
-            room" tagline, at `max-w-6xl mx-auto px-6`'s computed inset —
-            24px + (window - 1152px)/2 once the window is wide enough to
-            center that column), not just sit some fixed gap after the logo.
-            The logo (167px wide, brand text is identical in EN/FR) is
-            handled separately below via a calc()'d margin-left on the items
-            row: it clamps to "right after the logo" on narrower windows
-            (where the content column isn't offset far enough yet to clear
-            the logo without overlapping it) and converges to an exact match
-            with the content inset as the window widens past ~1518px — a
-            deliberate compromise, since at the desktop app's exact 1456px
-            default the content inset (176px) actually falls a few px
-            *inside* the logo's own footprint (ends at 191px), so pixel-
-            perfect equality right at that width isn't physically possible
-            without the two overlapping. Measured/verified via Playwright. */}
-        <div className="w-full px-4 sm:px-6 h-14 flex items-center">
+    <div ref={menuContainerRef} className="sticky top-0 z-50">
+      <nav className="bg-background/95 backdrop-blur border-b border-border pt-[env(safe-area-inset-top)]">
+        <div className="w-full px-4 sm:px-6 h-14 flex items-center gap-4">
           <Link to="/" className="flex items-center gap-3 flex-shrink-0">
             <span className="text-accent font-sans font-black text-lg tracking-tighter leading-none">
               {t('nav.brandTop')}
@@ -97,66 +100,119 @@ export default function Navbar() {
             <span className="font-mono-label text-[#b3b3b3] whitespace-nowrap">{t('nav.brandBottom')}</span>
           </Link>
 
-          {/* Desktop nav. min-w-0 + overflow-x-auto stay as a last-resort
-              safety net (e.g. an unusually narrow custom zoom level), not the
-              primary fix — the primary fix is fitting everything, which the
-              full-bleed width above plus icon-only labels below achieve at
-              the desktop app's 1456px default width. flex-1 makes this row
-              claim all the space the logo doesn't need, so the spacer below
-              has room to push the user block to the right edge; the
-              ml-[max(...)] is the Hub/content-alignment calc described
-              above, repeated at 2xl/3xl for the wide pages' 1440/1600px
-              columns (Hub, Médias, Arène, Lots, Collection). */}
-          <div className="hidden sm:flex items-center gap-1 min-w-0 overflow-x-auto flex-1 ml-[max(16px,calc((100vw-1152px)/2-167px))] 2xl:ml-[max(16px,calc((100vw-1440px)/2-167px))] 3xl:ml-[max(16px,calc((100vw-1600px)/2-167px))]">
-            {navItems.map(({ to, label, icon: Icon }) => {
-              const active = pathname === to
+          {/* Desktop/tablet navigation: 5 direct named shortcuts + one "Menu"
+              button opening the complete categorized feature map. With 6 items
+              total instead of 13, labels stay readable from lg (1024px) up —
+              including the 1456px desktop app window. */}
+          <div className="hidden sm:flex items-center gap-1 min-w-0 flex-1 ml-2 lg:ml-6">
+            {primaryTabs.map((tab) => {
+              const Icon = NAV_ICONS[tab.id]
+              const active = !menuOpen && isNavActive(pathname, tab.to)
+              const label = t(tab.shortLabelKey ?? tab.labelKey)
+              const fullLabel = t(tab.labelKey)
               return (
                 <Link
-                  key={to}
-                  to={to}
-                  className={`flex items-center gap-1.5 px-2 py-2 font-mono-label-nav transition-colors duration-150 ${
+                  key={tab.to}
+                  to={tab.to}
+                  className={`relative flex items-center gap-1.5 px-2.5 py-2 font-mono-label-nav transition-colors duration-150 whitespace-nowrap ${
                     active ? 'text-accent' : 'text-[#b3b3b3] hover:text-foreground'
                   }`}
-                  title={label}
+                  title={fullLabel}
+                  aria-label={fullLabel}
+                  aria-current={active ? 'page' : undefined}
                 >
                   <Icon size={16} strokeWidth={2} />
-                  <span className="hidden 3xl:inline">{label}</span>
+                  <span className="hidden lg:inline">{label}</span>
+                  {unreadBadge(tab.id)}
                 </Link>
               )
             })}
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-expanded={menuOpen}
+              aria-haspopup="dialog"
+              aria-label={t('nav.allFeatures')}
+              title={t('nav.allFeatures')}
+              className={`ml-1 flex items-center gap-1.5 px-2.5 py-1.5 border font-mono-label-nav transition-colors duration-150 whitespace-nowrap ${
+                menuActive
+                  ? 'border-accent bg-accent/10 text-accent'
+                  : 'border-border text-[#b3b3b3] hover:border-border-hover hover:text-foreground'
+              }`}
+            >
+              <LayoutGrid size={15} strokeWidth={2} />
+              <span className="hidden md:inline">{t('nav.menu')}</span>
+              <ChevronDown
+                size={13}
+                strokeWidth={2}
+                className={`transition-transform duration-150 ${menuOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
 
             <div className="flex-1" />
 
             <div className="w-px h-4 bg-border mx-2 flex-shrink-0" />
 
             {user && (
-              <div className="flex items-center gap-3 flex-shrink-0">
-                <div className="hidden xl:flex items-center gap-2 whitespace-nowrap">
+              <div className="flex items-center gap-2.5 flex-shrink-0">
+                {isAdmin && (
+                  <Link
+                    to="/settings"
+                    className={`flex items-center justify-center p-2 transition-colors duration-150 flex-shrink-0 ${
+                      settingsActive ? 'text-accent' : 'text-[#b3b3b3] hover:text-foreground'
+                    }`}
+                    title={t('nav.settings')}
+                    aria-label={t('nav.settings')}
+                    aria-current={settingsActive ? 'page' : undefined}
+                  >
+                    <Settings size={15} strokeWidth={2} />
+                  </Link>
+                )}
+
+                <Link
+                  to="/profile"
+                  className="flex items-center gap-2 whitespace-nowrap group"
+                  title={t('nav.player')}
+                  aria-current={profileActive ? 'page' : undefined}
+                >
                   {user.avatar_url ? (
                     <img
                       src={user.avatar_url}
                       alt={user.username}
-                      className="w-6 h-6 object-cover border border-border flex-shrink-0"
+                      className={`w-6 h-6 object-cover border transition-colors flex-shrink-0 ${
+                        profileActive ? 'border-accent' : 'border-border group-hover:border-accent'
+                      }`}
                     />
                   ) : (
-                    <div className="w-6 h-6 bg-muted border border-border flex items-center justify-center flex-shrink-0">
-                      <span className="text-xs font-bold text-muted-foreground">
+                    <div
+                      className={`w-6 h-6 bg-muted border flex items-center justify-center transition-colors flex-shrink-0 ${
+                        profileActive ? 'border-accent text-accent' : 'border-border text-muted-foreground group-hover:border-accent'
+                      }`}
+                    >
+                      <span className="text-xs font-bold">
                         {user.username[0].toUpperCase()}
                       </span>
                     </div>
                   )}
-                  <span className="font-mono-label-nav text-[#b3b3b3]">{user.username}</span>
+                  <span
+                    className={`hidden xl:inline font-mono-label-nav transition-colors ${
+                      profileActive ? 'text-accent' : 'text-[#b3b3b3] group-hover:text-foreground'
+                    }`}
+                  >
+                    {user.username}
+                  </span>
                   {user.role !== 'user' && (
-                    <span className="font-mono-label text-accent text-[10px] flex-shrink-0">
+                    <span className="hidden xl:inline font-mono-label text-accent text-[10px] flex-shrink-0">
                       [{roleLabel(user.role)}]
                     </span>
                   )}
-                </div>
+                </Link>
 
                 {discordInvite && (
                   <ExternalLink
                     href={discordInvite}
-                    className="hidden lg:flex items-center text-[#b3b3b3] hover:text-accent transition-colors duration-150 flex-shrink-0"
+                    className="hidden lg:flex items-center p-1.5 text-[#b3b3b3] hover:text-accent transition-colors duration-150 flex-shrink-0"
                     title={t('nav.discordInvite')}
                     aria-label={t('nav.discordInvite')}
                   >
@@ -165,8 +221,9 @@ export default function Navbar() {
                 )}
 
                 <button
+                  type="button"
                   onClick={logout}
-                  className="flex items-center gap-1.5 px-2 py-2 text-[#b3b3b3] hover:text-foreground transition-colors duration-150 flex-shrink-0"
+                  className="flex items-center gap-1.5 p-2 text-[#b3b3b3] hover:text-foreground transition-colors duration-150 flex-shrink-0"
                   title={t('nav.logout')}
                   aria-label={t('nav.logout')}
                 >
@@ -176,93 +233,109 @@ export default function Navbar() {
             )}
           </div>
 
-          {/* Mobile hamburger. ml-auto: itemsDiv is display:none below sm
-              (doesn't participate in the row), so without this the button
-              would sit right next to the logo instead of the right edge —
-              there's no justify-between on the row anymore to do that for
-              free (see comment above). */}
-          <button
-            className="sm:hidden ml-auto flex items-center justify-center p-2 text-muted-foreground hover:text-foreground transition-colors duration-150"
-            onClick={() => setMenuOpen(prev => !prev)}
-            aria-label={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
-          >
-            {menuOpen ? <X size={18} strokeWidth={1.5} /> : <Menu size={18} strokeWidth={1.5} />}
-          </button>
+          {/* Mobile profile avatar: primary navigation lives in MobileBottomNav
+              for thumb-zone reach, leaving the top bar clean and lightweight. */}
+          {user && (
+            <Link
+              to="/profile"
+              aria-label={t('nav.player')}
+              aria-current={profileActive ? 'page' : undefined}
+              className="sm:hidden ml-auto -mr-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center"
+            >
+              {user.avatar_url ? (
+                <img
+                  src={user.avatar_url}
+                  alt={user.username}
+                  className={`w-8 h-8 object-cover border transition-colors ${
+                    profileActive ? 'border-accent' : 'border-border'
+                  }`}
+                />
+              ) : (
+                <div
+                  className={`w-8 h-8 bg-muted border flex items-center justify-center transition-colors ${
+                    profileActive ? 'border-accent text-accent' : 'border-border text-muted-foreground'
+                  }`}
+                >
+                  <span className="text-xs font-bold">
+                    {user.username[0].toUpperCase()}
+                  </span>
+                </div>
+              )}
+            </Link>
+          )}
         </div>
       </nav>
 
-      {/* Mobile full-screen menu */}
+      {/* Desktop/tablet "All features" panoramic menu panel — mirrors mobile's
+          categorized "More" drawer using the exact same lib/nav.ts sections. */}
       {menuOpen && (
-        <div className="sm:hidden fixed inset-0 top-14 z-40 bg-background flex flex-col overflow-y-auto">
-          <div className="flex flex-col">
-            {navItems.map(({ to, label, icon: Icon }) => {
-              const active = pathname === to
-              return (
-                <Link
-                  key={to}
-                  to={to}
-                  className={`flex items-center gap-4 px-6 py-4 font-mono-label-nav border-b border-border transition-colors duration-150 ${
-                    active
-                      ? 'text-accent border-l-2 border-l-accent pl-[22px]'
-                      : 'text-[#b3b3b3] hover:text-foreground hover:bg-white/5'
-                  }`}
-                >
-                  <Icon size={16} strokeWidth={2} />
-                  {label}
-                </Link>
-              )
-            })}
-          </div>
-
-          {user && (
-            <div className="mt-auto border-t border-border px-6 py-5 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                {user.avatar_url ? (
-                  <img
-                    src={user.avatar_url}
-                    alt={user.username}
-                    className="w-8 h-8 object-cover border border-border"
-                  />
-                ) : (
-                  <div className="w-8 h-8 bg-muted border border-border flex items-center justify-center">
-                    <span className="text-sm font-bold text-muted-foreground">
-                      {user.username[0].toUpperCase()}
-                    </span>
+        <div
+          role="dialog"
+          aria-label={t('nav.allFeatures')}
+          className="hidden sm:block absolute left-0 right-0 top-full bg-background/95 backdrop-blur border-b border-border"
+        >
+          <div className="max-w-5xl mx-auto px-6 py-6">
+            <div className={`grid grid-cols-1 ${mainSections.length >= 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-6`}>
+              {mainSections.map((section) => (
+                <section key={section.id}>
+                  <p className="font-mono-label text-muted-foreground text-[10px] mb-2.5">
+                    // {t(section.labelKey)}
+                  </p>
+                  <div className="flex flex-col gap-1.5">
+                    {section.items.map((item) => {
+                      const Icon = NAV_ICONS[item.id]
+                      const active = isNavActive(pathname, item.to)
+                      return (
+                        <Link
+                          key={item.to}
+                          to={item.to}
+                          aria-current={active ? 'page' : undefined}
+                          className={`px-3 py-2.5 border flex items-center gap-2.5 transition-colors duration-150 ${
+                            active
+                              ? 'border-accent bg-accent/10 text-accent'
+                              : 'border-border bg-card text-foreground hover:border-border-hover hover:text-accent'
+                          }`}
+                        >
+                          <Icon size={15} strokeWidth={1.75} />
+                          <span className="font-mono-label text-[11px] flex-1 truncate">{t(item.labelKey)}</span>
+                          {unreadBadge(item.id)}
+                        </Link>
+                      )
+                    })}
                   </div>
-                )}
-                <div>
-                  <div className="font-mono-label text-foreground">{user.username}</div>
-                  {user.role !== 'user' && (
-                    <div className="font-mono-label text-accent text-[10px]">
-                      [{roleLabel(user.role)}]
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3">
-                {discordInvite && (
-                  <ExternalLink
-                    href={discordInvite}
-                    className="flex items-center justify-center p-2 text-muted-foreground hover:text-accent transition-colors duration-150"
-                    title={t('nav.discordInvite')}
-                    aria-label={t('nav.discordInvite')}
-                  >
-                    <DiscordIcon className="w-5 h-5" />
-                  </ExternalLink>
-                )}
-                <button
-                  onClick={() => { logout(); setMenuOpen(false) }}
-                  className="flex items-center gap-2 px-3 py-2 font-mono-label text-muted-foreground hover:text-foreground transition-colors duration-150"
-                >
-                  <LogOut size={14} strokeWidth={2} />
-                  {t('nav.logout')}
-                </button>
-              </div>
+                </section>
+              ))}
             </div>
-          )}
+
+            {adminSection && (
+              <div className="mt-6 pt-5 border-t border-border flex flex-wrap items-center gap-3">
+                <p className="font-mono-label text-accent text-[10px] mr-2">
+                  // {t(adminSection.labelKey)}
+                </p>
+                {adminSection.items.map((item) => {
+                  const Icon = NAV_ICONS[item.id]
+                  const active = isNavActive(pathname, item.to)
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      aria-current={active ? 'page' : undefined}
+                      className={`px-3 py-2 border flex items-center gap-2 transition-colors duration-150 ${
+                        active
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-border bg-card text-foreground hover:border-border-hover hover:text-accent'
+                      }`}
+                    >
+                      <Icon size={14} strokeWidth={1.75} />
+                      <span className="font-mono-label text-[11px]">{t(item.labelKey)}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
-    </>
+    </div>
   )
 }

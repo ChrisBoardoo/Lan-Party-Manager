@@ -79,11 +79,11 @@ def test_bracket_pays_by_stage_plus_champion_bonus():
     ledger = _Ledger()
     add_tournament_xp(ledger, [t], LAN)
 
-    assert _lines(ledger, 1) == {"match_semifinal": (1, 60), "match_final": (1, 100), "tournament_win": (1, 50)}
+    assert _lines(ledger, 1) == {"match_semifinal": (1, 60), "match_final": (1, 100), "tournament_win": (1, 250)}
     assert _lines(ledger, 2) == _lines(ledger, 1)
     assert _lines(ledger, 3) == {"match_semifinal": (1, 60)}
     assert _lines(ledger, 4) == {} and _lines(ledger, 5) == {}
-    assert ledger.summary(1).total == 210
+    assert ledger.summary(1).total == 410
 
 
 def test_bye_draw_pending_and_unlinked_pay_nothing():
@@ -105,7 +105,8 @@ def test_bye_draw_pending_and_unlinked_pay_nothing():
 def test_round_robin_win_pays_the_flat_rate_and_no_bonus_until_completed():
     t = NS(
         event_id=1, bracket_type="round_robin", status="round_robin",
-        teams=[_team(1, 1), _team(2, 2)],
+        # Four teams with an account: the title needs them (TOURNAMENT_WIN_MIN_TEAMS).
+        teams=[_team(1, 1), _team(2, 2), _team(3, 3), _team(4, 4)],
         matches=[_match("round_1", 1, 2, score=(2, 0))],
     )
     ledger = _Ledger()
@@ -115,7 +116,7 @@ def test_round_robin_win_pays_the_flat_rate_and_no_bonus_until_completed():
     t.status = "completed"
     ledger = _Ledger()
     add_tournament_xp(ledger, [t], LAN)
-    assert _lines(ledger, 1) == {"match_other": (1, 15), "tournament_win": (1, 50)}
+    assert _lines(ledger, 1) == {"match_other": (1, 15), "tournament_win": (1, 250)}
 
 
 def test_breakdown_order_and_zero_lines_hidden():

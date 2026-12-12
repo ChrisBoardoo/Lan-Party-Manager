@@ -17,34 +17,6 @@ export function daysUntil(startDate: string): number {
 
 /** The Craving Chat window, as an admin set it (Settings → Craving Chat;
  *  served by /public-config). */
-export interface ChatWindowRules {
-  daysBefore: number
-  daysAfter: number
-  alwaysOpen: boolean
-}
-
-export const DEFAULT_CHAT_RULES: ChatWindowRules = { daysBefore: 30, daysAfter: 15, alwaysOpen: false }
-
-// Mirrors backend/router_chat.py's `_window_open`. Duplicated (not fetched)
-// because it only picks which room the UI shows — the backend is the real
-// enforcement point for every actual read/write.
-// - Default: from `daysBefore` before the event's start to `daysAfter` after its end.
-// - Always open: the room is open as soon as the LAN exists; once it's over it
-//   stays open until a later LAN exists (`hasLaterEvent`) — never closing sooner
-//   than `daysAfter` after the end.
-export function isChatWindowOpen(
-  startDate: string,
-  endDate: string,
-  rules: ChatWindowRules = DEFAULT_CHAT_RULES,
-  hasLaterEvent = false,
-): boolean {
-  const today = new Date(new Date().toDateString()).getTime()
-  const closes = new Date(`${endDate}T00:00:00`).getTime() + rules.daysAfter * DAY_MS
-  if (rules.alwaysOpen) return today <= closes || !hasLaterEvent
-  const opens = new Date(`${startDate}T00:00:00`).getTime() - rules.daysBefore * DAY_MS
-  return today >= opens && today <= closes
-}
-
 // Today as YYYY-MM-DD in the browser's timezone — the same shape as an
 // event's start_date/end_date, so the two compare as plain strings.
 export function todayIso(): string {
@@ -56,8 +28,10 @@ export function todayIso(): string {
 // one if two overlap. Same rule as backend/event_utils.py's `lan_in_progress`
 // minus its RSVP check: this only picks what the LoL tracker and the game time
 // tab show by default, the server still decides which LAN a capture belongs to.
-export function eventInProgress<T extends { start_date: string; end_date: string }>(events: T[]): T | undefined {
-  const today = todayIso()
+export function eventInProgress<T extends { start_date: string; end_date: string }>(
+  events: T[],
+  today: string = todayIso(),
+): T | undefined {
   return events
     .filter((e) => e.start_date.slice(0, 10) <= today && e.end_date.slice(0, 10) >= today)
     .sort((a, b) => b.start_date.localeCompare(a.start_date))[0]

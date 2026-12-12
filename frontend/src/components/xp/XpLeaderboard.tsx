@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react'
 import type { XpCrewEntry } from '../../types'
 import XpCoin from './XpCoin'
+import { FramedAvatar } from '../ui/Framed'
 
 const PREVIEW_COUNT = 5
 
@@ -35,6 +36,7 @@ export default function XpLeaderboard({ entries, currentUserId }: { entries: XpC
             }`}>
               {idx + 1}
             </span>
+            <FramedAvatar userId={entry.user_id} keepSpace>
             <div className="w-8 h-8 bg-muted border border-border overflow-hidden flex-shrink-0">
               {entry.avatar_url ? (
                 <img src={entry.avatar_url} alt={entry.username} className="w-full h-full object-cover" />
@@ -46,6 +48,7 @@ export default function XpLeaderboard({ entries, currentUserId }: { entries: XpC
                 </div>
               )}
             </div>
+            </FramedAvatar>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-bold text-foreground truncate">{entry.username}</p>
               <p className="font-mono-label text-muted-foreground text-[10px] truncate">

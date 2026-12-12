@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Download, Monitor } from 'lucide-react'
+import { Check, Download, Monitor, Table2, TrendingUp } from 'lucide-react'
 import { eventsApi } from '../lib/api'
 import { isEmbeddedInDesktop } from '../lib/desktopBridge'
 import { eventInProgress } from '../lib/eventDates'
 import type { LanEvent } from '../types'
 import ExternalLink from './ui/ExternalLink'
+import LolEvolutionPanel from './LolEvolutionPanel'
 import LolLanStats from './LolLanStats'
 import RiotIdCard from './RiotIdCard'
 
@@ -22,6 +23,7 @@ export default function LolTrackerTab() {
   const [liveId, setLiveId] = useState<number | undefined>(undefined)
   const [eventId, setEventId] = useState<number | undefined>(undefined)
   const [scopeReady, setScopeReady] = useState(false)
+  const [viewMode, setViewMode] = useState<'table' | 'curves'>('table')
 
   // Global by default; during a LAN, that LAN — so what the crew looks at
   // starts from zero every LAN without anything being reset. The table waits
@@ -49,25 +51,64 @@ export default function LolTrackerTab() {
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="font-mono-label text-muted-foreground">{t('tournaments.stats.scope')}</label>
-        <select
-          value={eventId ?? ''}
-          onChange={(e) => setEventId(e.target.value ? Number(e.target.value) : undefined)}
-          className="h-10 px-3 bg-input border border-border text-foreground text-sm focus:border-accent outline-none"
-        >
-          <option value="">{t('tournaments.stats.scopeGlobal')}</option>
-          {events.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.title}{e.id === liveId ? ` · ${t('games.lol.inProgress')}` : ''}
-            </option>
-          ))}
-        </select>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-grid grid-cols-2 gap-px bg-border border border-border" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'table'}
+            onClick={() => setViewMode('table')}
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 font-mono-label text-xs transition-colors ${
+              viewMode === 'table'
+                ? 'bg-accent text-accent-foreground'
+                : 'bg-card text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Table2 size={13} strokeWidth={1.6} />
+            {t('statsCurves.viewTable')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'curves'}
+            onClick={() => setViewMode('curves')}
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 font-mono-label text-xs transition-colors ${
+              viewMode === 'curves'
+                ? 'bg-accent text-accent-foreground'
+                : 'bg-card text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <TrendingUp size={13} strokeWidth={1.6} />
+            {t('statsCurves.viewCurves')}
+          </button>
+        </div>
+
+        {viewMode === 'table' && (
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="font-mono-label text-muted-foreground">{t('tournaments.stats.scope')}</label>
+            <select
+              value={eventId ?? ''}
+              onChange={(e) => setEventId(e.target.value ? Number(e.target.value) : undefined)}
+              className="h-10 px-3 bg-input border border-border text-foreground text-sm focus:border-accent outline-none"
+            >
+              <option value="">{t('tournaments.stats.scopeGlobal')}</option>
+              {events.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.title}{e.id === liveId ? ` · ${t('games.lol.inProgress')}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
-      {scopeReady
-        ? <LolLanStats eventId={eventId} scopeName={events.find((e) => e.id === eventId)?.title} />
-        : <div className="h-40 bg-muted animate-pulse" />}
+      {!scopeReady ? (
+        <div className="h-40 bg-muted animate-pulse" />
+      ) : viewMode === 'curves' ? (
+        <LolEvolutionPanel events={events} initialEventId={eventId} />
+      ) : (
+        <LolLanStats eventId={eventId} scopeName={events.find((e) => e.id === eventId)?.title} />
+      )}
     </div>
   )
 }

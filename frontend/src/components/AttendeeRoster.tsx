@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { formatDate } from '../lib/formatDate'
 import { eventsApi } from '../lib/api'
 import { apiErrorMessage } from '../lib/apiError'
@@ -24,6 +25,7 @@ export default function AttendeeRoster({
   defaultExpanded?: boolean
 }) {
   const { t } = useTranslation()
+  const { confirm } = useConfirm()
   const [expanded, setExpanded] = useState(!!defaultExpanded)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [error, setError] = useState('')
@@ -32,7 +34,7 @@ export default function AttendeeRoster({
   // (deactivating is on their profile). Same endpoint as the treasury's stay
   // editor: works before and after the attendance lock, logged, member notified.
   const removeAttendance = async (userId: number, username: string) => {
-    if (!confirm(t('events.roster.removeConfirm', { username, title: event.title }))) return
+    if (!(await confirm({ message: t('events.roster.removeConfirm', { username, title: event.title }), destructive: true }))) return
     setBusyId(userId)
     setError('')
     try {

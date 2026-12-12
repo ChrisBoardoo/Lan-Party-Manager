@@ -28,7 +28,8 @@ from models import Game, User, UserGameLibrary, UserGameWishlist
 from schemas import (
     GameOut, GameLibraryCreate, GameLibraryUpdate, GameFavoriteUpdate, GameLibraryFilters,
     GameWishlistCreate, GameLibraryEntryOut, GameWishlistEntryOut, GameMeOut,
-    GameMatchOut, GameSessionRequest, GameSessionResultOut, GameImportResultOut,
+    GameMatchOut, GameSessionRequest, GameSessionResultOut, GameSessionNearOut, GameSessionMemberOut,
+    GameImportResultOut,
 )
 from router_settings import require_feature, get_setting
 from games_catalog import resolve_game
@@ -267,48 +268,82 @@ def get_matches(
     return results
 
 
+# "All but one" starts at three players: for two, it would be everything either
+# of them owns, which says nothing about what the pair can play.
+NEAR_MIN_GROUP = 3
+
+
+def _session_order(entry: GameLibraryEntryOut) -> tuple:
+    """Tightest fit first (smallest max player count), unknown counts last."""
+    return ((entry.max_players is None) * 10**6 + (entry.max_players or 0), entry.name.lower())
+
+
 @router.post("/session", response_model=GameSessionResultOut)
 def build_session(
     data: GameSessionRequest,
     db: Session = Depends(get_db),
     _: User = Depends(require_feature("games")),
 ):
-    """Games owned by EVERY listed user, with an effective max player count
-    covering the group (or the given `min_players`, if higher)."""
-    target = max(len(data.user_ids), data.min_players or 0)
+    """Games owned by EVERY listed member (`games`) and, for a group of three or
+    more, games only one of them lacks (`near`, with who): one gap in a library
+    used to empty the result. Both keep only what fits the group — the smallest
+    max player count its owners set, against the group's size or the given
+    `min_players`, if higher. A member listed twice counts once; an unknown or
+    deactivated one is left out of the group."""
+    wanted = list(dict.fromkeys(data.user_ids))
+    members = {
+        u.id: u
+        for u in db.query(User)
+        .filter(User.id.in_(wanted), User.is_active.is_(True), User.deleted_at.is_(None))
+        .all()
+    }
+    group = [uid for uid in wanted if uid in members]
+    if not group:
+        return GameSessionResultOut()
+    target = max(len(group), data.min_players or 0)
 
-    per_user_rows = [_library_rows(db, uid) for uid in data.user_ids]
-    if not per_user_rows or any(not rows for rows in per_user_rows):
-        return GameSessionResultOut(games=[])
-
-    common_ids = set(r.game_id for r in per_user_rows[0])
-    for rows in per_user_rows[1:]:
-        common_ids &= set(r.game_id for r in rows)
-    if not common_ids:
-        return GameSessionResultOut(games=[])
-
+    rows = (
+        db.query(UserGameLibrary)
+        .options(selectinload(UserGameLibrary.game))
+        .filter(UserGameLibrary.user_id.in_(group))
+        .all()
+    )
     # Effective max is the same for a given game_id regardless of whose row we
     # read it from *unless* players have set different overrides — use the
-    # smallest effective max across the group (the group can't exceed what the
+    # smallest effective max across its owners (the group can't exceed what the
     # most-constrained owner supports).
+    owners: dict[int, set[int]] = {}
     effective_max: dict[int, int | None] = {}
     entry_by_game: dict[int, GameLibraryEntryOut] = {}
-    for rows in per_user_rows:
-        for r in rows:
-            if r.game_id not in common_ids:
-                continue
-            eff = r.max_players_override or r.game.default_max_players
-            if r.game_id not in effective_max or (eff is not None and (effective_max[r.game_id] is None or eff < effective_max[r.game_id])):
-                effective_max[r.game_id] = eff
-                entry_by_game[r.game_id] = _library_entry(r, own=False)
+    for r in rows:
+        owners.setdefault(r.game_id, set()).add(r.user_id)
+        eff = r.max_players_override or r.game.default_max_players
+        if r.game_id not in effective_max or (eff is not None and (effective_max[r.game_id] is None or eff < effective_max[r.game_id])):
+            effective_max[r.game_id] = eff
+            entry_by_game[r.game_id] = _library_entry(r, own=False)
 
-    games = [
-        entry_by_game[gid]
-        for gid, max_players in effective_max.items()
-        if max_players is None or max_players >= target
-    ]
-    games.sort(key=lambda e: ((e.max_players is None) * 10**6 + (e.max_players or 0), e.name.lower()))
-    return GameSessionResultOut(games=games)
+    gaps_allowed = 1 if len(group) >= NEAR_MIN_GROUP else 0
+    games: list[GameLibraryEntryOut] = []
+    near: list[GameSessionNearOut] = []
+    for gid, who in owners.items():
+        if len(group) - len(who) > gaps_allowed:
+            continue
+        max_players = effective_max[gid]
+        if max_players is not None and max_players < target:
+            continue
+        if len(who) == len(group):
+            games.append(entry_by_game[gid])
+        else:
+            near.append(GameSessionNearOut(
+                **entry_by_game[gid].model_dump(),
+                missing=[
+                    GameSessionMemberOut(user_id=uid, username=members[uid].username)
+                    for uid in group if uid not in who
+                ],
+            ))
+    games.sort(key=_session_order)
+    near.sort(key=_session_order)
+    return GameSessionResultOut(games=games, near=near)
 
 
 # ── Steam import ─────────────────────────────────────────────────────────────

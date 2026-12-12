@@ -26,6 +26,19 @@ def local_today(db: Session) -> date:
     return datetime.now(_instance_tz(db)).date()
 
 
+def local_now(db: Session) -> datetime:
+    """Now, as the naive local time the planning stores its slots in
+    (ScheduleBlock.locked_start…): compare those with this, never with
+    `datetime.utcnow()`, which is off by the UTC offset."""
+    return datetime.now(_instance_tz(db)).replace(tzinfo=None)
+
+
+def local_to_utc(db: Session, local: datetime) -> datetime:
+    """A naive local time (a planning slot) as the naive UTC datetime the rest
+    of the app speaks — the kiosk counts down against its UTC server_time."""
+    return local.replace(tzinfo=_instance_tz(db)).astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def local_day_start_utc(db: Session, day: date) -> datetime:
     """The instant a local day starts, as the naive UTC datetime the app stores
     (`datetime.utcnow()`). Comparing a stored timestamp with a bare

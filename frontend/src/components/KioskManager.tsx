@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Copy, Check, ExternalLink, RefreshCw, Trash2, QrCode } from 'lucide-react'
 import { kioskApi } from '../lib/api'
+import { apiErrorMessage } from '../lib/apiError'
+import { useToast } from '../contexts/ToastContext'
 import { isEmbeddedInDesktop, requestOpenExternal } from '../lib/desktopBridge'
 import Button from './ui/Button'
 import QRModal from './ui/QRModal'
@@ -11,6 +13,7 @@ import QRModal from './ui/QRModal'
 // authorizes the unattended /kiosk display and builds a shareable/QR link.
 export default function KioskManager({ appBaseUrl }: { appBaseUrl?: string | null }) {
   const { t } = useTranslation()
+  const { push } = useToast()
   const [token, setToken] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -35,6 +38,8 @@ export default function KioskManager({ appBaseUrl }: { appBaseUrl?: string | nul
     try {
       const d = await kioskApi.mintToken()
       setToken(d.token)
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setBusy(false)
     }
@@ -45,6 +50,8 @@ export default function KioskManager({ appBaseUrl }: { appBaseUrl?: string | nul
     try {
       await kioskApi.revokeToken()
       setToken(null)
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setBusy(false)
     }

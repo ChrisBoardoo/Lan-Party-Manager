@@ -20,6 +20,14 @@ if "sqlite" in DATABASE_URL:
         # risks the very last transactions on a power cut — never corruption —
         # and it spares the Pi's SD card an fsync per commit.
         cursor.execute("PRAGMA synchronous=NORMAL")
+        # SQLite ignores foreign keys unless asked, per connection: without
+        # this, deleting an event left its messages, gear, cards… behind
+        # (Q-3 of the 2026-10-20 review). The schema has no ON DELETE action,
+        # so a delete must clear or detach the children itself; a forgotten
+        # one now fails loudly instead of leaving orphans. Alembic's own
+        # engine (alembic/env.py) doesn't get this: batch migrations copy
+        # and drop tables, which must not trip the constraints.
+        cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

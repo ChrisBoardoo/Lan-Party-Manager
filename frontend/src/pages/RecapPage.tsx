@@ -179,6 +179,26 @@ export function RecapView({ recap }: { recap: Recap }) {
         </Section>
       )}
 
+      {/* The crew's merch: who came in the crew's colours — never what it cost. */}
+      {(recap.merch_owners ?? []).length > 0 && (
+        <Section title={t('merch.recapTitle')}>
+          <div className="flex flex-wrap gap-3">
+            {(recap.merch_owners ?? []).map((p) => (
+              <div key={p.user_id} className="flex items-center gap-2 border border-border bg-card px-2 py-1.5">
+                {p.avatar_url ? (
+                  <img src={p.avatar_url} alt="" className="w-7 h-7 object-cover border border-border" />
+                ) : (
+                  <span className="w-7 h-7 bg-muted border border-border flex items-center justify-center text-xs font-bold text-muted-foreground">
+                    {p.username[0]?.toUpperCase()}
+                  </span>
+                )}
+                <span className="font-mono-label text-foreground text-xs">{p.username}</span>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
       {media.top.length > 0 && (
         <Section title={t('recap.bestOfTitle')}>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">

@@ -12,20 +12,32 @@ export interface GamePick {
 
 const MAX_SUGGESTIONS = 8
 
-// Tournament game picker: a text field over the shared catalog. The backend
-// already orders the catalog (played in tournaments → owned by this event's
-// attendees → on its planning → A-Z), so with an empty query the top of the
-// list *is* the suggestion list.
+// Game picker: a text field over the shared catalog (tournaments, and the
+// planning's "New slot" since 1.6.0). The backend already orders the catalog
+// (played in tournaments → owned by this event's attendees → on its planning
+// → A-Z), so with an empty query the top of the list *is* the suggestion
+// list. `favoriteIds` (the member's favourite games, when the games feature
+// is on) go first and say so.
 export default function GamePicker({
   value,
   onChange,
   eventId,
   error,
+  label,
+  placeholder,
+  favoriteIds,
+  newGameHint = true,
 }: {
   value: GamePick
   onChange: (pick: GamePick) => void
   eventId?: number
   error?: string
+  label?: string
+  placeholder?: string
+  favoriteIds?: ReadonlySet<number>
+  /** "Not in the catalog yet: it will be added" — true for tournaments,
+   *  whose free text joins the catalog; the planning keeps free text as is. */
+  newGameHint?: boolean
 }) {
   const { t } = useTranslation()
   const [games, setGames] = useState<TournamentGame[]>([])
@@ -46,10 +58,14 @@ export default function GamePicker({
   }, [])
 
   const query = value.game_name.trim().toLowerCase()
-  const suggestions = useMemo(
-    () => (query ? games.filter((g) => g.name.toLowerCase().includes(query)) : games).slice(0, MAX_SUGGESTIONS),
-    [games, query],
-  )
+  const suggestions = useMemo(() => {
+    const matching = query ? games.filter((g) => g.name.toLowerCase().includes(query)) : games
+    // Favourites first, the catalog's own order kept within each group.
+    const ordered = favoriteIds?.size
+      ? [...matching.filter((g) => favoriteIds.has(g.id)), ...matching.filter((g) => !favoriteIds.has(g.id))]
+      : matching
+    return ordered.slice(0, MAX_SUGGESTIONS)
+  }, [games, query, favoriteIds])
   const exact = games.find((g) => g.name.toLowerCase() === query)
 
   const pick = (g: TournamentGame) => {
@@ -69,12 +85,17 @@ export default function GamePicker({
       e.preventDefault()
       pick(suggestions[active])
     } else if (e.key === 'Escape') {
+      // Close the list only: the dialog around the picker listens for Escape
+      // on the document and would close too (React 17+ stops the native
+      // event at its root, before the document).
+      e.stopPropagation()
       setOpen(false)
     }
   }
 
   const hints = (g: TournamentGame) => {
     const out: string[] = []
+    if (favoriteIds?.has(g.id)) out.push(t('tournaments.picker.favorite'))
     if (g.tournament_count) out.push(t('tournaments.picker.playedCount', { count: g.tournament_count }))
     if (g.owner_count) out.push(t('tournaments.picker.ownerCount', { count: g.owner_count }))
     if (g.planned) out.push(t('tournaments.picker.planned'))
@@ -83,14 +104,15 @@ export default function GamePicker({
 
   return (
     <div className="flex flex-col gap-1.5" ref={boxRef}>
-      <label className="font-mono-label text-muted-foreground">{t('tournaments.modal.gameNameLabel')}</label>
+      <label className="font-mono-label text-muted-foreground">{label ?? t('tournaments.modal.gameNameLabel')}</label>
       <div className="relative">
         <input
           role="combobox"
           aria-expanded={open}
           aria-autocomplete="list"
           value={value.game_name}
-          placeholder={t('tournaments.modal.gameNamePlaceholder')}
+          aria-label={label ?? t('tournaments.modal.gameNameLabel')}
+          placeholder={placeholder ?? t('tournaments.modal.gameNamePlaceholder')}
           onFocus={() => setOpen(true)}
           onChange={(e) => {
             // Typing drops a previous catalog pick until one is picked again —
@@ -129,7 +151,7 @@ export default function GamePicker({
       </div>
       {error ? (
         <span className="font-mono-label text-red-500">{error}</span>
-      ) : query && !value.game_id && !exact ? (
+      ) : newGameHint && query && !value.game_id && !exact ? (
         <span className="font-mono-label text-muted-foreground text-[10px]">{t('tournaments.picker.newGameHint')}</span>
       ) : null}
     </div>

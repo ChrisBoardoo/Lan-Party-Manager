@@ -1,31 +1,48 @@
 """Craving Chat — /api/chat
 
-A single lightweight group chat per event ("what are you craving for the
-LAN?"), open only to confirmed attendees (EventRSVP.status == "in"), and only
-during a fixed window around the event: from 30 days before `start_date`
-through 15 days after `end_date`. Outside that window, or for a non-attendee,
-every endpoint (REST and WebSocket) answers as if the room doesn't exist.
+One continuous thread for the whole crew (decided by CrossWax on 2026-11-13,
+"le plus simple à comprendre pour les users"; md/2.features/cravingchat/
+craving_chat_suggestions.md). Until 1.6.0 each LAN had its own room, open only
+around the LAN and only to its attendees, and the history "disappeared" when
+the next LAN came. Now:
+- every active member reads and writes, all year round (CrossWax,
+  2026-11-25); the `craving_chat` flag still switches it off;
+- the thread is every message, by date; the screen marks each LAN with a
+  separator, from the LANs' own dates (`lans` in the history);
+- a message still belongs to a LAN (`event_id`, NOT NULL): the one in
+  progress, else the next one, else the latest (`thread_event`) — the rooms
+  of before simply read as one thread, nothing was migrated. No LAN at all
+  yet: the thread can be read, not written;
+- one pin for the thread (app_settings PIN_KEY), not one per LAN;
+- the history comes a page at a time (`before_id`): the thread keeps growing.
+
+Lot 3 (0058): a message can carry a photo or a GIF (POST /messages/image, the
+content is then its caption) or be a quick poll (`poll_options` on POST
+/messages, the content is its question; POST /messages/{id}/vote).
 
 Real-time delivery reuses router_activity.py's "poll-and-push" WebSocket
-idea, but not its exact mechanism: activity only ever gets new rows, so it
-can poll on "did MAX(id) grow". Chat messages can also be *edited* or
-*reacted to* after the fact with no new row appearing, so this instead polls
-on `updated_at > last_seen_time` (see chat_ws) — a edit or a reaction both
-bump `updated_at`, a plain new message already has `updated_at == created_at`
-which is naturally caught by the same watermark check.
+idea: chat messages can be *edited* or *reacted to* after the fact with no
+new row appearing, so it polls on `updated_at > last_seen_time` (indexed since
+0056) — an edit or a reaction both bump `updated_at`, a new message already
+has `updated_at == created_at`.
 
-Moderation v1: a user can delete only their own messages. No admin-delete yet
-— see md/2.features/craving_chat_suggestions.md for future ideas.
+Moderation: a member deletes only their own messages.
 """
 import asyncio
 import logging
 import re
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
+from typing import Optional
 
 from starlette.concurrency import run_in_threadpool
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile, WebSocket,
+    WebSocketDisconnect,
+)
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 import link_preview
@@ -38,121 +55,166 @@ from auth import (
     session_still_valid,
 )
 from database import SessionLocal, get_db
-from models import ChatMessage, ChatMessageMention, ChatMessageReaction, EventRSVP, LanEvent, User
+from limiter import account_key, limiter
+from models import (
+    AppSetting, ChatMessage, ChatMessageMention, ChatMessageReaction, ChatPollOption, ChatPollVote, ChatRead,
+    LanEvent, User,
+)
 from schemas import (
     ChatLinkPreviewOut, ChatMentionOut, ChatMessageCreate, ChatMessageOut, ChatMessageReplyPreview,
-    ChatMessageUpdate, ChatReactionIn, ChatReactionOut, PinnedMessageOut,
+    ChatMessageUpdate, ChatNotifyIn, ChatPollOptionOut, ChatPollOut, ChatReactionIn, ChatReactionOut, ChatReadIn,
+    ChatSeenOut, ChatThreadOut, ChatUnreadOut, ChatVoteIn, PinnedMessageOut,
 )
 from event_utils import local_today
-from router_settings import chat_window_config, is_feature_enabled
+from uploads import MAX_IMAGE_BYTES, read_capped, remove_upload, store_image_or_gif
+from router_settings import get_setting, is_feature_enabled
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-HISTORY_LIMIT = 200  # no pagination for v1 — "très léger"
+# A page of history: the latest messages first, then older ones on demand.
+PAGE_SIZE = 100
+PAGE_MAX = 200
 EDIT_WINDOW = timedelta(minutes=10)
 REPLY_PREVIEW_LEN = 140
+# The thread's one pinned message (app_settings; not an admin setting, so not
+# in router_settings.ALLOWED_KEYS). Migration 0056 carried the latest LAN pin
+# over. Cleared when that message is deleted.
+PIN_KEY = "craving_chat_pinned_message_id"
+# Lot 2: the unread count stops here (the badge says 99+), and a member who
+# asked for every message gets at most one notification per NOTIFY_EVERY.
+UNREAD_CAP = 99
+NOTIFY_EVERY = timedelta(minutes=10)
+# Lot 3: photos and GIFs, under uploads/chat/. A photo is re-encoded to WebP
+# within IMAGE_BOX (a phone screen, zoomed); 12 MB at most as sent, like every
+# image upload (nginx lets this route through: frontend/nginx.conf).
+UPLOAD_SUBDIR = "chat"
+IMAGE_BOX = (1600, 1600)
+IMAGE_QUALITY = 80
+CAPTION_MAX = 2000
+# Per account (everyone shares one IP at a LAN): a burst of photos, not a flood.
+IMAGE_RATE = "10/minute"
+# The thread is open all year: a member types fast, a script floods. A message
+# is the costly write (mentions, notifications, a link preview fetched); a
+# reaction, a vote, an edit, a delete or a read mark is one row.
+MESSAGE_RATE = "30/minute"
+ACTION_RATE = "60/minute"
 
 _MESSAGE_LOAD_OPTIONS = (
     selectinload(ChatMessage.user),
     selectinload(ChatMessage.reply_to).selectinload(ChatMessage.user),
-    selectinload(ChatMessage.reactions),
+    selectinload(ChatMessage.reactions).selectinload(ChatMessageReaction.user),
     selectinload(ChatMessage.mentions).selectinload(ChatMessageMention.user),
+    selectinload(ChatMessage.poll_options),
+    selectinload(ChatMessage.poll_votes).selectinload(ChatPollVote.user),
 )
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────────
 
-def _event_or_404(db: Session, event_id: int) -> LanEvent:
-    event = db.query(LanEvent).filter(LanEvent.id == event_id).first()
-    if not event:
-        raise HTTPException(404, "Event not found")
-    return event
-
-
-def _message_or_404(db: Session, event_id: int, message_id: int) -> ChatMessage:
-    msg = (
-        db.query(ChatMessage)
-        .options(*_MESSAGE_LOAD_OPTIONS)
-        .filter(ChatMessage.id == message_id, ChatMessage.event_id == event_id)
-        .first()
-    )
+def _message_or_404(db: Session, message_id: int) -> ChatMessage:
+    msg = db.query(ChatMessage).options(*_MESSAGE_LOAD_OPTIONS).filter(ChatMessage.id == message_id).first()
     if not msg:
         raise HTTPException(404, "Message not found")
     return msg
 
 
-def _window_open(db: Session, event: LanEvent, today: date | None = None) -> bool:
-    """Whether this LAN's room is open today (Settings → Craving Chat;
-    frontend/src/lib/eventDates.ts mirrors it).
-
-    - Default: from N days before the LAN starts to N days after it ends.
-    - Always open: rooms chain from one LAN to the next. A LAN's room opens as
-      soon as the LAN exists, and once it's over it stays open until a later
-      LAN exists to take over — but never closes sooner than N days after the
-      end, since a crew often creates the next LAN the day the last one ends.
-    """
+def thread_event(db: Session, today: Optional[date] = None, exclude_id: Optional[int] = None) -> Optional[LanEvent]:
+    """The LAN a new message belongs to: the one in progress, else the next
+    one, else the latest. None: no LAN yet. `exclude_id`: a LAN being deleted
+    (router_events hands its messages to this one)."""
     today = today or local_today(db)
-    window = chat_window_config(db)
-    after = timedelta(days=window["craving_chat_close_days_after"])
-    if window["craving_chat_always_open"]:
-        if today <= event.end_date + after:
-            return True
-        later = db.query(LanEvent.id).filter(LanEvent.start_date > event.start_date).first()
-        return later is None
-    opens = event.start_date - timedelta(days=window["craving_chat_open_days_before"])
-    return opens <= today <= event.end_date + after
-
-
-def _is_attendee(db: Session, event_id: int, user_id: int) -> bool:
+    q = db.query(LanEvent)
+    if exclude_id is not None:
+        q = q.filter(LanEvent.id != exclude_id)
     return (
-        db.query(EventRSVP)
-        .filter(EventRSVP.event_id == event_id, EventRSVP.user_id == user_id, EventRSVP.status == "in")
-        .first()
-        is not None
+        q.filter(LanEvent.start_date <= today, LanEvent.end_date >= today)
+        .order_by(LanEvent.start_date.desc(), LanEvent.id.desc()).first()
+        or q.filter(LanEvent.start_date > today).order_by(LanEvent.start_date, LanEvent.id).first()
+        or q.order_by(LanEvent.start_date.desc(), LanEvent.id.desc()).first()
     )
 
 
-def _event_attendees(db: Session, event_id: int) -> list[User]:
+def _members(db: Session) -> list[User]:
+    """Who can be @-mentioned: every active member."""
     return (
         db.query(User)
-        .join(EventRSVP, EventRSVP.user_id == User.id)
-        .filter(EventRSVP.event_id == event_id, EventRSVP.status == "in")
+        .filter(User.is_active == True, User.deleted_at.is_(None))  # noqa: E712
+        .order_by(User.username)
         .all()
     )
 
 
-def _resolve_mentions(db: Session, event_id: int, content: str, author_id: int) -> list[User]:
-    """Which attendees does `content` @-mention? Matched against the event's
-    own attendee list (never a free-form "@token" regex) so only someone the
-    autocomplete could actually have proposed can ever be recorded here or
-    trigger a notification — avoids prefix ambiguity too (e.g. "@Cross"
-    wrongly matching both "CrossWax" and "Crossy"). Usernames can't contain
-    '@' or whitespace (schemas.py's _check_username), so no escaping/token-
-    splitting edge case to worry about beyond the regex-special characters a
-    username might otherwise contain (still escaped via re.escape)."""
+def _resolve_mentions(db: Session, content: str, author_id: int) -> list[User]:
+    """Which members does `content` @-mention? Matched against the member list
+    (never a free-form "@token" regex), so only someone the autocomplete could
+    have proposed is ever recorded or notified — and "@Cross" can't match both
+    "CrossWax" and "Crossy". Usernames can't contain '@' or whitespace
+    (schemas._check_username); regex-special characters are escaped."""
     mentioned = []
-    for attendee in _event_attendees(db, event_id):
-        if attendee.id == author_id:
+    for member in _members(db):
+        if member.id == author_id:
             continue
-        pattern = r"(?:^|\s)@" + re.escape(attendee.username) + r"(?=$|\s|[.,!?;:])"
+        pattern = r"(?:^|\s)@" + re.escape(member.username) + r"(?=$|\s|[.,!?;:])"
         if re.search(pattern, content, re.IGNORECASE):
-            mentioned.append(attendee)
+            mentioned.append(member)
     return mentioned
 
 
-def _require_room_access(db: Session, event: LanEvent, user: User) -> None:
-    """Admins bypass the feature flag (so they can turn it on/inspect it
-    before anyone else can), same convention as require_feature — but nobody,
-    admins included, bypasses the attendance/window gates: those aren't a
-    visibility toggle, they're what the room *is*."""
+def _require_access(db: Session, user: User) -> None:
+    """Every active member, all year round; the flag switches the chat off
+    (admins pass, to look at it before turning it on — require_feature's
+    convention)."""
     if user.role != "admin" and not is_feature_enabled(db, "craving_chat"):
         raise HTTPException(404, "This feature is not enabled")
-    if not _window_open(db, event):
-        raise HTTPException(403, "The Craving Chat is closed for this event")
-    if not _is_attendee(db, event.id, user.id):
-        raise HTTPException(403, "Only confirmed attendees can use the Craving Chat")
+
+
+def _read_row(db: Session, user_id: int) -> ChatRead:
+    """The member's place in the thread, created on first use."""
+    row = db.get(ChatRead, user_id)
+    if row is None:
+        row = ChatRead(user_id=user_id, last_read_message_id=0, notify_all=False)
+        db.add(row)
+    return row
+
+
+def _notify_subscribers(db: Session, msg: ChatMessage, author: User, skip: set[int]) -> None:
+    """Lot 2: a notification for a plain message, to the members who asked for
+    every message (`notify_all`), at most one per NOTIFY_EVERY each — the eve
+    of a LAN would drown them otherwise. Mentioned members already have theirs.
+    An addressed activity, like a mention: the desktop app and Web Push carry it."""
+    now = datetime.utcnow()
+    rows = (
+        db.query(ChatRead)
+        .join(User, User.id == ChatRead.user_id)
+        .filter(ChatRead.notify_all == True, User.is_active == True, User.deleted_at.is_(None))  # noqa: E712
+        .all()
+    )
+    for row in rows:
+        if row.user_id == author.id or row.user_id in skip:
+            continue
+        if row.last_notified_at is not None and now - row.last_notified_at < NOTIFY_EVERY:
+            continue
+        row.last_notified_at = now
+        add_activity(
+            db, user_id=author.id, action="chat_message", description="wrote in the Craving Chat",
+            entity_type="chat_message", entity_id=msg.id, recipient_user_id=row.user_id,
+        )
+
+
+def _pin_id(db: Session) -> Optional[int]:
+    raw = get_setting(db, PIN_KEY)
+    return int(raw) if raw and raw.isdigit() else None
+
+
+def _set_pin(db: Session, message_id: Optional[int]) -> None:
+    row = db.query(AppSetting).filter(AppSetting.key == PIN_KEY).first()
+    value = str(message_id) if message_id is not None else None
+    if row:
+        row.value = value
+    else:
+        db.add(AppSetting(key=PIN_KEY, value=value))
 
 
 def _reaction_summaries(msg: ChatMessage, viewer_id: int) -> list[ChatReactionOut]:
@@ -160,10 +222,14 @@ def _reaction_summaries(msg: ChatMessage, viewer_id: int) -> list[ChatReactionOu
     for r in msg.reactions:
         tally = tallies.get(r.emoji)
         if tally is None:
-            tally = tallies[r.emoji] = ChatReactionOut(emoji=r.emoji, count=0, mine=False)
+            tally = tallies[r.emoji] = ChatReactionOut(emoji=r.emoji, count=0, mine=False, users=[])
         tally.count += 1
+        if r.user is not None and r.user.username:
+            tally.users.append(r.user.username)
         if r.user_id == viewer_id:
             tally.mine = True
+    for tally in tallies.values():
+        tally.users.sort(key=str.lower)
     return list(tallies.values())
 
 
@@ -189,6 +255,35 @@ def _pinned_out(msg: ChatMessage) -> PinnedMessageOut:
         avatar_url=msg.user.avatar_url,
         content=msg.content,
         created_at=msg.created_at,
+        has_image=msg.image_url is not None,
+    )
+
+
+def _poll_out(msg: ChatMessage, viewer_id: int) -> Optional[ChatPollOut]:
+    if not msg.poll_options:
+        return None
+    voters_by_option: dict[int, list[str]] = defaultdict(list)
+    mine = None
+    for v in msg.poll_votes:
+        if v.user is not None:
+            voters_by_option[v.option_id].append(v.user.username)
+        if v.user_id == viewer_id:
+            mine = v.option_id
+    closed = bool(msg.poll_expires_at is not None and datetime.utcnow() >= msg.poll_expires_at)
+    return ChatPollOut(
+        options=[
+            ChatPollOptionOut(
+                id=o.id,
+                label=o.label,
+                count=len(voters_by_option[o.id]),
+                voters=sorted(voters_by_option[o.id], key=str.casefold),
+            )
+            for o in msg.poll_options
+        ],
+        total=len(msg.poll_votes),
+        my_option_id=mine,
+        expires_at=msg.poll_expires_at,
+        closed=closed,
     )
 
 
@@ -200,6 +295,7 @@ def _serialize(msg: ChatMessage, viewer_id: int) -> ChatMessageOut:
             id=msg.reply_to.id,
             username=msg.reply_to.user.username,
             content=content[:REPLY_PREVIEW_LEN] + "…" if len(content) > REPLY_PREVIEW_LEN else content,
+            has_image=msg.reply_to.image_url is not None,
         )
     return ChatMessageOut(
         id=msg.id,
@@ -216,6 +312,8 @@ def _serialize(msg: ChatMessage, viewer_id: int) -> ChatMessageOut:
         reactions=_reaction_summaries(msg, viewer_id),
         link_preview=_link_preview_out(msg),
         mentions=[ChatMentionOut(user_id=m.user_id, username=m.user.username) for m in msg.mentions],
+        image_url=msg.image_url,
+        poll=_poll_out(msg, viewer_id),
     )
 
 
@@ -256,87 +354,212 @@ def _fetch_and_store_link_preview(message_id: int, url: str) -> None:
 
 # ── REST ──────────────────────────────────────────────────────────────────────
 
-@router.get("/{event_id}/messages", response_model=list[ChatMessageOut])
+@router.get("/messages", response_model=ChatThreadOut)
 def list_messages(
-    event_id: int,
+    before_id: Optional[int] = Query(None, ge=1),
+    limit: int = Query(PAGE_SIZE, ge=1, le=PAGE_MAX),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
-    messages = (
-        db.query(ChatMessage)
-        .options(*_MESSAGE_LOAD_OPTIONS)
-        .filter(ChatMessage.event_id == event_id)
-        .order_by(ChatMessage.created_at.desc())
-        .limit(HISTORY_LIMIT)
-        .all()
+    """A page of the thread, oldest first: the latest `limit` messages, or the
+    ones before `before_id` (scrolling up). With the LANs (the separators) and
+    the members (the @-mention list), and whether older messages remain."""
+    _require_access(db, user)
+    q = db.query(ChatMessage).options(*_MESSAGE_LOAD_OPTIONS)
+    if before_id is not None:
+        q = q.filter(ChatMessage.id < before_id)
+    page = q.order_by(ChatMessage.id.desc()).limit(limit + 1).all()
+    has_more = len(page) > limit
+    page = page[:limit]
+    read = db.get(ChatRead, user.id)
+    mine = db.query(ChatMessage.id).filter(ChatMessage.user_id == user.id).order_by(ChatMessage.id.desc()).first()
+    seen_by = None
+    if mine is not None:
+        count = db.query(ChatRead).join(User, User.id == ChatRead.user_id).filter(
+            ChatRead.user_id != user.id, ChatRead.last_read_message_id >= mine.id,
+            User.is_active == True, User.deleted_at.is_(None),  # noqa: E712
+        ).count()
+        seen_by = ChatSeenOut(message_id=mine.id, count=count)
+    lans = db.query(LanEvent.id, LanEvent.title, LanEvent.start_date, LanEvent.end_date).order_by(
+        LanEvent.start_date, LanEvent.id,
+    ).all()
+    return ChatThreadOut(
+        messages=[_serialize(m, user.id) for m in reversed(page)],
+        has_more=has_more,
+        lans=[{"id": i, "title": t, "start_date": s, "end_date": e} for i, t, s, e in lans],
+        members=[{"user_id": m.id, "username": m.username, "avatar_url": m.avatar_url} for m in _members(db)],
+        can_write=thread_event(db) is not None,
+        last_read_id=read.last_read_message_id if read else 0,
+        seen_by=seen_by,
     )
-    return [_serialize(m, user.id) for m in reversed(messages)]
 
 
-@router.post("/{event_id}/messages", response_model=ChatMessageOut, status_code=201)
+@router.get("/unread", response_model=ChatUnreadOut)
+def unread(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """For the badges (Navbar, Hub), polled: messages of others past the last
+    one read, up to UNREAD_CAP + 1 (the badge shows 99+). Cheap: an indexed
+    count, stopped early."""
+    _require_access(db, user)
+    read = db.get(ChatRead, user.id)
+    last = read.last_read_message_id if read else 0
+    count = (
+        db.query(ChatMessage.id)
+        .filter(ChatMessage.id > last, ChatMessage.user_id != user.id)
+        .limit(UNREAD_CAP + 1)
+        .count()
+    )
+    return ChatUnreadOut(count=count, notify_all=bool(read and read.notify_all))
+
+
+@router.post("/read", response_model=ChatUnreadOut)
+@limiter.limit(ACTION_RATE, key_func=account_key)
+def mark_read(
+    request: Request,
+    data: ChatReadIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Read up to this message. Only ever forward: an older tab catching up
+    can't put the member back. Never past the latest message either: a mark
+    beyond it would count every future message as read, for good."""
+    _require_access(db, user)
+    row = _read_row(db, user.id)
+    latest = db.query(func.max(ChatMessage.id)).scalar() or 0
+    row.last_read_message_id = max(row.last_read_message_id or 0, min(data.message_id, latest))
+    db.commit()
+    return unread(db, user)
+
+
+@router.put("/notify", response_model=ChatUnreadOut)
+def set_notify(data: ChatNotifyIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """A notification for every message (at most one per NOTIFY_EVERY), or
+    only mentions: the member's choice, off by default."""
+    _require_access(db, user)
+    _read_row(db, user.id).notify_all = data.enabled
+    db.commit()
+    return unread(db, user)
+
+
+@router.post("/messages", response_model=ChatMessageOut, status_code=201)
+@limiter.limit(MESSAGE_RATE, key_func=account_key)
 def post_message(
-    event_id: int,
+    request: Request,
     data: ChatMessageCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
-
-    reply_to_id = None
-    if data.reply_to_id is not None:
-        target = (
-            db.query(ChatMessage)
-            .filter(ChatMessage.id == data.reply_to_id, ChatMessage.event_id == event_id)
-            .first()
-        )
-        if not target:
-            raise HTTPException(400, "Message being replied to was not found in this event")
-        reply_to_id = target.id
-
+    _require_access(db, user)
+    event = _writable_event(db)
+    reply_to_id = _reply_target(db, data.reply_to_id)
     content = data.content.strip()
-    msg = ChatMessage(event_id=event_id, user_id=user.id, content=content, reply_to_id=reply_to_id)
+    msg = ChatMessage(event_id=event.id, user_id=user.id, content=content, reply_to_id=reply_to_id)
+    if data.poll_options:
+        msg.poll_options = [ChatPollOption(position=i, label=label) for i, label in enumerate(data.poll_options)]
+        if data.poll_duration_minutes is not None:
+            msg.poll_expires_at = datetime.utcnow() + timedelta(minutes=data.poll_duration_minutes)
     db.add(msg)
     db.commit()
     db.refresh(msg)
+    return _after_post(db, msg, user, background_tasks)
 
-    mentioned = _resolve_mentions(db, event_id, content, user.id)
-    for attendee in mentioned:
-        db.add(ChatMessageMention(message_id=msg.id, user_id=attendee.id))
-        # recipient_user_id-scoped: only this one attendee's desktop app will
-        # ever poll this row (router_activity.py's _visible_to) — everyone
-        # else's activity feed/toast pipeline never sees it.
+
+@router.post("/messages/image", response_model=ChatMessageOut, status_code=201)
+@limiter.limit(IMAGE_RATE, key_func=account_key)
+async def post_image(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    content: str = Form(""),
+    reply_to_id: Optional[int] = Form(None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Lot 3: a photo or a GIF, with an optional caption. A photo is
+    re-encoded to WebP without its metadata (where it was taken never leaves),
+    a GIF is kept as sent (uploads.store_image_or_gif). An empty caption earns
+    no XP (xp.counted_chat_messages counts text)."""
+    _require_access(db, user)
+    event = _writable_event(db)
+    caption = content.strip()
+    if len(caption) > CAPTION_MAX:
+        raise HTTPException(400, f"A caption has at most {CAPTION_MAX} characters")
+    reply = _reply_target(db, reply_to_id)
+    data = await read_capped(file, MAX_IMAGE_BYTES)
+    # Decoding and encoding are CPU work: off the event loop, one image at a time.
+    url = await run_in_threadpool(
+        store_image_or_gif, data, subdir=UPLOAD_SUBDIR, prefix="chat", box=IMAGE_BOX, quality=IMAGE_QUALITY,
+    )
+    del data
+    msg = ChatMessage(event_id=event.id, user_id=user.id, content=caption, reply_to_id=reply, image_url=url)
+    try:
+        db.add(msg)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        remove_upload(url, UPLOAD_SUBDIR)
+        raise
+    db.refresh(msg)
+    return _after_post(db, msg, user, background_tasks)
+
+
+def _writable_event(db: Session) -> LanEvent:
+    """The LAN a new message goes to; none yet, the thread is read-only."""
+    event = thread_event(db)
+    if event is None:
+        raise HTTPException(409, "The chat opens with the crew's first LAN")
+    return event
+
+
+def _reply_target(db: Session, reply_to_id: Optional[int]) -> Optional[int]:
+    if reply_to_id is None:
+        return None
+    target = db.query(ChatMessage.id).filter(ChatMessage.id == reply_to_id).first()
+    if not target:
+        raise HTTPException(400, "Message being replied to was not found")
+    return target.id
+
+
+def _after_post(db: Session, msg: ChatMessage, user: User, background_tasks: BackgroundTasks) -> ChatMessageOut:
+    """What every new message sets off, once it is stored: mentions and their
+    notifications, the every-message subscribers, the author's read mark, the
+    link preview."""
+    content = msg.content
+    mentioned = _resolve_mentions(db, content, user.id)
+    for member in mentioned:
+        db.add(ChatMessageMention(message_id=msg.id, user_id=member.id))
+        # recipient_user_id-scoped: only this member's feed and desktop app
+        # ever see this row (router_activity.py's _visible_to).
         add_activity(
             db, user_id=user.id, action="chat_mention",
-            description=f"mentioned you in {event.title}'s chat",
-            entity_type="chat_message", entity_id=msg.id, recipient_user_id=attendee.id,
+            description="mentioned you in the Craving Chat",
+            entity_type="chat_message", entity_id=msg.id, recipient_user_id=member.id,
         )
-    if mentioned:
-        db.commit()
+    _notify_subscribers(db, msg, user, {m.id for m in mentioned})
+    # The author has read their own message.
+    row = _read_row(db, user.id)
+    row.last_read_message_id = max(row.last_read_message_id or 0, msg.id)
+    db.commit()
 
     url = link_preview.first_url(content)
     if url:
         background_tasks.add_task(_fetch_and_store_link_preview, msg.id, url)
 
-    msg = _message_or_404(db, event_id, msg.id)  # re-load with reply_to/user/reactions/mentions eager-loaded
-    return _serialize(msg, user.id)
+    return _serialize(_message_or_404(db, msg.id), user.id)  # re-loaded with its relations
 
 
-@router.patch("/{event_id}/messages/{message_id}", response_model=ChatMessageOut)
+@router.patch("/messages/{message_id}", response_model=ChatMessageOut)
+@limiter.limit(ACTION_RATE, key_func=account_key)
 def edit_message(
-    event_id: int,
+    request: Request,
     message_id: int,
     data: ChatMessageUpdate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
-    msg = _message_or_404(db, event_id, message_id)
+    _require_access(db, user)
+    msg = _message_or_404(db, message_id)
     if msg.user_id != user.id:
         raise HTTPException(403, "You can only edit your own messages")
     if datetime.utcnow() - msg.created_at > EDIT_WINDOW:
@@ -351,19 +574,16 @@ def edit_message(
     msg.edited_at = now
     msg.updated_at = now
 
-    # Recomputed so the (server-confirmed) highlighting stays correct after
-    # an edit — but deliberately fires no new notification either way: a
-    # newly-added mention on edit doesn't toast the recipient, and a removed
-    # one doesn't retract an already-delivered toast. Keeps this v1 simple
-    # and avoids notifying on every typo fix.
+    # Recomputed so the highlighting stays right after an edit — but no new
+    # notification either way: an added mention doesn't toast, a removed one
+    # doesn't retract a delivered toast, and a typo fix never re-notifies.
     db.query(ChatMessageMention).filter(ChatMessageMention.message_id == msg.id).delete()
-    for attendee in _resolve_mentions(db, event_id, content, user.id):
-        db.add(ChatMessageMention(message_id=msg.id, user_id=attendee.id))
+    for member in _resolve_mentions(db, content, user.id):
+        db.add(ChatMessageMention(message_id=msg.id, user_id=member.id))
 
     if new_url != old_url:
-        # The link changed (or was removed) — drop the stale preview right
-        # away rather than leaving yesterday's link's card under today's
-        # text; a fresh one is re-fetched below if there's a new link.
+        # The link changed or went: drop the stale preview now; a new link's
+        # is fetched below.
         msg.link_preview_url = None
         msg.link_preview_title = None
         msg.link_preview_description = None
@@ -378,9 +598,10 @@ def edit_message(
     return _serialize(msg, user.id)
 
 
-@router.post("/{event_id}/messages/{message_id}/react", response_model=ChatMessageOut)
+@router.post("/messages/{message_id}/react", response_model=ChatMessageOut)
+@limiter.limit(ACTION_RATE, key_func=account_key)
 def react_to_message(
-    event_id: int,
+    request: Request,
     message_id: int,
     data: ChatReactionIn,
     db: Session = Depends(get_db),
@@ -388,9 +609,8 @@ def react_to_message(
 ):
     """WhatsApp-style: at most one reaction per person per message. Sending
     the same emoji again clears it; sending a different one replaces it."""
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
-    msg = _message_or_404(db, event_id, message_id)
+    _require_access(db, user)
+    msg = _message_or_404(db, message_id)
 
     existing = (
         db.query(ChatMessageReaction)
@@ -404,111 +624,150 @@ def react_to_message(
     else:
         db.add(ChatMessageReaction(message_id=message_id, user_id=user.id, emoji=data.emoji))
 
-    # Not a content edit — edited_at stays untouched — but it must still bump
-    # updated_at, the only signal chat_ws's poll loop has that this row
-    # changed (no new row is inserted for a reaction).
+    # Not a content edit (edited_at stays), but updated_at must move: it's the
+    # only sign the WebSocket poll has that this row changed.
     msg.updated_at = datetime.utcnow()
     db.commit()
-    msg = _message_or_404(db, event_id, message_id)
-    return _serialize(msg, user.id)
+    return _serialize(_message_or_404(db, message_id), user.id)
 
 
-@router.delete("/{event_id}/messages/{message_id}")
+@router.post("/messages/{message_id}/vote", response_model=ChatMessageOut)
+@limiter.limit(ACTION_RATE, key_func=account_key)
+def vote(
+    request: Request,
+    message_id: int,
+    data: ChatVoteIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Lot 3: vote on a poll — one vote per member: another choice moves it,
+    the same choice again takes it back. Like a reaction, it moves
+    updated_at: every open chat gets the new counts."""
+    _require_access(db, user)
+    msg = _message_or_404(db, message_id)
+    if not msg.poll_options:
+        raise HTTPException(400, "This message is not a poll")
+    if msg.poll_expires_at is not None and datetime.utcnow() >= msg.poll_expires_at:
+        raise HTTPException(400, "This poll has ended")
+    if data.option_id not in {o.id for o in msg.poll_options}:
+        raise HTTPException(400, "Not a choice of this poll")
+    mine = db.query(ChatPollVote).filter(ChatPollVote.message_id == msg.id, ChatPollVote.user_id == user.id).first()
+    if mine and mine.option_id == data.option_id:
+        db.delete(mine)
+    elif mine:
+        mine.option_id = data.option_id
+    else:
+        db.add(ChatPollVote(message_id=msg.id, option_id=data.option_id, user_id=user.id))
+    msg.updated_at = datetime.utcnow()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two clicks at once: the other one just recorded this member's vote
+        # (uq_chat_poll_votes_message_user). Set that vote rather than answer 500.
+        db.rollback()
+        mine = db.query(ChatPollVote).filter(ChatPollVote.message_id == message_id, ChatPollVote.user_id == user.id).first()
+        if mine is None:
+            raise HTTPException(409, "Your vote wasn't recorded, try again")
+        mine.option_id = data.option_id
+        db.query(ChatMessage).filter(ChatMessage.id == message_id).update(
+            {ChatMessage.updated_at: datetime.utcnow()}, synchronize_session=False
+        )
+        db.commit()
+    return _serialize(_message_or_404(db, message_id), user.id)
+
+
+@router.delete("/messages/{message_id}")
+@limiter.limit(ACTION_RATE, key_func=account_key)
 def delete_message(
-    event_id: int,
+    request: Request,
     message_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
-    msg = db.query(ChatMessage).filter(ChatMessage.id == message_id, ChatMessage.event_id == event_id).first()
+    _require_access(db, user)
+    msg = db.query(ChatMessage).filter(ChatMessage.id == message_id).first()
     if not msg:
         raise HTTPException(404, "Message not found")
     if msg.user_id != user.id:
         raise HTTPException(403, "You can only delete your own messages")
+    # Links the ORM doesn't follow, cleared before the delete (foreign keys
+    # are enforced): replies keep their text without the quote, the thread's
+    # pin goes, and so does a LAN pin from before 1.6.0 (lan_events still
+    # points at messages).
+    db.query(ChatMessage).filter(ChatMessage.reply_to_id == msg.id).update(
+        {ChatMessage.reply_to_id: None}, synchronize_session=False
+    )
+    db.query(LanEvent).filter(LanEvent.pinned_message_id == msg.id).update(
+        {LanEvent.pinned_message_id: None}, synchronize_session=False
+    )
+    if _pin_id(db) == msg.id:
+        _set_pin(db, None)
+    # A poll's votes, then its choices (the votes point at them).
+    db.query(ChatPollVote).filter(ChatPollVote.message_id == msg.id).delete(synchronize_session=False)
+    db.query(ChatPollOption).filter(ChatPollOption.message_id == msg.id).delete(synchronize_session=False)
+    image = msg.image_url
     db.delete(msg)
     db.commit()
+    remove_upload(image, UPLOAD_SUBDIR)  # after the commit: a failed delete keeps its file
+    _deleted.append((datetime.utcnow(), message_id))
     return {"ok": True}
 
 
-@router.get("/{event_id}/pinned", response_model=PinnedMessageOut | None)
-def get_pinned(
-    event_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
-    if not event.pinned_message_id:
+@router.get("/pinned", response_model=Optional[PinnedMessageOut])
+def get_pinned(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _require_access(db, user)
+    pin = _pin_id(db)
+    if pin is None:
         return None
-    msg = (
-        db.query(ChatMessage)
-        .options(selectinload(ChatMessage.user))
-        .filter(ChatMessage.id == event.pinned_message_id)
-        .first()
-    )
+    msg = db.query(ChatMessage).options(selectinload(ChatMessage.user)).filter(ChatMessage.id == pin).first()
     return _pinned_out(msg) if msg else None
 
 
-@router.post("/{event_id}/pin/{message_id}", response_model=PinnedMessageOut)
-def pin_message(
-    event_id: int,
-    message_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """Admin-only, same tier as posting an announcement — pinning displaces
-    whatever else was pinned (at most one per event, see LanEvent's own
-    docstring on pinned_message_id). Live-pushed to every connected client
-    by chat_ws's poll loop (it watches event.pinned_message_id alongside
-    message changes), so this endpoint itself doesn't need to touch the
-    WebSocket layer at all."""
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
+@router.post("/pin/{message_id}", response_model=PinnedMessageOut)
+def pin_message(message_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Admin-only, like an announcement: pinning replaces what was pinned (one
+    pin for the thread). Every connected client gets it from chat_ws's poll."""
+    _require_access(db, user)
     if user.role != "admin":
         raise HTTPException(403, "Only admins can pin a message")
-    msg = _message_or_404(db, event_id, message_id)
-    event.pinned_message_id = msg.id
+    msg = _message_or_404(db, message_id)
+    _set_pin(db, msg.id)
     db.commit()
     return _pinned_out(msg)
 
 
-@router.delete("/{event_id}/pin")
-def unpin_message(
-    event_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    event = _event_or_404(db, event_id)
-    _require_room_access(db, event, user)
+@router.delete("/pin")
+def unpin_message(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _require_access(db, user)
     if user.role != "admin":
         raise HTTPException(403, "Only admins can unpin a message")
-    event.pinned_message_id = None
+    _set_pin(db, None)
     db.commit()
     return {"ok": True}
 
 
 # ── WebSocket (live push) ────────────────────────────────────────────────────
 
-# event_id -> every currently-connected socket in that room's chat_ws. Purely
-# in-process (fine for this app's single-worker, self-hosted-per-crew model —
-# same assumption the SQLite backing store already makes). Used only for the
-# "typing…" ping below: it's ephemeral, never touches the DB, and needs to
-# reach every OTHER open connection immediately — unlike messages/pinned,
-# which are already covered by each connection's own poll-and-push loop.
-_event_connections: dict[int, set[WebSocket]] = defaultdict(set)
-# Open sockets per (event, user): a few tabs or devices are normal, a script
-# opening hundreds is not.
-_user_connections: dict[tuple[int, int], int] = defaultdict(int)
+# Every socket open on the thread. In-process (one worker per crew, as the
+# SQLite store already assumes). Used only to relay "typing…": ephemeral, never
+# in the database, and it must reach every OTHER connection at once — messages
+# and the pin come from each connection's own poll.
+_connections: set[WebSocket] = set()
+# Open sockets per member: a few tabs or devices are normal, hundreds are not.
+_user_connections: dict[int, int] = defaultdict(int)
 MAX_SOCKETS_PER_USER = 5
 # At most one "typing" relay per connection per this many seconds.
 TYPING_MIN_INTERVAL = 1.0
+# Messages deleted lately, (when, id): a deleted row leaves nothing for the
+# updated_at poll to find, so each connection's next tick pushes the ids
+# deleted since its last one (lot 1 of the chat, point 7). In-process, like
+# the connections; bounded — a tick looks 2 s back, 500 is plenty.
+_deleted: deque = deque(maxlen=500)
 
 
-async def _broadcast(event_id: int, payload: dict, *, exclude: WebSocket) -> None:
+async def _broadcast(payload: dict, *, exclude: WebSocket) -> None:
     dead = []
-    for ws in _event_connections.get(event_id, ()):
+    for ws in list(_connections):
         if ws is exclude:
             continue
         try:
@@ -516,89 +775,84 @@ async def _broadcast(event_id: int, payload: dict, *, exclude: WebSocket) -> Non
         except Exception:
             dead.append(ws)
     for ws in dead:
-        _event_connections[event_id].discard(ws)
+        _connections.discard(ws)
 
 
-def _may_stay_connected(db: Session, event_id: int, user_id: int, token_version: int) -> bool:
-    """Everything chat_ws checks at connect, re-checked on an open socket: the
-    session is still valid, the feature is on (or the user is an admin), the
-    chat window is open and the user still attends."""
+def _may_stay_connected(db: Session, user_id: int, token_version: int) -> bool:
+    """What chat_ws checks at connect, re-checked on an open socket: the
+    session is still valid, and the chat is on (or the member is an admin)."""
     if not session_still_valid(db, user_id, token_version):
         return False
     user = db.query(User).filter(User.id == user_id).first()
-    event = db.query(LanEvent).filter(LanEvent.id == event_id).first()
-    if event is None:
-        return False
-    if user.role != "admin" and not is_feature_enabled(db, "craving_chat"):
-        return False
-    return _window_open(db, event) and _is_attendee(db, event_id, user_id)
+    return user is not None and (user.role == "admin" or is_feature_enabled(db, "craving_chat"))
 
 
-def _pinned_id(event_id: int):
+def _current_pin() -> Optional[int]:
     db = SessionLocal()
     try:
-        return db.query(LanEvent.pinned_message_id).filter(LanEvent.id == event_id).scalar()
+        return _pin_id(db)
     finally:
         db.close()
 
 
-def _poll_chat(event_id: int, user_id: int, token_version: int, last_seen_time, last_pinned_id, tick: int):
+def _changed_since(db: Session, since: datetime):
+    """The messages written, edited, reacted to or voted on since `since`."""
+    return (
+        db.query(ChatMessage)
+        .options(*_MESSAGE_LOAD_OPTIONS)
+        .filter(ChatMessage.updated_at > since)
+    )
+
+
+def _poll_chat(user_id: int, token_version: int, last_seen_time, last_pinned_id, tick: int):
     """One tick of _push_loop, synchronous and in a worker thread (Q-8 of the
     2026-10-20 review): (session still valid, this tick's watermark, changed
-    messages to push or None, (pinned id, payload) when the pin changed else None)."""
+    messages to push or None, (pin id, payload) when the pin changed else None)."""
     db = SessionLocal()
     try:
-        if tick % WS_RECHECK_EVERY == 0 and not _may_stay_connected(db, event_id, user_id, token_version):
-            return False, None, None, None
+        if tick % WS_RECHECK_EVERY == 0 and not _may_stay_connected(db, user_id, token_version):
+            return False, None, None, None, None
         tick_time = datetime.utcnow()
-        changed = (
-            db.query(ChatMessage)
-            .options(*_MESSAGE_LOAD_OPTIONS)
-            .filter(ChatMessage.event_id == event_id, ChatMessage.updated_at > last_seen_time)
-            .order_by(ChatMessage.id.asc())
-            .all()
-        )
+        # No ORDER BY: SQLite would then walk the whole table by id instead of
+        # using the index on updated_at (0056), on every socket, every 2 s.
+        # The few rows that changed are put in order here.
+        changed = _changed_since(db, last_seen_time).all()
+        changed.sort(key=lambda m: m.id)
         items = [_serialize(m, user_id).model_dump(mode="json") for m in changed] if changed else None
         pinned = None
-        pinned_id = db.query(LanEvent.pinned_message_id).filter(LanEvent.id == event_id).scalar()
-        if pinned_id != last_pinned_id:
+        pin = _pin_id(db)
+        if pin != last_pinned_id:
             payload = None
-            if pinned_id is not None:
-                msg = (
-                    db.query(ChatMessage)
-                    .options(selectinload(ChatMessage.user))
-                    .filter(ChatMessage.id == pinned_id)
-                    .first()
-                )
+            if pin is not None:
+                msg = db.query(ChatMessage).options(selectinload(ChatMessage.user)).filter(ChatMessage.id == pin).first()
                 payload = _pinned_out(msg).model_dump(mode="json") if msg else None
-            pinned = (pinned_id, payload)
-        return True, tick_time, items, pinned
+            pinned = (pin, payload)
+        gone = [message_id for at, message_id in list(_deleted) if at > last_seen_time]
+        return True, tick_time, items, pinned, gone or None
     finally:
         db.close()
 
 
-async def _push_loop(websocket: WebSocket, event_id: int, user_id: int, token_version: int) -> None:
-    """Polls for anything a connected client needs pushed to it: changed
-    messages (watermark, not an id — a message can change via edit/reaction
-    with no new row appearing, so "did MAX(id) grow" isn't enough here, every
-    tick re-fetches anything touched since the last one) and, piggybacked on
-    the same 2s tick since it changes about as rarely, the event's pinned
-    message pointer. One extra cheap column read per tick beats a second poll
-    loop for something that changes this infrequently."""
+async def _push_loop(websocket: WebSocket, user_id: int, token_version: int) -> None:
+    """Pushes what changed since the last tick: messages (a watermark, not an
+    id — an edit or a reaction changes a row without adding one) and, on the
+    same 2 s tick since it changes about as rarely, the pin."""
     last_seen_time = datetime.utcnow()
-    last_pinned_id = await run_in_threadpool(_pinned_id, event_id)
+    last_pinned_id = await run_in_threadpool(_current_pin)
 
     tick = 0
     while True:
         tick += 1
-        ok, tick_time, items, pinned = await run_in_threadpool(
-            _poll_chat, event_id, user_id, token_version, last_seen_time, last_pinned_id, tick,
+        ok, tick_time, items, pinned, gone = await run_in_threadpool(
+            _poll_chat, user_id, token_version, last_seen_time, last_pinned_id, tick,
         )
         if not ok:
             await close_unauthorized(websocket)
             return
         if items:
             await websocket.send_json({"type": "messages", "items": items})
+        if gone:
+            await websocket.send_json({"type": "deleted", "ids": gone})
         last_seen_time = tick_time
         if pinned is not None:
             last_pinned_id, payload = pinned
@@ -606,13 +860,11 @@ async def _push_loop(websocket: WebSocket, event_id: int, user_id: int, token_ve
         await asyncio.sleep(2)
 
 
-async def _receive_loop(websocket: WebSocket, event_id: int, user_id: int, username: str) -> None:
-    """The only thing a client ever sends is an ephemeral "I'm typing" ping
-    (no persistence, nothing to poll for) — relayed to every other currently
-    connected client in the same room. Anything malformed/unexpected is
-    ignored rather than killing the connection; a disconnect ends this loop,
-    and so does any other receive error (a closed socket would otherwise
-    spin here forever). Typing relays are throttled per connection."""
+async def _receive_loop(websocket: WebSocket, user_id: int, username: str) -> None:
+    """The only thing a client sends is an ephemeral "I'm typing" ping,
+    relayed to every other open connection. Anything malformed is ignored; a
+    disconnect (or any other receive error) ends the loop. Throttled per
+    connection."""
     last_typing = 0.0
     while True:
         try:
@@ -624,11 +876,11 @@ async def _receive_loop(websocket: WebSocket, event_id: int, user_id: int, usern
             if now - last_typing < TYPING_MIN_INTERVAL:
                 continue
             last_typing = now
-            await _broadcast(event_id, {"type": "typing", "user_id": user_id, "username": username}, exclude=websocket)
+            await _broadcast({"type": "typing", "user_id": user_id, "username": username}, exclude=websocket)
 
 
-@router.websocket("/{event_id}/ws")
-async def chat_ws(websocket: WebSocket, event_id: int):
+@router.websocket("/ws")
+async def chat_ws(websocket: WebSocket):
     # The client authenticates with its first frame — see auth.authenticate_websocket.
     session = await authenticate_websocket(websocket)
     if session is None:
@@ -638,28 +890,24 @@ async def chat_ws(websocket: WebSocket, event_id: int):
     db = SessionLocal()
     try:
         user = db.query(User).filter(User.id == user_id, User.is_active == True).first()  # noqa: E712
-        event = db.query(LanEvent).filter(LanEvent.id == event_id).first()
-        if user is None or event is None:
+        if user is None:
             await websocket.close(code=4404)
             return
         if user.role != "admin" and not is_feature_enabled(db, "craving_chat"):
             await websocket.close(code=4404)
             return
-        if not _window_open(db, event) or not _is_attendee(db, event_id, user_id):
-            await websocket.close(code=4403)
-            return
         username = user.username
     finally:
         db.close()
 
-    if _user_connections[(event_id, user_id)] >= MAX_SOCKETS_PER_USER:
+    if _user_connections[user_id] >= MAX_SOCKETS_PER_USER:
         await websocket.close(code=4429)
         return
-    _user_connections[(event_id, user_id)] += 1
-    _event_connections[event_id].add(websocket)
+    _user_connections[user_id] += 1
+    _connections.add(websocket)
     try:
-        push_task = asyncio.create_task(_push_loop(websocket, event_id, user_id, token_version))
-        receive_task = asyncio.create_task(_receive_loop(websocket, event_id, user_id, username))
+        push_task = asyncio.create_task(_push_loop(websocket, user_id, token_version))
+        receive_task = asyncio.create_task(_receive_loop(websocket, user_id, username))
         done, pending = await asyncio.wait({push_task, receive_task}, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
@@ -671,11 +919,7 @@ async def chat_ws(websocket: WebSocket, event_id: int):
             except (WebSocketDisconnect, asyncio.CancelledError):
                 pass
     finally:
-        _user_connections[(event_id, user_id)] -= 1
-        if _user_connections[(event_id, user_id)] <= 0:
-            del _user_connections[(event_id, user_id)]
-        conns = _event_connections.get(event_id)
-        if conns is not None:
-            conns.discard(websocket)
-            if not conns:
-                del _event_connections[event_id]
+        _user_connections[user_id] -= 1
+        if _user_connections[user_id] <= 0:
+            del _user_connections[user_id]
+        _connections.discard(websocket)

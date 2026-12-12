@@ -24,6 +24,7 @@ from models import (
     LanEvent,
     MediaItem,
     MediaReaction,
+    MerchOwned,
     MiniGameScore,
     Team,
     Tournament,
@@ -31,7 +32,7 @@ from models import (
 )
 from minigames_registry import GAMES
 from router_settings import is_feature_enabled
-from tournament_stats import team_records, tournaments_for_event, winning_user_ids
+from tournament_stats import stats_load_options, team_records, tournaments_for_event, winning_user_ids
 
 
 @dataclass(frozen=True)
@@ -87,14 +88,7 @@ def _minigame_titles_held(db: Session, user_id: int) -> int:
 
 
 def _event_tournaments(db: Session, event_id: int) -> List[Tournament]:
-    return tournaments_for_event(
-        db,
-        event_id,
-        options=(
-            selectinload(Tournament.teams).selectinload(Team.members),
-            selectinload(Tournament.matches),
-        ),
-    )
+    return tournaments_for_event(db, event_id, options=stats_load_options())
 
 
 def event_badges(db: Session, event: LanEvent, *, include_financial: bool) -> List[BadgeAward]:
@@ -266,10 +260,7 @@ def user_badges(db: Session, user_id: int) -> List[BadgeAward]:
     completed = (
         db.query(Tournament)
         .filter(Tournament.status == "completed")
-        .options(
-            selectinload(Tournament.teams).selectinload(Team.members),
-            selectinload(Tournament.matches),
-        )
+        .options(*stats_load_options())
         .all()
     )
     for t in completed:
@@ -299,5 +290,12 @@ def user_badges(db: Session, user_id: int) -> List[BadgeAward]:
         titles = _minigame_titles_held(db, user_id)
         if titles >= 1:
             awards.append(_award("arcade_champion", user, titles))
+
+    # "In the crew's colours": said "I have one" of the crew's merch. Cosmetic
+    # only — no XP, no discount (router_merch.py).
+    if is_feature_enabled(db, "merch"):
+        owned = db.query(MerchOwned).filter(MerchOwned.user_id == user_id).count()
+        if owned >= 1:
+            awards.append(_award("crew_colours", user, owned))
 
     return awards

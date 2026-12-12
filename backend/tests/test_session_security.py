@@ -187,9 +187,15 @@ def test_ws_ignores_a_token_in_the_query_string(client):
 def test_ws_auth_frame_gets_past_authentication(client):
     make_user("alice")
     token = login(client, "alice")
-    # Event 999 doesn't exist: 4404 means the token was accepted and the
-    # socket moved on to the chat checks.
-    assert _ws_close_code(client, "/api/chat/999/ws", {"type": "auth", "token": token}) == 4404
+    # The chat switched off: 4404 means the token was accepted and the socket
+    # moved on to the chat's own checks (a member, not an admin).
+    s = database.SessionLocal()
+    try:
+        s.add(models.AppSetting(key="craving_chat_enabled", value="false"))
+        s.commit()
+    finally:
+        s.close()
+    assert _ws_close_code(client, "/api/chat/ws", {"type": "auth", "token": token}) == 4404
 
 
 def test_open_ws_is_closed_when_the_session_is_revoked(client, monkeypatch):

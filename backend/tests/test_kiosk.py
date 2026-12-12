@@ -332,3 +332,63 @@ def test_token_in_query_string_is_no_longer_accepted(client, admin):
     token = _mint(client, admin)
     assert client.get(f"/api/kiosk/summary?token={token}").status_code == 401
     assert client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).status_code == 200
+
+
+# ── Up next: planning slots on the half hour and past midnight ────────────────
+
+def test_up_next_and_countdown_with_half_hours_and_a_lan_night(client, admin, monkeypatch):
+    """Planning slots are naive local times (router_planning): "up next" is
+    compared with the local now, and the countdown target goes out in UTC
+    because the screen counts down from `target - server_time`. In Paris in
+    January (UTC+1), a 23:00 slot is 22:00 UTC."""
+    from datetime import datetime
+
+    import router_kiosk
+
+    _enable_kiosk(client, admin)
+    token = _mint(client, admin)
+    for key, value in (("planning_enabled", "true"), ("app_timezone", "Europe/Paris")):
+        client.put(f"/api/settings/{key}", json={"value": value}, headers=auth_header(admin)).raise_for_status()
+    event_id = client.post(
+        "/api/events/", json={"title": "Winter LAN", "start_date": "2099-01-10", "end_date": "2099-01-12"},
+        headers=auth_header(admin),
+    ).json()["id"]
+    for game, start, end in (
+        ("Ended", "2099-01-10T20:30:00", "2099-01-10T22:30:00"),
+        ("Night", "2099-01-10T23:00:00", "2099-01-11T02:00:00"),     # one block across midnight
+        ("Playing", "2099-01-10T22:30:00", "2099-01-10T23:30:00"),
+        ("Late", "2099-01-11T00:30:00", "2099-01-11T01:30:00"),      # the 10th's night, after midnight
+    ):
+        client.post(
+            f"/api/planning/events/{event_id}/blocks",
+            json={"game": game, "start": start, "end": end, "lock": True}, headers=auth_header(admin),
+        ).raise_for_status()
+    monkeypatch.setattr(router_kiosk, "local_now", lambda db: datetime(2099, 1, 10, 22, 45))
+
+    body = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    assert [(b["game"], b["locked_start"], b["locked_end"]) for b in body["up_next"]] == [
+        ("Playing", "2099-01-10T22:30:00", "2099-01-10T23:30:00"),
+        ("Night", "2099-01-10T23:00:00", "2099-01-11T02:00:00"),
+        ("Late", "2099-01-11T00:30:00", "2099-01-11T01:30:00"),
+    ]
+    assert body["countdown"] == {"label": "Night", "target": "2099-01-10T22:00:00"}
+
+    # Once the night slot has started, the countdown moves to the next one.
+    monkeypatch.setattr(router_kiosk, "local_now", lambda db: datetime(2099, 1, 11, 0, 0))
+    body = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    assert [b["game"] for b in body["up_next"]] == ["Night", "Late"]
+    assert body["countdown"] == {"label": "Late", "target": "2099-01-10T23:30:00"}
+
+
+def test_countdown_to_the_event_start_is_local_midnight_in_utc(client, admin):
+    _enable_kiosk(client, admin)
+    token = _mint(client, admin)
+    client.put("/api/settings/app_timezone", json={"value": "Europe/Paris"},
+               headers=auth_header(admin)).raise_for_status()
+    client.post(
+        "/api/events/", json={"title": "Winter LAN", "start_date": "2099-01-10", "end_date": "2099-01-12"},
+        headers=auth_header(admin),
+    ).raise_for_status()
+    body = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    # 00:00 in Paris on the 10th, UTC+1 in January.
+    assert body["countdown"] == {"label": "Winter LAN", "target": "2099-01-09T23:00:00"}

@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { X, Heart } from 'lucide-react'
+import { X, Heart, Sparkles } from 'lucide-react'
+import { milestoneTitle } from '../../lib/milestone'
+import { hasWhatsNew } from '../../lib/whatsNew'
 import ExternalLink from './ExternalLink'
 
 const SPECIAL_THANKS = [
@@ -8,8 +10,9 @@ const SPECIAL_THANKS = [
   'Dastingo', 'SquallMax', 'Alfred', 'Michistratavu',
 ]
 
-export default function AboutModal({ onClose }: { onClose: () => void }) {
+export default function AboutModal({ onClose, onWhatsNew }: { onClose: () => void; onWhatsNew?: () => void }) {
   const { t } = useTranslation()
+  const title = milestoneTitle()
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -72,9 +75,19 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <p className="font-mono-label text-muted-foreground text-[10px] pt-2 border-t border-border">
-            1.5.3
-          </p>
+          <div className="pt-2 border-t border-border">
+            <p className="font-mono-label text-muted-foreground text-[10px]">1.6.0</p>
+            {title && <p className="font-mono-label text-accent text-[11px] mt-1">{title}</p>}
+            {onWhatsNew && hasWhatsNew() && (
+              <button
+                type="button"
+                onClick={onWhatsNew}
+                className="mt-3 flex items-center gap-1.5 font-mono-label text-[10px] text-muted-foreground hover:text-accent transition-colors duration-150"
+              >
+                <Sparkles size={11} aria-hidden="true" /> {t('whatsNew.title')}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

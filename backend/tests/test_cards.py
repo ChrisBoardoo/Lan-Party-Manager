@@ -63,9 +63,13 @@ def lan(client):
                                 created_by=ids["founder"])
         s.add(event)
         s.flush()
+        # Answered long before the LAN: an answer is a day's action for the
+        # daily booster, and these shouldn't pay one in every test.
+        answered = datetime.utcnow() - timedelta(days=90)
         for n in names:
             s.add(models.EventRSVP(event_id=event.id, user_id=ids[n], status="in",
-                                   arrival_date=event.start_date, departure_date=event.end_date))
+                                   arrival_date=event.start_date, departure_date=event.end_date,
+                                   created_at=answered))
         s.commit()
         event_id = event.id
     finally:
@@ -136,7 +140,9 @@ def test_booster_size_follows_the_pool():
 
 
 def test_epic_rates_are_by_source_and_within_one_to_ten_percent():
-    assert EPIC_RATES == {"attendance": 0.08, "xp_level": 0.06, "trophy": 0.10, "purchase": 0.05}
+    assert EPIC_RATES == {
+        "attendance": 0.08, "xp_level": 0.06, "trophy": 0.10, "purchase": 0.05, "souvenir": 0.08, "daily": 0.03,
+    }
     assert all(0.01 <= r <= 0.10 for r in EPIC_RATES.values())
 
 
@@ -386,6 +392,21 @@ def test_buying_spends_the_balance_not_the_level(client, lan):
     after = client.get(f"/api/xp/users/{lan['ids']['alice']}", headers=_h(lan, "alice")).json()
     assert (after["total"], after["level"]) == (before["total"], before["level"])
     assert client.post("/api/cards/boosters/buy", headers=_h(lan, "alice")).status_code == 400
+
+
+def test_recycled_xp_buys_a_booster_as_the_shop_says(client, lan, monkeypatch):
+    """Recycled duplicates pay spendable XP. The shop (xp_balance) counted it
+    and the purchase didn't, so a balance made of it read "enough" and the
+    purchase answered "Not enough XP" (CrossWax, 2026-12-03, 1.6.0-rc5)."""
+    _xp_on(client, lan)
+    assert client.post("/api/cards/boosters/buy", headers=_h(lan, "alice")).status_code == 200  # her 100 earned
+    assert _me(client, lan, "alice")["xp_balance"] == 0
+
+    monkeypatch.setattr(cards, "recycled_xp", lambda db, user_id: BOOSTER_PRICE_XP + 76)
+    assert _me(client, lan, "alice")["xp_balance"] == BOOSTER_PRICE_XP + 76
+    resp = client.post("/api/cards/boosters/buy", headers=_h(lan, "alice"))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["xp_balance"] == 76
 
 
 def test_no_purchase_without_xp(client, lan):

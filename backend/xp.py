@@ -16,14 +16,14 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from event_utils import local_day_start_utc, local_today
 from models import (
-    ChatMessage, EventRSVP, EventTrophy, EventTrophyWinner, LanEvent, MediaItem, Team, Tournament, User,
+    ChatMessage, EventRSVP, EventTrophy, EventTrophyWinner, LanEvent, MediaItem, Tournament, User,
 )
 from router_settings import is_feature_enabled
-from tournament_stats import decided_at, decided_matches, match_result, winning_user_ids
+from tournament_stats import decided_at, decided_matches, match_result, stats_load_options, winning_user_ids
 
 # ── Rules: the one place to tune the scale ───────────────────────────────────
 
@@ -31,8 +31,14 @@ from tournament_stats import decided_at, decided_matches, match_result, winning_
 MATCH_WIN_XP = {"final": 100, "semifinal": 60, "quarterfinal": 40, "round_of_16": 25}
 # Round-robin rounds ("round_N") and any stage not listed above.
 OTHER_MATCH_WIN_XP = 15
-# On top of the final, for every linked player of the champion team.
-TOURNAMENT_WIN_XP = 50
+# On top of the final, for every linked player of the champion team (the only
+# reward of a round-robin's winner beyond its matches). Raised from 50 by
+# CrossWax on 2026-11-25: winning a tournament stays the event of a LAN.
+TOURNAMENT_WIN_XP = 250
+# ...and only in a tournament of at least this many teams with an account
+# (decided with the 250, same day): a two-team "tournament" set up during a LAN
+# would otherwise pay 350 XP for one match. Made-up teams don't count.
+TOURNAMENT_WIN_MIN_TEAMS = 4
 # Per LAN attended ("in" RSVP), from the day after it ends — a reason to come
 # back to LPM the week after. Decided 2026-10-19: showing up is what the crew
 # wants most, and winning was nearly the only way to earn XP at a LAN.
@@ -40,6 +46,19 @@ ATTENDANCE_XP = 100
 # Per monthly contract met (quests.py): two of its objectives in the month.
 # Between two LANs, the way to earn a booster a month without a fake tournament.
 QUEST_XP = 100
+# Per duel won (duels.py: chess between two members), up to a cap per calendar
+# month: five wins pay (decided 2026-11-23 at 100 XP a win, lowered by CrossWax
+# on 2026-11-25 to 35, still five wins). Earned between two LANs, like the
+# contract: a game is played against a member, not farmed alone.
+DUEL_WIN_XP = 35
+DUEL_WIN_XP_PER_MONTH = 5 * DUEL_WIN_XP
+# Per card trade accepted that brought a card new to at least one side
+# (card_trades.pays_xp), to each of the two members, up to a cap per calendar
+# month: five trades pay (decided by CrossWax on 2026-11-25,
+# retention_quotidienne.md §14.2). A round trip brings nobody anything and pays
+# nothing. Earned between two LANs, like a duel: a trade is made with a member.
+TRADE_XP = 50
+TRADE_XP_PER_MONTH = 5 * TRADE_XP
 # Per revealed trophy edition won (co-winners each get it).
 TROPHY_XP = 50
 # Per photo uploaded to Media; videos don't count. Capped per event so a phone
@@ -83,6 +102,8 @@ SOURCE_ORDER = (
     "tournament_win",
     "attendance",
     "quest",
+    "duel_win",
+    "trade",
     "trophy",
     "photo",
     "chat",
@@ -198,8 +219,9 @@ def add_tournament_xp(ledger: _Ledger, tournaments: Sequence[Any], windows: Dict
     earns nothing from it either. And both sides must have an account: a win
     over a team of made-up names is how a fake tournament paid its organizer
     during a LAN (D-2 of the 2026-10-20 review) — with a real opponent, who lost
-    is on record too. The champion bonus follows the same rule: at least two
-    teams with an account."""
+    is on record too. The champion bonus asks more: at least
+    TOURNAMENT_WIN_MIN_TEAMS teams with an account, so that a title means a
+    tournament, not one match between two friends."""
     for t in tournaments:
         event_id = getattr(t, "event_id", None)
         roster = {tm.id: list(dict.fromkeys(m.user_id for m in tm.members if m.user_id)) for tm in t.teams}
@@ -216,7 +238,10 @@ def add_tournament_xp(ledger: _Ledger, tournaments: Sequence[Any], windows: Dict
                 if uid not in both_sides:
                     ledger.add(uid, f"match_{stage}", xp)
         linked_teams = sum(1 for ids in roster.values() if ids)
-        if t.status == "completed" and linked_teams >= 2 and decided_at_a_lan(event_id, decided_at(t), windows):
+        if (
+            t.status == "completed" and linked_teams >= TOURNAMENT_WIN_MIN_TEAMS
+            and decided_at_a_lan(event_id, decided_at(t), windows)
+        ):
             for uid in dict.fromkeys(winning_user_ids(t)):
                 ledger.add(uid, "tournament_win", TOURNAMENT_WIN_XP)
 
@@ -244,11 +269,7 @@ def counted_chat_messages(rows: Sequence[Tuple[int, datetime, str]]) -> Dict[int
 def _build_ledger(db: Session) -> _Ledger:
     ledger = _Ledger()
 
-    tournaments = (
-        db.query(Tournament)
-        .options(selectinload(Tournament.teams).selectinload(Team.members), selectinload(Tournament.matches))
-        .all()
-    )
+    tournaments = db.query(Tournament).options(*stats_load_options()).all()
     add_tournament_xp(ledger, tournaments, lan_windows(db, TOURNAMENT_DAYS_AFTER_END))
 
     # Attendance: every LAN over (as of yesterday) the member was "in" at. An
@@ -269,6 +290,23 @@ def _build_ledger(db: Session) -> _Ledger:
 
         for uid, n in contracts_met(db).items():
             ledger.add(uid, "quest", n * QUEST_XP, n)
+
+    # Duels won, the first few of each month. Imported here: duels.py reaches
+    # this module through activity.add_activity.
+    if is_feature_enabled(db, "duels"):
+        from duels import paying_wins
+
+        for uid, n in paying_wins(db, DUEL_WIN_XP_PER_MONTH // DUEL_WIN_XP).items():
+            ledger.add(uid, "duel_win", n * DUEL_WIN_XP, n)
+
+    # Card trades that brought someone a new card, the first few of each
+    # month. Imported here: card_trades.py reaches this module through
+    # activity.add_activity.
+    if is_feature_enabled(db, "cards_trading"):
+        from card_trades import paying_trades
+
+        for uid, n in paying_trades(db, TRADE_XP_PER_MONTH // TRADE_XP).items():
+            ledger.add(uid, "trade", n * TRADE_XP, n)
 
     # Trophies: revealed editions only — a closed one is still a secret. Gated
     # like the rest of the trophy feature, so a hidden cabinet leaks nothing.

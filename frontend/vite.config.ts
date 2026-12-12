@@ -3,11 +3,31 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // Keep stable vendor libraries in long-lived cacheable chunks so LPM
+        // releases don't force every phone/desktop to re-download React & icons.
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return
+          if (id.includes('react-router') || id.includes('react-dom') || id.includes('/react/') || id.includes('\\react\\')) {
+            return 'vendor-react'
+          }
+          if (id.includes('lucide-react')) return 'vendor-icons'
+          if (id.includes('i18next')) return 'vendor-i18n'
+          if (id.includes('axios')) return 'vendor-http'
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       '/api': {
         target: 'http://localhost:8000',
         changeOrigin: true,
+        // The activity feed and the Craving Chat are WebSockets under /api/:
+        // without this, `npm run dev` never carries them through to the backend.
+        ws: true,
       },
       '/uploads': {
         target: 'http://localhost:8000',

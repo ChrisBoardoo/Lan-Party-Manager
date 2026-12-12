@@ -1,21 +1,27 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, Request
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 from typing import Optional, List, Sequence
 from pydantic import BaseModel
+from collections import Counter
 import asyncio
 import os
 import uuid
 
+import card_trades
+import souvenirs
+import uploads
 from database import get_db
 from models import LanEvent, MediaItem, MediaReaction, User
 from schemas import MediaItemOut, MediaItemUpdate, MediaReact, MediaReactionCount
 from auth import get_current_user
-from activity import add_activity
+from activity import add_activity, add_audit, clip
 from file_validation import matches_declared
+from limiter import account_key, limiter
 from media_photos import store_thumbnail, strip_metadata
-from uploads import UPLOAD_DIR, read_capped, remove_upload
+from media_videos import strip_video_metadata
+from uploads import UPLOAD_DIR, ImageWorkBusy, copy_capped, image_work_or_503, read_capped, remove_upload
 
 router = APIRouter()
 MAX_SIZE = 100 * 1024 * 1024  # 100 MB — a media policy, not an image one
@@ -46,6 +52,33 @@ _MIME_TO_EXT = {
 def _write_bytes(path: str, content: bytes) -> None:
     with open(path, "wb") as f:
         f.write(content)
+
+
+def _strip_image(content: bytes) -> bytes:
+    # Pure Python, but it copies the file a few times over: one at a time,
+    # like the decoding (uploads.image_work).
+    with image_work_or_503():
+        return strip_metadata(content)
+
+
+def _strip_video(path: str) -> None:
+    """Remux the stored upload without its metadata, or delete it and refuse
+    the upload: a video that still says where it was shot isn't published."""
+    try:
+        ok = strip_video_metadata(path, wait=uploads.IMAGE_WORK_WAIT)
+    except ImageWorkBusy:
+        _remove_quietly(path)
+        raise HTTPException(503, "The server is busy with other uploads. Try again in a minute.")
+    if not ok:
+        _remove_quietly(path)
+        raise HTTPException(400, "This video couldn't be processed. Try exporting it again as MP4.")
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 async def _generate_video_thumbnail(video_path: str, upload_dir: str, base_name: str) -> Optional[str]:
@@ -165,7 +198,12 @@ def best_media(
 
 
 @router.post("/upload", response_model=MediaItemOut)
+# Per account, not per IP: at a LAN the whole crew uploads from one address.
+# The gallery sends one file per request, picked by hand: 30 a minute is out
+# of a person's reach, and bounds what a script can queue.
+@limiter.limit("30/minute", key_func=account_key)
 async def upload_media(
+    request: Request,
     file: UploadFile = File(...),
     caption: Optional[str] = Form(None),
     event_id: Optional[int] = Form(None),
@@ -179,41 +217,45 @@ async def upload_media(
     if event_id is not None and not db.query(LanEvent.id).filter(LanEvent.id == event_id).first():
         raise HTTPException(400, "Event not found")
 
-    content = await read_capped(file, MAX_SIZE)
-
-    # Don't trust the client-declared content_type — verify the real bytes match.
-    if not matches_declared(content, file.content_type):
-        raise HTTPException(400, "File content does not match its declared type.")
-
     file_type = "image" if file.content_type.startswith("image/") else "video"
-    if file_type == "image":
-        # Before it touches the disk: /uploads/ is public, and a phone photo's
-        # EXIF often holds where it was taken. Lossless (media_photos.py).
-        content = await run_in_threadpool(strip_metadata, content)
     ext = _MIME_TO_EXT.get(file.content_type, "bin")
     # A full uuid: /uploads/ is public, the name is the only thing guarding it.
     filename = f"media_{current_user.id}_{uuid.uuid4().hex}.{ext}"
     media_dir = os.path.join(UPLOAD_DIR, "media")
     os.makedirs(media_dir, exist_ok=True)
-
     file_path = os.path.join(media_dir, filename)
-    # Up to 100 MB to the SD card: in a worker thread, not on the event loop
-    # (Q-2 of the 2026-10-20 review).
-    await run_in_threadpool(_write_bytes, file_path, content)
+
+    # Don't trust the client-declared content_type — verify the real bytes match.
+    def truthful(head: bytes) -> bool:
+        return matches_declared(head, file.content_type)
 
     if file_type == "video":
+        # Up to 100 MB: streamed to its file, never held in memory, in a
+        # worker thread rather than on the event loop (Q-2 of the 2026-10-20
+        # review). Then its location (and every other tag) out, before
+        # anything points to it.
+        await run_in_threadpool(copy_capped, file.file, file_path, MAX_SIZE, truthful)
+        await run_in_threadpool(_strip_video, file_path)
         base_name = filename.rsplit(".", 1)[0]
         thumbnail_url = await _generate_video_thumbnail(file_path, UPLOAD_DIR, base_name)
     else:
+        content = await read_capped(file, MAX_SIZE)
+        if not truthful(content):
+            raise HTTPException(400, "File content does not match its declared type.")
+        # Before it touches the disk: /uploads/ is public, and a phone photo's
+        # EXIF often holds where it was taken. Lossless (media_photos.py).
+        content = await run_in_threadpool(_strip_image, content)
+        await run_in_threadpool(_write_bytes, file_path, content)
         # What the grids show instead of the original (~1/50th of the bytes).
         thumbnail_url = await run_in_threadpool(store_thumbnail, filename, content)
+        del content
 
     item = MediaItem(
         filename=filename,
         original_name=file.filename or filename,
         file_type=file_type,
         mime_type=file.content_type,
-        file_size=len(content),
+        file_size=os.path.getsize(file_path),  # a remuxed video isn't what was sent
         url=f"/uploads/media/{filename}",
         thumbnail_url=thumbnail_url,
         caption=caption,
@@ -294,8 +336,16 @@ def update_media(
         if not db.query(LanEvent).filter(LanEvent.id == fields["event_id"]).first():
             raise HTTPException(404, "Event not found")
 
+    old_event_id = item.event_id
     for key, value in fields.items():
         setattr(item, key, value)
+    if item.event_id != old_event_id and item.uploaded_by != current_user.id:
+        # An admin moving someone else's photo to or from a LAN moves its XP
+        # (a photo counts during its LAN's window, xp.PHOTO_DAYS_AFTER_END).
+        add_audit(db, current_user.id, "media_retagged", clip(
+            f"{item.file_type} {item.id} of {_owners(db, [item])}: "
+            f"{_event_name(db, old_event_id)} → {_event_name(db, item.event_id)}"
+        ))
     db.commit()
     db.refresh(item)
 
@@ -319,6 +369,30 @@ def _remove_media_files(item: MediaItem) -> None:
     remove_upload(item.thumbnail_url, "thumbnails")
 
 
+def _owners(db: Session, items: Sequence[MediaItem]) -> str:
+    """Whose items these are ("alice ×3, bob"), in one query for the lot."""
+    counts = Counter(item.uploaded_by for item in items)
+    names = dict(db.query(User.id, User.username).filter(User.id.in_(list(counts))).all())
+    return ", ".join(names.get(uid, f"user {uid}") + (f" ×{n}" if n > 1 else "") for uid, n in counts.most_common())
+
+
+def _event_name(db: Session, event_id: Optional[int]) -> str:
+    if event_id is None:
+        return "no event"
+    return db.query(LanEvent.title).filter(LanEvent.id == event_id).scalar() or f"event {event_id}"
+
+
+def _audit_deleted(db: Session, actor: User, items: Sequence[MediaItem]) -> None:
+    """An admin deleting someone else's photos takes their XP with them
+    (xp.PHOTO_XP): an economy lever, audited (D-5). Their own aren't."""
+    others = [item for item in items if item.uploaded_by != actor.id]
+    if others:
+        ids = ", ".join(str(item.id) for item in others[:40])  # clip() keeps ~200 chars anyway
+        add_audit(db, actor.id, "media_deleted", clip(
+            f"{len(others)} item{'s' if len(others) > 1 else ''} of {_owners(db, others)} (id {ids})"
+        ))
+
+
 @router.post("/bulk-delete")
 def bulk_delete_media(
     data: BulkDeleteRequest,
@@ -330,7 +404,16 @@ def bulk_delete_media(
     if not data.ids:
         return {"deleted": 0}
 
+    # The cards' write lock, before anything is read: the background pass that
+    # swaps a Souvenir card's image (souvenirs._lighten_one) takes it too, so
+    # a swap lands either before this delete reads the card (and its new file
+    # is deleted with it) or after (and finds the card withdrawn).
+    card_trades.lock(db)
     items = db.query(MediaItem).filter(MediaItem.id.in_(data.ids)).all()
+    # A Souvenir card made from one of these photos leaves its draft, or is
+    # withdrawn from its locked deck (souvenirs.py).
+    souvenirs.on_media_deleted(db, [item.id for item in items], current_user)
+    _audit_deleted(db, current_user, items)
     for item in items:
         _remove_media_files(item)
         db.delete(item)
@@ -344,12 +427,15 @@ def delete_media(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    card_trades.lock(db)  # see bulk_delete_media
     item = db.query(MediaItem).filter(MediaItem.id == item_id).first()
     if not item:
         raise HTTPException(404, "Media not found")
     if item.uploaded_by != current_user.id and current_user.role != "admin":
         raise HTTPException(403, "Forbidden")
 
+    souvenirs.on_media_deleted(db, [item.id], current_user)  # see bulk_delete_media
+    _audit_deleted(db, current_user, [item])
     _remove_media_files(item)
     db.delete(item)
     db.commit()

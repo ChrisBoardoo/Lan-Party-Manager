@@ -363,6 +363,103 @@ def test_desktop_relink_after_unlink_end_to_end(client, monkeypatch):
     assert _get_user(username="founder").discord_id == "777"
 
 
+# ── desktop app: one-time code instead of the JWT (K-1, 2026-10-20 review) ────
+#
+# The loopback redirect is the system browser's final URL, kept in its history:
+# a desktop app that asks for it gets a code there, traded once for the token.
+
+def _desktop_login_redirect(client, monkeypatch, discord_id, *, exchange=True):
+    """Rust's start_oauth_auth (no browser cookie), then Discord's redirect
+    to the callback with the state from the authorize URL."""
+    from urllib.parse import parse_qs, urlparse
+
+    register(client, "founder", "founder@example.com")
+    _enable_discord()
+    _patch_discord(monkeypatch, {"id": discord_id, "username": "d", "verified": True})
+    s = database.SessionLocal()
+    try:
+        s.query(models.User).filter_by(username="founder").one().discord_id = discord_id
+        s.commit()
+    finally:
+        s.close()
+    params = {"desktop_port": 5555, "desktop_nonce": NONCE}
+    if exchange:
+        params["desktop_exchange"] = "true"
+    client.cookies.clear()
+    authorize_url = client.get("/api/auth/discord/authorize", params=params).json()["authorize_url"]
+    state = parse_qs(urlparse(authorize_url).query)["state"][0]
+    resp = client.get(
+        "/api/auth/discord/callback", params={"code": "abc", "state": state}, follow_redirects=False
+    )
+    assert resp.status_code == 303
+    location = resp.headers["location"]
+    return location, parse_qs(urlparse(location).query)
+
+
+def test_desktop_login_gets_a_code_not_the_token(client, monkeypatch):
+    import desktop_exchange
+    desktop_exchange.clear()
+    location, query = _desktop_login_redirect(client, monkeypatch, "880")
+    assert "token" not in location and "eyJ" not in location  # no JWT anywhere in the URL
+    assert query["target"] == ["/auth/discord/complete"] and query["nonce"] == [NONCE]
+
+    traded = client.post("/api/auth/desktop/exchange", json={"code": query["code"][0], "nonce": NONCE})
+    assert traded.status_code == 200, traded.text
+    token = traded.json()["token"]
+    assert client.get("/api/auth/me", headers=auth_header(token)).json()["username"] == "founder"
+
+    again = client.post("/api/auth/desktop/exchange", json={"code": query["code"][0], "nonce": NONCE})
+    assert again.status_code == 400  # good once
+
+
+def test_desktop_code_needs_its_own_nonce_and_dies_on_a_wrong_one(client, monkeypatch):
+    import desktop_exchange
+    desktop_exchange.clear()
+    _, query = _desktop_login_redirect(client, monkeypatch, "881")
+    code = query["code"][0]
+    wrong = client.post("/api/auth/desktop/exchange", json={"code": code, "nonce": "b2" * 32})
+    assert wrong.status_code == 400
+    # A wrong nonce means someone else holds the code: it's gone for everyone.
+    assert client.post("/api/auth/desktop/exchange", json={"code": code, "nonce": NONCE}).status_code == 400
+
+
+def test_desktop_code_expires(client, monkeypatch):
+    import desktop_exchange
+    desktop_exchange.clear()
+    _, query = _desktop_login_redirect(client, monkeypatch, "882")
+    real = desktop_exchange.time.monotonic
+    monkeypatch.setattr(desktop_exchange.time, "monotonic", lambda: real() + desktop_exchange.CODE_TTL + 1)
+    resp = client.post("/api/auth/desktop/exchange", json={"code": query["code"][0], "nonce": NONCE})
+    assert resp.status_code == 400
+
+
+def test_an_older_desktop_app_still_gets_the_token(client, monkeypatch):
+    """Desktop 1.5.0 doesn't know the exchange: until the crew has the 1.6.0
+    MSI, its Discord sign-in must keep working against a 1.6 server."""
+    _, query = _desktop_login_redirect(client, monkeypatch, "883", exchange=False)
+    assert query["target"][0].startswith("/auth/discord/complete#token=")
+    assert "code" not in query
+
+
+def test_a_browser_asking_for_the_exchange_gets_nothing_different(client, monkeypatch):
+    """`desktop_exchange` without `desktop_port` is ignored: the web flow
+    redirects to the frontend with the token in the fragment, as always."""
+    register(client, "founder", "founder@example.com")
+    _enable_discord()
+    body = client.get("/api/auth/discord/authorize", params={"desktop_exchange": "true"}).json()
+    assert _state_from(body["authorize_url"])["desktop_exchange"] is False
+
+
+def test_desktop_codes_are_bounded(monkeypatch):
+    import desktop_exchange
+    desktop_exchange.clear()
+    monkeypatch.setattr(desktop_exchange, "MAX_CODES", 3)
+    codes = [desktop_exchange.issue(f"jwt{i}", NONCE) for i in range(5)]
+    assert len(desktop_exchange._codes) == 3
+    assert desktop_exchange.redeem(codes[0], NONCE) is None  # the oldest went first
+    assert desktop_exchange.redeem(codes[4], NONCE) == "jwt4"
+
+
 def test_callback_logs_why_discord_failed(client, monkeypatch, caplog):
     """The player only sees "sign-in failed"; the reason has to reach the log."""
     register(client, "founder", "founder@example.com")

@@ -7,7 +7,9 @@ import { cardsApi } from '../../lib/api'
 import {
   isMuted, playAnticipation, playCharge, playDeal, playEpic, playFlip, playRevealCommon, playTear, setMuted,
 } from '../../lib/boosterSound'
-import type { Booster, BoosterOpening as Opening } from '../../types'
+import { useAuth } from '../../contexts/AuthContext'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import type { Booster, BoosterOpening as Opening, CardItem } from '../../types'
 import Confetti from '../kiosk/Confetti'
 import PlayerCard, { CardBack } from './PlayerCard'
 import SparkLayer, { type SparkLayerHandle } from './SparkLayer'
@@ -38,6 +40,15 @@ export const PACK_COLORS: Record<Booster['source_type'], string> = {
   trophy: '#FFB800',
   xp_level: '#3D8BFF',
   purchase: '#C8C8C8',
+  souvenir: '#B13DFF',
+  // A daily booster of Players (since 2026-11-25 it can be one); a Souvenirs
+  // daily booster stays violet through packColor.
+  daily: '#5CFFB0',
+}
+
+/** A Souvenirs booster is violet however it came (the lock's gift or the shop). */
+export function packColor(booster: Booster) {
+  return booster.kind === 'souvenirs' ? PACK_COLORS.souvenir : PACK_COLORS[booster.source_type]
 }
 
 const RAINBOW = ['#FF3D00', '#FFB800', '#5CFFB0', '#3D8BFF', '#B13DFF', '#FFFFFF']
@@ -52,7 +63,7 @@ export function BoosterPack({ booster, className = '' }: { booster: Booster; cla
   const art = (
     <div className="lpm-pack__art">
       <div className="lpm-pack__sheen" />
-      <span className="lpm-pack__label">Booster</span>
+      <span className="lpm-pack__label">{booster.kind === 'souvenirs' ? 'Souvenirs' : 'Booster'}</span>
       <span className="lpm-pack__logo">LPM</span>
       <span className="lpm-pack__small">{booster.event_title}</span>
       <span className="lpm-pack__small">{t('cards.opening.cardsCount', { count: booster.size })}</span>
@@ -62,7 +73,7 @@ export function BoosterPack({ booster, className = '' }: { booster: Booster; cla
     </div>
   )
   return (
-    <div className={`lpm-pack ${className}`} style={{ ['--pack-c' as string]: PACK_COLORS[booster.source_type] }}>
+    <div className={`lpm-pack ${className}`} style={{ ['--pack-c' as string]: packColor(booster) }}>
       <div className="lpm-pack__cap">{art}</div>
       <div className="lpm-pack__main">{art}</div>
       <div className="lpm-pack__seam" />
@@ -100,6 +111,7 @@ export default function BoosterOpening({
   onShowCollection?: () => void
 }) {
   const { t } = useTranslation()
+  const { user } = useAuth()
   const [index, setIndex] = useState(0)
   const [stage, setStage] = useState<Stage>('intro')
   const { push } = useToast()
@@ -135,13 +147,7 @@ export default function BoosterOpening({
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
   // Keep the page behind still.
-  useEffect(() => {
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = previous
-    }
-  }, [])
+  useBodyScrollLock()
 
   useEffect(() => {
     const onResize = () => setGeo(layout(cards.length || 2))
@@ -189,9 +195,9 @@ export default function BoosterOpening({
       packCenter.current = { x: c.x, y: c.y }
       const seamY = c.r.top + c.r.height * 0.14
       addFx('flash', 0, 0)
-      addFx('shock', c.x, seamY, PACK_COLORS[booster.source_type])
+      addFx('shock', c.x, seamY, packColor(booster))
       sparks.current?.burst(c.x, seamY, {
-        count: 140, speed: 13, colors: ['#FFFFFF', PACK_COLORS[booster.source_type], '#FFE3B0'], life: 80, size: 16,
+        count: 140, speed: 13, colors: ['#FFFFFF', packColor(booster), '#FFE3B0'], life: 80, size: 16,
       })
     }
     playTear()
@@ -371,10 +377,23 @@ export default function BoosterOpening({
   }
 
   if (!booster) return null
-  const color = PACK_COLORS[booster.source_type]
-  const newIds = new Set(opening?.new_member_ids ?? [])
+  const color = packColor(booster)
+  // "New!": a member's first card of them, or a Souvenir card's first copy.
+  const newMembers = new Set(opening?.new_member_ids ?? [])
+  const newFaces = new Set(opening?.new_face_ids ?? [])
+  const isNew = (c: CardItem) =>
+    c.face.kind === 'souvenir' ? newFaces.has(c.face_id) : c.face.user_id != null && newMembers.has(c.face.user_id)
   const rareCard = cards[rare]
-  const newCount = cards.filter((c) => newIds.has(c.face.user_id)).length
+  const newCount = cards.filter(isNew).length
+  const epicCaption = !rareCard
+    ? ''
+    : rareCard.face.kind === 'souvenir'
+      ? t('cards.opening.epicCaptionSouvenir', {
+          title: rareCard.face.caption || rareCard.face.trophy?.name || t('cards.souvenir.untitled'),
+        })
+      : rareCard.face.user_id === user?.id
+        ? t('cards.opening.epicCaptionOwn')
+        : t('cards.opening.epicCaption', { name: rareCard.face.username })
 
   return (
     <div
@@ -453,7 +472,7 @@ export default function BoosterOpening({
                   <>
                     {card.rarity === 'epic' ? (
                       <span className="lpm-badge lpm-badge--epic">{t('cards.rarity.epic')}</span>
-                    ) : newIds.has(card.face.user_id) ? (
+                    ) : isNew(card) ? (
                       <span className="lpm-badge">{t('cards.opening.new')}</span>
                     ) : null}
                   </>
@@ -484,7 +503,7 @@ export default function BoosterOpening({
           </div>
           {spot === 'revealed' && rareCard.rarity === 'epic' && (
             <div className="relative text-center lpm-rise-in" style={{ ['--delay' as string]: '500ms' }}>
-              <p className="text-sm text-foreground mb-4">{t('cards.opening.epicCaption', { name: rareCard.face.username })}</p>
+              <p className="text-sm text-foreground mb-4">{epicCaption}</p>
               <button
                 onClick={(e) => { e.stopPropagation(); endSpot() }}
                 className="font-mono-label text-[11px] px-6 py-2.5 bg-foreground text-background hover:bg-foreground/90"

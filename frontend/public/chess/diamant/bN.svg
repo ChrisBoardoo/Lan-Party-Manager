@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Cavalier · Noirs · Club Diamant III</title>
+  <defs>
+    <linearGradient id="alloy" x1="0" y1="0" x2="1" y2=".8" gradientUnits="objectBoundingBox">
+      <stop stop-color="#526073"/><stop offset=".48" stop-color="#293547"/><stop offset="1" stop-color="#141e2a"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <path d="M29 105 36 94 55 79 60 68 52 68 40 77 28 75 22 66 26 55 44 40 56 35 63 18 72 30 79 25 83 36 95 47 103 65 97 75 102 87 94 96 98 105 92 110H34Z" fill="url(#alloy)" stroke="#d9d9c6" stroke-width="5.5"/>
+    <path d="M29 105 36 94 55 79 60 68 52 68 40 77 28 75 22 66 26 55 44 40 56 35 63 18 72 30 79 25 83 36 95 47 103 65 97 75 102 87 94 96 98 105 92 110H34Z" fill="url(#alloy)" stroke="#121c27" stroke-width="2.6"/>
+    <path d="M78 30 81 39 93 49 100 65 95 71 84 53 74 44Z" fill="#172331"/>
+    <path d="M63 22 66 38 52 41 32 57 27 65 26 59 46 42 58 37Z" fill="#69788a"/>
+    <path d="M64 44 77 47 85 58 75 70 60 75 65 64 51 65Z" fill="#172331"/>
+    <path d="M42 51 58 44 54 52 42 57Z" fill="#8fdbcf"/>
+    <path d="M27 65 32 62 35 65 30 69Z" fill="#26303b"/>
+    <path d="M82 61 94 75 98 86 89 95 93 104H53L61 95 76 84Z" fill="#172331"/>
+    <path d="M39 96 58 81 67 77 59 89 45 101H35Z" fill="#69788a"/>
+    <path d="M83 68 87 73 78 87 68 93 76 82Z" fill="#8fdbcf"/>
+    <path d="M39 103H89L97 110V116L92 120H36L31 116V110Z" fill="#172331" stroke="#d9d9c6" stroke-width="5"/>
+    <path d="M39 103H89L97 110V116L92 120H36L31 116V110Z" fill="url(#alloy)" stroke="#121c27" stroke-width="2.6"/>
+    <path d="M34 111H94V115L91 117H37L34 115Z" fill="#26303b"/>
+    <path d="M55 112H73L70 115H58Z" fill="#8fdbcf"/>
+  </g>
+</svg>

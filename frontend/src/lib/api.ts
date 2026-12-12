@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { notifyDesktopLogout } from './desktopBridge'
 import type {
-  User, DeletedUser, Expense, Tournament, Team, Match, ProRataResult, LanEvent,
+  User, DeletedUser, Expense, Tournament, Team, Match, GameInput, ProRataResult, LanEvent,
   LiveStream, MediaItem, ActivityLogEntry, AuditLogEntry, AppSetting,
   RoundRobinStanding, HallOfFameEntry, LiveStatus, EventInvite, EventInviteValidation,
   TournamentGame, GameStatsSummary, GameStatsDetail, UserGameStatsLine, UnlinkedTournament,
@@ -13,11 +13,18 @@ import type {
   MiniGameInfo, MiniGameScore, MiniGameSubmitResult,
   Game, GameMe, GameLibraryEntry, GameLibraryFilters, GameWishlistEntry, GameMatch, GameSessionResult, GameImportResult,
   GroceryEvent, GroceryItem, GroceryImportResult,
-  ChatMessage, PinnedMessage, WifiConfig,
-  Trophy, TrophyBallot, BoosterOpening, CardCollection, CardsMe, TrophyBulkResult, TrophyEdition, TrophyMode, TrophyStatus, UserTrophy,
+  ChatMessage, ChatThread, ChatUnread, PinnedMessage, WifiConfig,
+  Trophy, TrophyBallot, BoosterOpening, CardCollection, CardsMe, CosmeticsShop, CosmeticStyle, FrameKey, NameColorKey, RecycleResult, TrophyBulkResult, TrophyEdition, TrophyMode, TrophyStatus, UserTrophy,
   CardListing, CardRarity, CardTrade, CardTrades, TradeSuggestion,
+  SouvenirCardInput, SouvenirDeck, SouvenirDeckSummary, SouvenirSuggestions,
   LolCategory, LolMatch, LolStats, GametimeEvent,
   XpSummary, XpCrewEntry, QuestContract, HubBlockState, TransferInput,
+  CloudBackupConfig, CloudBackupUpdate,
+  TrackedGameInfo, TrackingStats, TrackingMatch, GameAccountInfo, WargamingStatus, WargamingUpdate,
+  PushPublicKey, PushSubscriptionInput, GameServer, GameServerInput,
+  MerchItem, MerchItemInput,
+  Duel, DuelAction, DuelLeaderboardEntry, DuelMember, DuelRecord, DuelsOverview,
+  BotEnd, BotFinishResult, BotLeaderboardEntry, BotMe, BotRating, BotStartResult,
 } from '../types'
 
 const client = axios.create({ baseURL: '/api' })
@@ -25,6 +32,16 @@ const client = axios.create({ baseURL: '/api' })
 client.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')
   if (token) config.headers.Authorization = `Bearer ${token}`
+  // Bound ordinary JSON requests on flaky venue Wi-Fi so a dropped TCP socket
+  // can't hang a page forever, while leaving uploads, downloads and backups uncapped.
+  if (
+    config.timeout === undefined
+    && !(config.data instanceof FormData)
+    && config.responseType !== 'blob'
+    && !(config.url?.startsWith('/backup'))
+  ) {
+    config.timeout = 20_000
+  }
   return config
 })
 
@@ -353,7 +370,7 @@ export const mediaApi = {
   getRecent: (limit: number) =>
     client.get<MediaItem[]>('/media/', { params: { limit } }).then((r) => r.data),
 
-  upload: (file: File, caption?: string, eventId?: number) => {
+  upload: (file: File, caption?: string, eventId?: number, onProgress?: (percent: number) => void) => {
     const form = new FormData()
     form.append('file', file)
     if (caption) form.append('caption', caption)
@@ -361,6 +378,14 @@ export const mediaApi = {
     return client
       .post<MediaItem>('/media/upload', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        // Videos can reach 100 MB over LAN Wi-Fi: never abort on the 20 s JSON timeout.
+        timeout: 0,
+        onUploadProgress: onProgress
+          ? (evt) => {
+              if (!evt.total) return
+              onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)))
+            }
+          : undefined,
       })
       .then((r) => r.data)
   },
@@ -469,13 +494,33 @@ export const tournamentsApi = {
 
   get: (id: number) => client.get<Tournament>(`/tournaments/${id}`).then((r) => r.data),
 
-  create: (data: { game_name: string; game_id?: number; bracket_type: string; event_type: string; max_team_size: number; event_id?: number | null }) =>
-    client.post<Tournament>('/tournaments/', data).then((r) => r.data),
+  create: (data: {
+    game_name: string
+    game_id?: number
+    bracket_type: string
+    event_type: string
+    max_team_size: number
+    event_id?: number | null
+    best_of?: number
+    final_best_of?: number | null
+    allow_draws?: boolean
+  }) => client.post<Tournament>('/tournaments/', data).then((r) => r.data),
 
-  // bracket_type / max_team_size: only while the tournament is pending.
+  // bracket_type / max_team_size / best_of / final_best_of / allow_draws: only
+  // while the tournament is pending (409 after). final_best_of: null clears it
+  // (the final is then played like the other matches).
   update: (
     id: number,
-    data: { game_name?: string; game_id?: number; status?: string; bracket_type?: string; max_team_size?: number }
+    data: {
+      game_name?: string
+      game_id?: number
+      status?: string
+      bracket_type?: string
+      max_team_size?: number
+      best_of?: number
+      final_best_of?: number | null
+      allow_draws?: boolean
+    }
   ) => client.put<Tournament>(`/tournaments/${id}`, data).then((r) => r.data),
 
   // Catalog for the game picker, best candidates first (played, owned, planned).
@@ -522,15 +567,22 @@ export const tournamentsApi = {
   generateBrackets: (tid: number) =>
     client.post(`/tournaments/${tid}/generate-brackets`).then((r) => r.data),
 
-  updateMatch: (
-    tid: number,
-    matchId: number,
-    data: { score_a?: number; score_b?: number; status?: string; winner_id?: number }
-  ) => client.put<Match>(`/tournaments/${tid}/matches/${matchId}`, data).then((r) => r.data),
+  // Deletes every match and puts the tournament back to pending, as long as no
+  // match has a game or a winner (byes aside): what "Redraw" rides on.
+  resetBrackets: (tid: number) =>
+    client.post(`/tournaments/${tid}/reset-brackets`).then((r) => r.data),
 
-  // Self-service score reporting: a participant reports, the organizer confirms.
-  reportMatch: (tid: number, matchId: number, data: { score_a: number; score_b: number }) =>
-    client.post<Match>(`/tournaments/${tid}/matches/${matchId}/report`, data).then((r) => r.data),
+  // The one way to record a result (organizer or admin): the games in order,
+  // who won each. The server derives status, winner and games won; an empty
+  // list reopens the match. PUT …/matches/{id} (the old score + winner_id body)
+  // is no longer used by the web app.
+  setMatchResult: (tid: number, matchId: number, games: GameInput[]) =>
+    client.put<Match>(`/tournaments/${tid}/matches/${matchId}/result`, { games }).then((r) => r.data),
+
+  // Self-service: a player of the match declares the games, the organizer
+  // confirms (applied like /result) or rejects.
+  reportMatch: (tid: number, matchId: number, games: GameInput[]) =>
+    client.post<Match>(`/tournaments/${tid}/matches/${matchId}/report`, { games }).then((r) => r.data),
 
   confirmMatch: (tid: number, matchId: number) =>
     client.post<Match>(`/tournaments/${tid}/matches/${matchId}/confirm`).then((r) => r.data),
@@ -576,9 +628,6 @@ export const settingsApi = {
         minigames_enabled: boolean
         games_enabled: boolean
         craving_chat_enabled: boolean
-        craving_chat_open_days_before: number
-        craving_chat_close_days_after: number
-        craving_chat_always_open: boolean
         trophies_enabled: boolean
         lol_stats_enabled: boolean
         gametime_enabled: boolean
@@ -586,6 +635,13 @@ export const settingsApi = {
         quests_enabled: boolean
         cards_enabled: boolean
         cards_trading_enabled: boolean
+        avatar_frames_enabled?: boolean
+        push_enabled: boolean
+        servers_enabled: boolean
+        merch_enabled: boolean
+        merch_has_items: boolean
+        duels_enabled: boolean
+        tracking_enabled: boolean
       }>('/settings/public-config')
       .then((r) => r.data),
 
@@ -644,13 +700,33 @@ export const questsApi = {
   current: () => client.get<QuestContract>('/quests/current').then((r) => r.data),
 }
 
+// ── Cosmetics (avatar frames) ─────────────────────────────────────────────────
+
+export const cosmeticsApi = {
+  me: () => client.get<CosmeticsShop>('/cosmetics/me').then((r) => r.data),
+  // Spends spendable XP; the frame is worn at once.
+  buy: (frame: FrameKey) => client.post<CosmeticsShop>(`/cosmetics/frames/${frame}/buy`).then((r) => r.data),
+  // A name colour needs a frame owned (any of them), not worn.
+  wear: (frame: FrameKey | null, nameColor: NameColorKey | null) =>
+    client.put<CosmeticsShop>('/cosmetics/wear', { frame, name_color: nameColor }).then((r) => r.data),
+  // What every member wears, by user id: only those wearing something.
+  crew: () => client.get<Record<string, CosmeticStyle>>('/cosmetics/crew').then((r) => r.data),
+}
+
 // ── Cards & boosters ──────────────────────────────────────────────────────────
 
 export const cardsApi = {
   // My unopened boosters (the server grants what I've earned first) and the XP shop.
   me: () => client.get<CardsMe>('/cards/me').then((r) => r.data),
 
-  buy: () => client.post<CardsMe>('/cards/boosters/buy').then((r) => r.data),
+  // No deck: a Players booster of the latest LAN; a deck: a Souvenirs booster of it.
+  buy: (deckId?: number | null) =>
+    client.post<CardsMe>('/cards/boosters/buy', deckId ? { deck_id: deckId } : undefined).then((r) => r.data),
+
+  // Recycle common duplicates into spendable XP: `count` copies of one type
+  // (faceId), or every duplicate (faceId null). One copy of each type stays.
+  recycle: (faceId: number | null, count = 1) =>
+    client.post<RecycleResult>('/cards/recycle', { face_id: faceId, count }).then((r) => r.data),
 
   // Reveal a booster's cards; calling it again returns the same cards.
   open: (boosterId: number) => client.post<BoosterOpening>(`/cards/boosters/${boosterId}/open`).then((r) => r.data),
@@ -674,6 +750,45 @@ export const cardsApi = {
   closeListing: (listingId: number) => client.delete(`/cards/listings/${listingId}`).then((r) => r.data),
 
   suggestions: () => client.get<TradeSuggestion[]>('/cards/trade-suggestions').then((r) => r.data),
+
+  // Souvenir decks. Members: the locked decks (purchase picker) and asking the
+  // admins to withdraw a card.
+  decks: () => client.get<SouvenirDeckSummary[]>('/cards/decks').then((r) => r.data),
+
+  askWithdrawal: (faceId: number, reason: string | null) =>
+    client.post(`/cards/souvenirs/${faceId}/withdrawal-request`, { reason }).then((r) => r.data),
+
+  // Admins: the deck's editor. Every write answers with the whole deck.
+  // A LAN without a deck yet answers 404: null here.
+  deck: (eventId: number) =>
+    client.get<SouvenirDeck>(`/cards/decks/${eventId}`).then((r) => r.data).catch((e) => {
+      if (axios.isAxiosError(e) && e.response?.status === 404) return null
+      throw e
+    }),
+
+  deckSuggestions: (eventId: number) =>
+    client.get<SouvenirSuggestions>(`/cards/decks/${eventId}/suggestions`).then((r) => r.data),
+
+  createDeck: (eventId: number) => client.post<SouvenirDeck>(`/cards/decks/${eventId}`).then((r) => r.data),
+
+  addSouvenir: (eventId: number, data: SouvenirCardInput) =>
+    client.post<SouvenirDeck>(`/cards/decks/${eventId}/cards`, data).then((r) => r.data),
+
+  addPhotos: (eventId: number, mediaIds: number[]) =>
+    client.post<SouvenirDeck>(`/cards/decks/${eventId}/cards/bulk`, { media_ids: mediaIds }).then((r) => r.data),
+
+  updateSouvenir: (faceId: number, data: SouvenirCardInput) =>
+    client.patch<SouvenirDeck>(`/cards/souvenirs/${faceId}`, data).then((r) => r.data),
+
+  deleteSouvenir: (faceId: number) => client.delete<SouvenirDeck>(`/cards/souvenirs/${faceId}`).then((r) => r.data),
+
+  lockDeck: (eventId: number) => client.post<SouvenirDeck>(`/cards/decks/${eventId}/lock`).then((r) => r.data),
+
+  withdrawSouvenir: (faceId: number) =>
+    client.post<SouvenirDeck>(`/cards/souvenirs/${faceId}/withdraw`).then((r) => r.data),
+
+  dismissRequest: (requestId: number) =>
+    client.post(`/cards/withdrawal-requests/${requestId}/dismiss`).then((r) => r.data),
 }
 
 // ── Trophies ──────────────────────────────────────────────────────────────────
@@ -769,23 +884,29 @@ export const planningApi = {
   getEvent: (eventId: number) =>
     client.get<PlanningEvent>(`/planning/events/${eventId}`).then((r) => r.data),
 
-  proposeBlock: (eventId: number, data: { game: string; proposed_start?: string; proposed_end?: string }) =>
+  // A slot selected on the calendar, proposed to the crew or locked at once.
+  // Times are naive local ISO (lib/planningTime.ts), never toISOString().
+  createBlock: (eventId: number, data: { game: string; color?: string | null; start: string; end: string; lock?: boolean }) =>
     client.post<ScheduleBlock>(`/planning/events/${eventId}/blocks`, data).then((r) => r.data),
+
+  // Move, resize, rename or recolor the current slot; a field left out is
+  // kept, `color: null` goes back to the colour derived from the game.
+  updateBlock: (blockId: number, data: { game?: string; color?: string | null; start?: string; end?: string }) =>
+    client.patch<ScheduleBlock>(`/planning/blocks/${blockId}`, data).then((r) => r.data),
 
   deleteBlock: (blockId: number) =>
     client.delete(`/planning/blocks/${blockId}`).then((r) => r.data),
 
-  setVotes: (blockId: number, slots: string[]) =>
-    client.put<ScheduleBlock>(`/planning/blocks/${blockId}/votes`, { slots }).then((r) => r.data),
-
-  lockBlock: (blockId: number, data: { locked_start: string; locked_end: string; color?: string | null }) =>
+  // On the proposed slot unless told otherwise.
+  lockBlock: (blockId: number, data: { start?: string; end?: string; color?: string | null } = {}) =>
     client.post<ScheduleBlock>(`/planning/blocks/${blockId}/lock`, data).then((r) => r.data),
 
   unlockBlock: (blockId: number) =>
     client.post<ScheduleBlock>(`/planning/blocks/${blockId}/unlock`).then((r) => r.data),
 
-  setViewPreference: (view: 'list' | 'calendar') =>
-    client.patch('/planning/view-preference', { view }).then((r) => r.data),
+  // "I'm in" (true), "can't make it" (false), or take the answer back (null).
+  setResponse: (blockId: number, available: boolean | null) =>
+    client.put<ScheduleBlock>(`/planning/blocks/${blockId}/response`, { available }).then((r) => r.data),
 }
 
 // ── Presence ──────────────────────────────────────────────────────────────────
@@ -935,31 +1056,61 @@ export const checklistApi = {
 // ── Craving Chat (per-event pre-LAN hype chat) ───────────────────────────────
 
 export const chatApi = {
-  getMessages: (eventId: number) =>
-    client.get<ChatMessage[]>(`/chat/${eventId}/messages`).then((r) => r.data),
+  // The continuous thread (backend router_chat.py, 1.6.0): the latest page, or
+  // the one before `beforeId` when scrolling up; with the LANs (separators),
+  // the members (@-mentions) and whether it can be written to yet.
+  getThread: (beforeId?: number | null) =>
+    client.get<ChatThread>('/chat/messages', { params: beforeId ? { before_id: beforeId } : undefined }).then((r) => r.data),
 
-  postMessage: (eventId: number, content: string, replyToId?: number | null) =>
+  // Lot 3: `pollOptions` makes the message a poll, `content` being its question.
+  postMessage: (
+    content: string,
+    replyToId?: number | null,
+    pollOptions?: string[],
+    pollDurationMinutes?: number | null,
+  ) =>
     client
-      .post<ChatMessage>(`/chat/${eventId}/messages`, { content, reply_to_id: replyToId ?? null })
+      .post<ChatMessage>('/chat/messages', {
+        content,
+        reply_to_id: replyToId ?? null,
+        ...(pollOptions ? { poll_options: pollOptions } : {}),
+        ...(pollOptions && pollDurationMinutes != null ? { poll_duration_minutes: pollDurationMinutes } : {}),
+      })
       .then((r) => r.data),
 
-  editMessage: (eventId: number, messageId: number, content: string) =>
-    client.patch<ChatMessage>(`/chat/${eventId}/messages/${messageId}`, { content }).then((r) => r.data),
+  // Lot 3: a photo or a GIF with its caption (maybe empty).
+  postImage: (file: File, caption: string, replyToId?: number | null) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('content', caption)
+    if (replyToId != null) form.append('reply_to_id', String(replyToId))
+    return client
+      .post<ChatMessage>('/chat/messages/image', form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then((r) => r.data)
+  },
 
-  react: (eventId: number, messageId: number, emoji: string) =>
-    client.post<ChatMessage>(`/chat/${eventId}/messages/${messageId}/react`, { emoji }).then((r) => r.data),
+  // Lot 3: another choice moves the vote, the same one takes it back.
+  vote: (messageId: number, optionId: number) =>
+    client.post<ChatMessage>(`/chat/messages/${messageId}/vote`, { option_id: optionId }).then((r) => r.data),
 
-  deleteMessage: (eventId: number, messageId: number) =>
-    client.delete(`/chat/${eventId}/messages/${messageId}`).then((r) => r.data),
+  editMessage: (messageId: number, content: string) =>
+    client.patch<ChatMessage>(`/chat/messages/${messageId}`, { content }).then((r) => r.data),
 
-  getPinned: (eventId: number) =>
-    client.get<PinnedMessage | null>(`/chat/${eventId}/pinned`).then((r) => r.data),
+  react: (messageId: number, emoji: string) =>
+    client.post<ChatMessage>(`/chat/messages/${messageId}/react`, { emoji }).then((r) => r.data),
 
-  pin: (eventId: number, messageId: number) =>
-    client.post<PinnedMessage>(`/chat/${eventId}/pin/${messageId}`).then((r) => r.data),
+  deleteMessage: (messageId: number) => client.delete(`/chat/messages/${messageId}`).then((r) => r.data),
 
-  unpin: (eventId: number) =>
-    client.delete(`/chat/${eventId}/pin`).then((r) => r.data),
+  getPinned: () => client.get<PinnedMessage | null>('/chat/pinned').then((r) => r.data),
+
+  pin: (messageId: number) => client.post<PinnedMessage>(`/chat/pin/${messageId}`).then((r) => r.data),
+
+  unpin: () => client.delete('/chat/pin').then((r) => r.data),
+
+  // Lot 2: the unread badge, reading up to a message, every-message notifications.
+  getUnread: () => client.get<ChatUnread>('/chat/unread').then((r) => r.data),
+  markRead: (messageId: number) => client.post<ChatUnread>('/chat/read', { message_id: messageId }).then((r) => r.data),
+  setNotify: (enabled: boolean) => client.put<ChatUnread>('/chat/notify', { enabled }).then((r) => r.data),
 }
 
 // ── Mini-games ────────────────────────────────────────────────────────────────
@@ -1073,4 +1224,142 @@ export const backupApi = {
     client
       .get<{ disk_total: number; disk_used: number; disk_free: number; uploads_size: number }>('/backup/storage')
       .then((r) => r.data),
+}
+
+/** The encrypted off-site copy (backend/cloud_backup.py). The remote and the
+ *  password go in through `save` and never come back. */
+export const cloudBackupApi = {
+  get: () => client.get<CloudBackupConfig>('/backup/cloud').then((r) => r.data),
+  save: (data: CloudBackupUpdate) => client.put<CloudBackupConfig>('/backup/cloud', data).then((r) => r.data),
+  disconnect: () => client.delete<CloudBackupConfig>('/backup/cloud').then((r) => r.data),
+  test: () => client.post<{ ok: boolean; error: string | null }>('/backup/cloud/test').then((r) => r.data),
+  run: () => client.post<{ started: boolean }>('/backup/cloud/run').then((r) => r.data),
+}
+
+/** Tracked games beyond LoL (backend/router_tracking.py). Captures come from
+ *  the desktop app; the web app reads and manages. */
+export const trackingApi = {
+  games: () => client.get<TrackedGameInfo[]>('/tracking/games').then((r) => r.data),
+  stats: (game: string, params: { eventId?: number; category?: string } = {}) =>
+    client
+      .get<TrackingStats>(`/tracking/${game}/stats`, {
+        params: { event_id: params.eventId, category: params.category },
+      })
+      .then((r) => r.data),
+  /** Newest first, a page at a time (the server caps `limit` at 100). */
+  matches: (game: string, params: { eventId?: number; limit?: number; offset?: number } = {}) =>
+    client
+      .get<TrackingMatch[]>(`/tracking/${game}/matches`, {
+        params: { event_id: params.eventId, limit: params.limit, offset: params.offset },
+      })
+      .then((r) => r.data),
+  deleteMatch: (matchId: number) => client.delete(`/tracking/matches/${matchId}`).then((r) => r.data),
+  accounts: () => client.get<GameAccountInfo[]>('/tracking/accounts').then((r) => r.data),
+  setAccount: (game: string, name: string, region?: string | null) =>
+    client.put<GameAccountInfo>(`/tracking/accounts/${game}`, { name, region: region ?? null }).then((r) => r.data),
+  removeAccount: (game: string) => client.delete(`/tracking/accounts/${game}`).then((r) => r.data),
+  /** World of Warships' ship names (admin): the Wargaming key is write-only,
+   *  `wargaming` only says whether one is set. A 400 on `saveWargaming`
+   *  carries Wargaming's error code as its detail. */
+  wargaming: () => client.get<WargamingStatus>('/tracking/wargaming').then((r) => r.data),
+  saveWargaming: (data: WargamingUpdate) =>
+    client.put<WargamingStatus>('/tracking/wargaming', data).then((r) => r.data),
+}
+
+/** Web Push for this device (backend/router_push.py; the browser side is
+ *  lib/push.ts). Everything but publicKey 404s while push_enabled is off.
+ *  A subscription is identified by its endpoint, the push service's URL. */
+export const pushApi = {
+  publicKey: () => client.get<PushPublicKey>('/push/public-key').then((r) => r.data),
+  /** Also re-attaches an endpoint the server already knows to this account. */
+  subscribe: (data: PushSubscriptionInput) => client.post('/push/subscriptions', data).then((r) => r.data),
+  setAnnouncements: (endpoint: string, announcements: boolean) =>
+    client.patch('/push/subscriptions', { endpoint, announcements }).then((r) => r.data),
+  /** `token` for a logout, which has already dropped it from localStorage by
+   *  the time this goes out (the request interceptor would send none). */
+  unsubscribe: (endpoint: string, token?: string) =>
+    client
+      .delete('/push/subscriptions', {
+        data: { endpoint },
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      })
+      .then((r) => r.data),
+  /** A test notification to every device of the current account: how many
+   *  devices the server has for it, and whether the send was queued. */
+  test: () => client.post<{ devices: number; queued: boolean }>('/push/test').then((r) => r.data),
+}
+
+/** The crew's game servers (backend/router_servers.py). Members read a LAN's
+ *  list (404 while servers_enabled is off); the rest is admin-only. */
+export const serversApi = {
+  /** The permanent servers, plus `eventId`'s. */
+  forEvent: (eventId: number) => client.get<GameServer[]>(`/servers/?event_id=${eventId}`).then((r) => r.data),
+  all: () => client.get<GameServer[]>('/servers/all').then((r) => r.data),
+  create: (data: GameServerInput) => client.post<GameServer>('/servers/', data).then((r) => r.data),
+  update: (id: number, data: GameServerInput) => client.put<GameServer>(`/servers/${id}`, data).then((r) => r.data),
+  remove: (id: number) => client.delete(`/servers/${id}`).then((r) => r.data),
+}
+
+// ── Merch ─────────────────────────────────────────────────────────────────────
+
+/** The crew's merch showcase (backend router_merch.py): members read it (404
+ *  while merch_enabled is off; admins always pass), admins write it. */
+export const merchApi = {
+  list: () => client.get<MerchItem[]>('/merch/').then((r) => r.data),
+  create: (data: MerchItemInput) => client.post<MerchItem>('/merch/', data).then((r) => r.data),
+  update: (id: number, data: MerchItemInput) => client.put<MerchItem>(`/merch/${id}`, data).then((r) => r.data),
+  remove: (id: number) => client.delete(`/merch/${id}`).then((r) => r.data),
+  addPhoto: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return client
+      .post<MerchItem>(`/merch/${id}/photos`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then((r) => r.data)
+  },
+  removePhoto: (id: number, photoId: number) =>
+    client.delete<MerchItem>(`/merch/${id}/photos/${photoId}`).then((r) => r.data),
+  /** "I own one" — idempotent on the server. */
+  own: (id: number) => client.put<MerchItem>(`/merch/${id}/owned`, {}).then((r) => r.data),
+  disown: (id: number) => client.delete<MerchItem>(`/merch/${id}/owned`).then((r) => r.data),
+}
+
+// Duels: chess between two members (backend router_duels.py).
+export const duelsApi = {
+  overview: () => client.get<DuelsOverview>('/duels/').then((r) => r.data),
+  members: () => client.get<DuelMember[]>('/duels/members').then((r) => r.data),
+  history: (params?: { user_id?: number; limit?: number; offset?: number }) =>
+    client.get<Duel[]>('/duels/history', { params }).then((r) => r.data),
+  leaderboard: (limit = 10) =>
+    client.get<DuelLeaderboardEntry[]>('/duels/leaderboard', { params: { limit } }).then((r) => r.data),
+  record: (userId: number) =>
+    client.get<DuelRecord & { versus_me: DuelRecord | null; bot: BotRating | null }>(`/duels/record/${userId}`).then((r) => r.data),
+  challenge: (opponentId: number, moveDays: number) =>
+    client.post<Duel>('/duels/challenges', { opponent_id: opponentId, move_days: moveDays }).then((r) => r.data),
+  get: (id: number) => client.get<Duel>(`/duels/${id}`).then((r) => r.data),
+  /** The game if it changed since `rev`, null if it didn't (the server answers 204). */
+  poll: (id: number, rev: number) =>
+    client.get<Duel>(`/duels/${id}`, { params: { rev } }).then((r) => (r.status === 204 ? null : r.data)),
+  /** `ply`: the half-move count on screen, so a stale board is refused. */
+  move: (id: number, uci: string, ply: number) =>
+    client.post<Duel>(`/duels/${id}/moves`, { uci, ply }).then((r) => r.data),
+  act: (id: number, action: DuelAction) => client.post<Duel>(`/duels/${id}/${action}`).then((r) => r.data),
+  /** A line in the game's chat (players only); answers with the whole game. */
+  say: (id: number, content: string) =>
+    client.post<Duel>(`/duels/${id}/messages`, { content }).then((r) => r.data),
+  /** Take a line back (its author, or an admin). */
+  unsay: (id: number, messageId: number) =>
+    client.delete<Duel>(`/duels/${id}/messages/${messageId}`).then((r) => r.data),
+}
+
+/** Chess against the computer: the bot plays in the browser (lib/chessBot),
+ *  the server keeps the games and the Elo. */
+export const botApi = {
+  me: () => client.get<BotMe>('/duels/bot/me').then((r) => r.data),
+  leaderboard: (limit = 10) =>
+    client.get<BotLeaderboardEntry[]>('/duels/bot/leaderboard', { params: { limit } }).then((r) => r.data),
+  /** A game still open is counted lost first (`abandoned`). */
+  start: (botElo: number) => client.post<BotStartResult>('/duels/bot/start', { bot_elo: botElo }).then((r) => r.data),
+  /** Every move from the start (UCI); the server replays them. */
+  finish: (id: number, moves: string[], end: BotEnd) =>
+    client.post<BotFinishResult>(`/duels/bot/${id}/finish`, { moves, end }).then((r) => r.data),
 }

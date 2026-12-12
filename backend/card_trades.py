@@ -18,22 +18,28 @@ The rules:
   serialized, when it's accepted. An offer that became impossible is cancelled
   the next time it's read, and one nobody answered lapses after
   TRADE_EXPIRY_DAYS, also on read;
-- no XP for a trade (two friends could bounce a card back and forth for
-  ever): an accepted trade only counts towards the monthly contract's `trade`
-  objective (quests.py).
+- XP since 1.6.0 (decided by CrossWax on 2026-11-25,
+  md/2.features/retention_quotidienne.md §14.2): an accepted trade that brings
+  a card type new to at least one of the two pays both of them xp.TRADE_XP,
+  the first few of each month (`paying_trades`). A round trip brings nobody
+  anything, so two friends bouncing a card back and forth earn nothing — the
+  loop that kept trades without XP until then. That same rule decides the
+  monthly contract's `trade` objective (quests.py);
+- a recycled card (cards.recycle) is gone: no holding counts it.
 """
-from collections import defaultdict
-from datetime import datetime, timedelta
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session, joinedload
 
 from activity import add_activity
 from cards_rules import (
     LISTINGS_OPEN_MAX, TRADE_EXPIRY_DAYS, TRADE_MAX_CARDS_PER_SIDE, TRADE_PENDING_MAX,
 )
+from event_utils import _instance_tz
 from models import Card, CardBooster, CardListing, CardTrade, CardTradeItem, User
 
 CardType = Tuple[int, str]  # (face_id, rarity)
@@ -86,7 +92,7 @@ class Holdings:
             self.db.query(Card)
             .options(joinedload(Card.face))
             .outerjoin(CardBooster, CardBooster.id == Card.booster_id)
-            .filter(Card.owner_id.in_(missing))
+            .filter(Card.owner_id.in_(missing), Card.recycled_at.is_(None))
             .filter((Card.booster_id.is_(None)) | (CardBooster.opened_at.isnot(None)))
             .order_by(Card.id)
             .all()
@@ -243,20 +249,34 @@ def _get_pending(db: Session, trade_id: int, user: User, role: str) -> CardTrade
     return trade
 
 
+def brings_something_new(holdings: Holdings, trade: CardTrade, give: Sequence[int], take: Sequence[int],
+                         cards_by_id: Dict[int, Card]) -> bool:
+    """Whether the trade brings a card type new to at least one of the two: one
+    its receiver held no copy of among their seen cards. Read before the cards
+    move. A round trip brings nobody anything (decided by CrossWax on
+    2026-11-25, retention_quotidienne.md §14.2)."""
+    proposer, recipient = holdings.of(trade.proposer_id), holdings.of(trade.recipient_id)
+    return any(not recipient.get(card_type(cards_by_id[c])) for c in give) or any(
+        not proposer.get(card_type(cards_by_id[c])) for c in take
+    )
+
+
 def accept(db: Session, trade_id: int, user: User) -> CardTrade:
-    """Swap the cards, checked again from scratch. The caller has taken the
-    lock and commits; an offer that became impossible is cancelled and
-    committed here, then 409."""
+    """Swap the cards, checked again from scratch, and record whether the trade
+    pays XP (`pays_xp`). The caller has taken the lock and commits; an offer
+    that became impossible is cancelled and committed here, then 409."""
     trade = _get_pending(db, trade_id, user, "recipient")
     proposer = trade.proposer
     give, take = sides(trade)
     cards_by_id = None
+    holdings = Holdings(db)
     if _active(proposer) and _active(user):
-        cards_by_id = check_offer(Holdings(db), trade.proposer_id, trade.recipient_id, give, take)
+        cards_by_id = check_offer(holdings, trade.proposer_id, trade.recipient_id, give, take)
     if cards_by_id is None:
         _close(trade, "cancelled", "unavailable")
         db.commit()
         raise HTTPException(409, "This offer is no longer possible: a card has moved since")
+    trade.pays_xp = brings_something_new(holdings, trade, give, take, cards_by_id)
     now = datetime.utcnow()
     for cid in give:
         cards_by_id[cid].owner_id = trade.recipient_id
@@ -326,17 +346,44 @@ def pending_received(db: Session, user_id: int) -> int:
 
 def accepted_by_member(db: Session, start: datetime, end: datetime) -> Dict[int, int]:
     """Accepted trades per member, either side, decided in [start, end) — the
-    monthly contract's `trade` objective."""
+    monthly contract's `trade` objective. Since 1.6.0 a round trip doesn't
+    count (`pays_xp` False, CrossWax on 2026-11-25); a trade accepted before
+    the rule (NULL) still counts, as it did — a finished month is frozen anyway
+    (quests.py)."""
     out: Dict[int, int] = defaultdict(int)
     rows = (
         db.query(CardTrade.proposer_id, CardTrade.recipient_id)
-        .filter(CardTrade.status == "accepted", CardTrade.decided_at >= start, CardTrade.decided_at < end)
+        .filter(
+            CardTrade.status == "accepted", CardTrade.decided_at >= start, CardTrade.decided_at < end,
+            or_(CardTrade.pays_xp.is_(None), CardTrade.pays_xp == True),  # noqa: E712
+        )
         .all()
     )
     for proposer_id, recipient_id in rows:
         out[proposer_id] += 1
         out[recipient_id] += 1
     return dict(out)
+
+
+def paying_trades(db: Session, per_month: int) -> Dict[int, int]:
+    """How many of each member's trades pay XP (xp.TRADE_XP): the accepted ones
+    that brought something new (`pays_xp`), either side, the first `per_month`
+    of each local month."""
+    tz = _instance_tz(db)
+    rows = (
+        db.query(CardTrade.proposer_id, CardTrade.recipient_id, CardTrade.decided_at)
+        .filter(CardTrade.status == "accepted", CardTrade.pays_xp == True, CardTrade.decided_at.isnot(None))  # noqa: E712
+        .all()
+    )
+    months: Counter = Counter()
+    for proposer_id, recipient_id, at in rows:
+        local = at.replace(tzinfo=timezone.utc).astimezone(tz)
+        for user_id in (proposer_id, recipient_id):
+            months[(user_id, local.year, local.month)] += 1
+    paid: Counter = Counter()
+    for (user_id, _year, _month), n in months.items():
+        paid[user_id] += min(n, per_month)
+    return dict(paid)
 
 
 # ── Market (listings) ─────────────────────────────────────────────────────────

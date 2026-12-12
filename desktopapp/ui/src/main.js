@@ -37,15 +37,50 @@ const settingsLaunchMinimized = document.getElementById("settings-launch-minimiz
 const settingsAutostart = document.getElementById("settings-autostart");
 const settingsLolCapture = document.getElementById("settings-lol-capture");
 const settingsLolOutsideLan = document.getElementById("settings-lol-outside-lan");
+const settingsTrackGames = document.getElementById("settings-track-games");
+const settingsTrackGamesOutsideLan = document.getElementById("settings-track-games-outside-lan");
 const settingsGametime = document.getElementById("settings-gametime");
 const settingsGametimeVisible = document.getElementById("settings-gametime-visible");
 const settingsGametimeOutsideLan = document.getElementById("settings-gametime-outside-lan");
 const settingsVersionEl = document.getElementById("settings-version");
+const settingsOpenLogs = document.getElementById("settings-open-logs");
 const categoryCheckboxes = Array.from(
   document.querySelectorAll("#settings-panel input[data-category]")
 );
 
 let currentServerOrigin = null;
+// Tray memory-saver: once the window has been hidden to the system tray and
+// Rust has received the session token, park the embedded iframe on
+// `about:blank` so Chromium/WebView2 releases its renderer, WebSockets, media
+// buffers and GPU surfaces while Rust keeps notifications & game trackers live.
+const TRAY_PARK_DELAY_MS = 30_000;
+const BOOT_PARK_DELAY_MS = 10_000;
+let windowHidden = false;
+let hasAuthHandoff = false;
+let iframeParked = false;
+let parkTimer = null;
+let lastAppUrl = null;
+
+function cancelParkTimer() {
+  if (parkTimer !== null) {
+    clearTimeout(parkTimer);
+    parkTimer = null;
+  }
+}
+
+function parkIframe() {
+  parkTimer = null;
+  if (!windowHidden || !currentServerOrigin || !hasAuthHandoff || iframeParked) return;
+  iframeParked = true;
+  frameEl.src = "about:blank";
+  console.info("[lpm] window hidden to tray — embedded app parked to free RAM");
+}
+
+function schedulePark(delayMs) {
+  cancelParkTimer();
+  if (!windowHidden || !currentServerOrigin || !hasAuthHandoff || iframeParked) return;
+  parkTimer = setTimeout(parkIframe, delayMs);
+}
 
 function normalizeUrl(raw) {
   let url = raw.trim();
@@ -54,6 +89,26 @@ function normalizeUrl(raw) {
     url = `https://${url}`;
   }
   return url.replace(/\/+$/, "");
+}
+
+// Plain http:// is only accepted on the machine itself or the local network
+// (K-4 of the 2026-10-20 review): anywhere else the session token would cross
+// the internet in clear text. A LAN without a domain or certificate (a box at
+// the venue, http://192.168.1.20:3001) keeps working.
+function isLocalAddress(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "::1") {
+    return true;
+  }
+  const ip = host.split(".").map(Number);
+  if (ip.length !== 4 || ip.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = ip;
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+function insecureRemote(url) {
+  const parsed = new URL(url);
+  return parsed.protocol === "http:" && !isLocalAddress(parsed.hostname);
 }
 
 function showError(message) {
@@ -81,14 +136,11 @@ function showForm() {
 // and the desktop app should always load whatever's actually deployed
 // rather than whatever happened to be cached from a previous launch.
 function loadApp(url) {
-  // The cache-bust query param must land *before* any hash fragment — a
-  // naive `url + bust` would otherwise tack `?_t=...` onto the end of a
-  // fragment like `#token=...`, silently corrupting it (URLSearchParams
-  // doesn't treat `?` specially inside a hash, so it becomes part of the
-  // token's value instead of a real query string). Discord sign-in is the
-  // one caller that passes a hash — see the `lpm-notification-clicked` and
-  // `oauth-auth-complete` listeners below.
+  cancelParkTimer();
+  iframeParked = false;
+  // Never remember a one-time OAuth #token= fragment for tray resume.
   const [base, hash] = url.split("#");
+  lastAppUrl = hash && hash.includes("token=") ? currentServerOrigin || base : url;
   const bust = (base.includes("?") ? "&" : "?") + "_t=" + Date.now();
   frameEl.src = base + bust + (hash ? "#" + hash : "");
 }
@@ -105,12 +157,33 @@ async function getStore() {
   return load(STORE_FILE, { autoSave: false });
 }
 
+// An address saved by an older app may be the one the member typed, not the
+// one the server answers on (http:// redirected to https://): every message
+// from the app was then dropped, silently (K-4). Checked once per launch, in
+// the background — the app is already showing. A server that's down leaves
+// things as they are.
+async function followServerMove(savedUrl) {
+  try {
+    const serverUrl = await invoke("check_server", { url: savedUrl });
+    if (!serverUrl || serverUrl === savedUrl || insecureRemote(serverUrl)) return;
+    if (new URL(serverUrl).origin === new URL(savedUrl).origin) return;
+    const store = await getStore();
+    await store.set(STORE_KEY, serverUrl);
+    await store.save();
+    console.info(`[lpm] server moved: ${savedUrl} -> ${serverUrl}`);
+    showApp(serverUrl);
+  } catch (err) {
+    console.warn("[lpm] could not re-check the server address:", err);
+  }
+}
+
 async function init() {
   try {
     const store = await getStore();
     const savedUrl = await store.get(STORE_KEY);
     if (savedUrl) {
       showApp(savedUrl);
+      followServerMove(savedUrl);
       return;
     }
   } catch (err) {
@@ -140,17 +213,28 @@ form.addEventListener("submit", async (event) => {
     // subject to the webview's CORS policy, so this works against a stock
     // LPM server with no CORS_ORIGINS changes needed. See desktopplan_windows.md
     // § "Networking detail: call from Rust, not the webview".
-    const reachable = await invoke("check_server", { url });
-    if (!reachable) {
+    //
+    // It answers the address the server actually answers on, after any
+    // redirect (http:// → https://, a new domain): that's the one stored, so
+    // the iframe's origin and the one the bridge checks are the same (K-4).
+    const serverUrl = await invoke("check_server", { url });
+    if (!serverUrl) {
       showError("Can't reach that server. Check the URL and try again.");
+      return;
+    }
+    if (insecureRemote(serverUrl)) {
+      showError(
+        "This server doesn't use HTTPS, so your session would travel unencrypted over the internet. " +
+          "Use its https:// address — plain http:// only works on your local network."
+      );
       return;
     }
 
     const store = await getStore();
-    await store.set(STORE_KEY, url);
+    await store.set(STORE_KEY, serverUrl);
     await store.save();
 
-    showApp(url);
+    showApp(serverUrl);
   } catch (err) {
     console.error("[lpm] submit failed:", err);
     const detail = err && err.message ? err.message : String(err);
@@ -172,10 +256,15 @@ window.addEventListener("message", (event) => {
   if (!data || typeof data !== "object") return;
 
   if (data.type === "lpm-auth-token" && typeof data.token === "string") {
-    invoke("set_auth_token", { token: data.token, baseUrl: currentServerOrigin }).catch((err) =>
-      console.error("[lpm] set_auth_token failed:", err)
-    );
+    invoke("set_auth_token", { token: data.token, baseUrl: currentServerOrigin })
+      .then(() => {
+        hasAuthHandoff = true;
+        if (windowHidden) schedulePark(BOOT_PARK_DELAY_MS);
+      })
+      .catch((err) => console.error("[lpm] set_auth_token failed:", err));
   } else if (data.type === "lpm-auth-logout") {
+    hasAuthHandoff = false;
+    cancelParkTimer();
     invoke("clear_auth_token").catch((err) => console.error("[lpm] clear_auth_token failed:", err));
   } else if (data.type === "lpm-start-discord-auth") {
     // Discord SSO: the embedded app can't complete this itself (refused
@@ -254,6 +343,8 @@ const ROUTE_FOR_ENTITY = {
   gear_item: () => "/",
   announcement: () => "/",
   chat_message: () => "/craving-chat",
+  // A game of chess between two members (1.6.0): the game's own page.
+  duel: (id) => (id ? `/duels/${id}` : "/minigames"),
 };
 
 // Fired by Rust (src-tauri/src/main.rs, show_activity_notification) when the
@@ -263,6 +354,19 @@ listen("lpm-notification-clicked", (event) => {
   const { entity_type, entity_id } = event.payload || {};
   const routeFor = ROUTE_FOR_ENTITY[entity_type] || (() => "/");
   loadApp(currentServerOrigin + routeFor(entity_id));
+});
+
+listen("lpm-window-hidden", () => {
+  windowHidden = true;
+  schedulePark(TRAY_PARK_DELAY_MS);
+});
+
+listen("lpm-window-shown", () => {
+  windowHidden = false;
+  cancelParkTimer();
+  if (iframeParked && currentServerOrigin) {
+    loadApp(lastAppUrl || currentServerOrigin);
+  }
 });
 
 // ── Settings panel (M2) ───────────────────────────────────────────────────
@@ -316,6 +420,12 @@ async function openSettings() {
   settingsLolOutsideLan.checked = (await store.get("lolCaptureOutsideLan")) !== false;
   settingsLolOutsideLan.disabled = !settingsLolCapture.checked;
 
+  // One pair for every tracked game (World of Warships first), read by Rust's
+  // capture loops (src-tauri/src/tracking.rs) on every turn. Missing means on.
+  settingsTrackGames.checked = (await store.get("trackGames")) !== false;
+  settingsTrackGamesOutsideLan.checked = (await store.get("trackGamesOutsideLan")) !== false;
+  settingsTrackGamesOutsideLan.disabled = !settingsTrackGames.checked;
+
   // Read by Rust's game time loop (src-tauri/src/gametime.rs) every turn.
   // Counting and "show what I'm playing" default on; outside a LAN defaults
   // off (decided 2026-10-27).
@@ -340,6 +450,10 @@ settingsCloseBtn.addEventListener("click", closeSettings);
 settingsSwitchServerBtn.addEventListener("click", () => {
   closeSettings();
   window.__lpmSwitchServer();
+});
+
+settingsOpenLogs.addEventListener("click", () => {
+  invoke("open_log_dir").catch((err) => console.error("[lpm] open_log_dir failed:", err));
 });
 
 settingsLaunchMinimized.addEventListener("change", async () => {
@@ -369,6 +483,19 @@ settingsLolCapture.addEventListener("change", async () => {
 settingsLolOutsideLan.addEventListener("change", async () => {
   const store = await getStore();
   await store.set("lolCaptureOutsideLan", settingsLolOutsideLan.checked);
+  await store.save();
+});
+
+settingsTrackGames.addEventListener("change", async () => {
+  settingsTrackGamesOutsideLan.disabled = !settingsTrackGames.checked;
+  const store = await getStore();
+  await store.set("trackGames", settingsTrackGames.checked);
+  await store.save();
+});
+
+settingsTrackGamesOutsideLan.addEventListener("change", async () => {
+  const store = await getStore();
+  await store.set("trackGamesOutsideLan", settingsTrackGamesOutsideLan.checked);
   await store.save();
 });
 

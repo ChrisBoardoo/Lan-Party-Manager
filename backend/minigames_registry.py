@@ -46,6 +46,12 @@ class MiniGameSpec:
                     are never game-agnostic: "N waves need N×10s" depends on the claimed
                     progress, so a flat per-game minimum would reject an honest early
                     loss. Returns an error string, or None when the run is plausible.
+    contract_min_score
+                    the score a run needs to count for the monthly contract's mini-game
+                    objective (quests.py); 0 = every run on the leaderboard counts. The
+                    leaderboard itself keeps every accepted run. Copied into each
+                    contract when it's drawn, so a change here applies from the next
+                    month's contract, never to one under way.
     """
 
     slug: str
@@ -56,6 +62,7 @@ class MiniGameSpec:
     title: str = ""
     score_is_elapsed_seconds: bool = False
     check: Optional[Callable[[int, dict, float], Optional[str]]] = field(default=None, repr=False)
+    contract_min_score: int = 0
 
 
 def _check_neon_survivor(score: int, details: dict, elapsed_seconds: float) -> Optional[str]:
@@ -100,6 +107,10 @@ GAMES: dict[str, MiniGameSpec] = {
         # The one game where score and elapsed time are the same quantity.
         score_is_elapsed_seconds=True,
         check=_check_neon_survivor,
+        # A minute survived (wave 3) for the monthly contract: three runs at 0 s,
+        # sent in a second, filled it (D-4 of the 2026-10-20 review). A real
+        # attempt lasts longer; an early death still makes the leaderboard.
+        contract_min_score=60,
     ),
 }
 

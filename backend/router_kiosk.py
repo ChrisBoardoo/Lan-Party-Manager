@@ -29,10 +29,13 @@ from models import (
 from auth import require_admin
 from router_settings import get_setting, is_feature_enabled, wifi_config
 from router_presence import is_user_online
-from event_utils import current_event
+from event_utils import current_event, local_day_start_utc, local_now, local_to_utc
 from tournament_stats import decided_at, team_records, tournament_load_options, winning_team_id
 from router_trophies import revealed_editions, vote_turnout
 from router_media import best_media_query, hydrate_reactions
+from router_servers import servers_for
+from cosmetics import crew_styles
+from router_merch import KIOSK_OWNERS, KIOSK_SETTING as MERCH_KIOSK_KEY, kiosk_items as merch_kiosk_items
 
 router = APIRouter()
 
@@ -165,6 +168,7 @@ class KioskAttendee(BaseModel):
     username: str
     avatar_url: Optional[str]
     online: bool
+    frame: Optional[str] = None  # the avatar frame they wear (cosmetics.py), null: none
 
 
 class KioskArrivals(BaseModel):
@@ -233,6 +237,7 @@ class KioskTrophyWinner(BaseModel):
     username: str
     avatar_url: Optional[str]
     citation: Optional[str]
+    frame: Optional[str] = None
 
 
 class KioskTrophy(BaseModel):
@@ -266,6 +271,30 @@ class KioskWifi(BaseModel):
     hidden: bool
 
 
+class KioskServer(BaseModel):
+    """A game server on the projector: what to type in the game's connect box.
+    No password field at all — the kiosk is a shared screen (router_servers.py
+    hands the password to signed-in members only)."""
+    game: str
+    name: Optional[str]
+    address: str
+    port: int
+
+
+class KioskMerchOwner(BaseModel):
+    username: str
+    avatar_url: Optional[str]
+
+
+class KioskMerchItem(BaseModel):
+    """The crew's merch on the big screen: the item and who wears it. No price,
+    no link — nobody clicks a projector."""
+    name: str
+    photo_url: str
+    owners: list[KioskMerchOwner]
+    owners_total: int
+
+
 class KioskSummary(BaseModel):
     server_time: datetime
     event: Optional[KioskEvent]
@@ -295,6 +324,11 @@ class KioskSummary(BaseModel):
     media_total: int = 0
     media_reactions_total: int = 0
     live_drop: bool = True
+    # The crew's game servers (servers_enabled): the permanent ones and the
+    # current event's, without their passwords.
+    servers: list[KioskServer] = []
+    # The crew's merch (merch_enabled AND its kiosk switch, merch_kiosk_enabled).
+    merch: list[KioskMerchItem] = []
 
 
 # ── Helpers for the summary ───────────────────────────────────────────────────
@@ -384,6 +418,8 @@ def kiosk_summary(
 
     # Arrivals + who's-here (only for the current event).
     attendees: list[KioskAttendee] = []
+    # Avatar frames (cosmetics.py): one read for the whole screen; empty while off.
+    styles = crew_styles(db)
     online_count = 0
     if event:
         rsvps = (
@@ -399,41 +435,47 @@ def kiosk_summary(
             online = is_user_online(u)
             if online:
                 online_count += 1
-            attendees.append(KioskAttendee(username=u.username, avatar_url=u.avatar_url, online=online))
+            attendees.append(KioskAttendee(username=u.username, avatar_url=u.avatar_url, online=online,
+                                           frame=styles.get(u.id, {}).get("frame")))
         # Online first, then alphabetical — keeps the "who's in the room" up top.
         attendees.sort(key=lambda a: (not a.online, a.username.lower()))
     arrivals = KioskArrivals(expected=len(attendees), online=online_count, attendees=attendees[:24])
 
     # Up next: locked schedule blocks for the current event, ending in the future.
+    # Slots are naive *local* times (router_planning), so they're compared with
+    # the local now: against utcnow() a block stayed "up next" for an hour or
+    # two after it ended in Paris. Sorting by start keeps a night slot
+    # (23:00 -> 02:00, or 00:30 the next date) in order.
     up_next: list[KioskUpNext] = []
+    here_now = local_now(db)
     if event:
         blocks = (
             db.query(ScheduleBlock)
             .filter(
                 ScheduleBlock.event_id == event.id,
                 ScheduleBlock.status == "locked",
-                ScheduleBlock.locked_end > now,
+                ScheduleBlock.locked_end > here_now,
             )
             .order_by(ScheduleBlock.locked_start)
+            .limit(5)
             .all()
         )
         up_next = [
             KioskUpNext(game=b.game, locked_start=b.locked_start, locked_end=b.locked_end)
-            for b in blocks[:5]
+            for b in blocks
         ]
 
     # Countdown target: the next locked block starting in the future, else the
-    # event start if it hasn't begun yet.
+    # event start if it hasn't begun yet. The screen counts down from
+    # `target - server_time`, both read as UTC: the target goes out in UTC.
     countdown = None
-    future_blocks = [b for b in up_next if b.locked_start > now]
+    future_blocks = [b for b in up_next if b.locked_start > here_now]
+    event_start = local_day_start_utc(db, event.start_date) if event else None
     if future_blocks:
         nxt = future_blocks[0]
-        countdown = KioskCountdown(label=nxt.game, target=nxt.locked_start)
-    elif event and datetime.combine(event.start_date, datetime.min.time()) > now:
-        countdown = KioskCountdown(
-            label=event.title,
-            target=datetime.combine(event.start_date, datetime.min.time()),
-        )
+        countdown = KioskCountdown(label=nxt.game, target=local_to_utc(db, nxt.locked_start))
+    elif event_start and event_start > now:
+        countdown = KioskCountdown(label=event.title, target=event_start)
 
     # #LoveWall: the most recent photos and playable videos, scoped to the event
     # in scope — this used to query every image in the database, so last year's
@@ -550,6 +592,25 @@ def kiosk_summary(
 
     wifi = wifi_config(db)
 
+    servers = []
+    if is_feature_enabled(db, "servers"):
+        servers = [
+            KioskServer(game=s.game.name, name=s.name, address=s.address, port=s.port)
+            for s in servers_for(db, event.id if event else None)
+        ]
+
+    merch: list[KioskMerchItem] = []
+    if is_feature_enabled(db, "merch") and get_setting(db, MERCH_KIOSK_KEY) == "true":
+        merch = [
+            KioskMerchItem(
+                name=item.name,
+                photo_url=photo,
+                owners=[KioskMerchOwner(username=u.username, avatar_url=u.avatar_url) for u in owners[:KIOSK_OWNERS]],
+                owners_total=len(owners),
+            )
+            for item, photo, owners in merch_kiosk_items(db)
+        ]
+
     trophies: list[KioskTrophy] = []
     trophy_vote = None
     if event and is_feature_enabled(db, "trophies"):
@@ -560,7 +621,8 @@ def kiosk_summary(
                 emoji=e.trophy.emoji,
                 image_url=e.trophy.image_url,
                 winners=[
-                    KioskTrophyWinner(username=w.user.username, avatar_url=w.user.avatar_url, citation=w.citation)
+                    KioskTrophyWinner(username=w.user.username, avatar_url=w.user.avatar_url, citation=w.citation,
+                                      frame=styles.get(w.user.id, {}).get("frame"))
                     for w in e.winners if w.user
                 ],
                 revealed_at=e.revealed_at,
@@ -601,4 +663,6 @@ def kiosk_summary(
         media_total=media_total,
         media_reactions_total=media_reactions_total,
         live_drop=get_setting(db, KIOSK_LIVE_DROP_KEY) != "false",
+        servers=servers,
+        merch=merch,
     )

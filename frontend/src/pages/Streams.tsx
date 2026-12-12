@@ -6,6 +6,7 @@ import { streamsApi } from '../lib/api'
 import { useLoad } from '../hooks/useLoad'
 import LoadError from '../components/ui/LoadError'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
 import { LiveStream, LiveStatus } from '../types'
 import Button from '../components/ui/Button'
@@ -31,6 +32,7 @@ function StreamModal({
   onSave: () => void
 }) {
   const { t } = useTranslation()
+  const { push } = useToast()
   const {
     register,
     handleSubmit,
@@ -47,21 +49,32 @@ function StreamModal({
       title: data.title || undefined,
       is_active: data.is_active,
     }
-    if (stream) {
-      await streamsApi.update(stream.id, payload)
-    } else {
-      await streamsApi.create(payload)
+    try {
+      if (stream) {
+        await streamsApi.update(stream.id, payload)
+      } else {
+        await streamsApi.create(payload)
+      }
+    } catch (e) {
+      // The modal stays open with what was typed.
+      push(apiErrorMessage(e, t), 'error')
+      return
     }
     onSave()
     onClose()
   }
 
   return (
-    <div className="fixed inset-0 bg-background/90 z-50 flex items-center justify-center p-6">
-      <div className="bg-card border border-border w-full max-w-md">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={stream ? t('streams.editStream') : t('streams.addStream')}
+      className="fixed inset-0 bg-background/90 z-50 flex items-center justify-center p-4 sm:p-6 overscroll-contain"
+    >
+      <div className="bg-card border border-border w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between p-6 border-b border-border">
           <p className="font-mono-label text-accent">{stream ? t('streams.editStream') : `+ ${t('streams.addStream')}`}</p>
-          <button onClick={onClose}>
+          <button type="button" onClick={onClose} aria-label={t('common.close')} className="p-2 -m-2">
             <X size={16} className="text-muted-foreground hover:text-foreground" />
           </button>
         </div>
@@ -179,11 +192,11 @@ function StreamCard({
 
           <div className="flex items-center gap-1">
             {isAdmin && (
-              <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button onClick={onEdit} className="p-1.5 text-muted-foreground hover:text-foreground transition-colors" title={t('common.edit')}>
+              <div className="flex gap-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <button type="button" onClick={onEdit} className="p-2 text-muted-foreground hover:text-foreground transition-colors" title={t('common.edit')} aria-label={t('common.edit')}>
                   <Pencil size={12} strokeWidth={1.5} />
                 </button>
-                <button onClick={onDelete} className="p-1.5 text-muted-foreground hover:text-red-400 transition-colors" title={t('common.delete')}>
+                <button type="button" onClick={onDelete} className="p-2 text-muted-foreground hover:text-red-400 transition-colors" title={t('common.delete')} aria-label={t('common.delete')}>
                   <Trash2 size={12} strokeWidth={1.5} />
                 </button>
               </div>
@@ -259,6 +272,7 @@ export default function Streams() {
   const { isAdmin } = useAuth()
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [streams, setStreams] = useState<LiveStream[]>([])
   const [liveStatus, setLiveStatus] = useState<Record<string, LiveStatus>>({})
   const [showModal, setShowModal] = useState(false)
@@ -279,7 +293,7 @@ export default function Streams() {
   const { loading, error, retry } = useLoad(load, [])
 
   const handleDelete = async (stream: LiveStream) => {
-    if (!confirm(t('streams.removeConfirm', { name: stream.channel_name }))) return
+    if (!(await confirm({ message: t('streams.removeConfirm', { name: stream.channel_name }), destructive: true }))) return
     try {
       await streamsApi.delete(stream.id)
     } catch (e) {

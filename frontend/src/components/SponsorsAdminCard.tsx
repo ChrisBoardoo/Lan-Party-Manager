@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { sponsorsApi } from '../lib/api'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
 import { Sponsor } from '../types'
 import Button from './ui/Button'
@@ -19,6 +20,7 @@ export default function SponsorsAdminCard({ eventId }: { eventId: number }) {
   const [uploadingId, setUploadingId] = useState<number | null>(null)
   const bannerInputs = useRef<Record<number, HTMLInputElement | null>>({})
   const { push } = useToast()
+  const { confirm } = useConfirm()
 
   const load = () => { sponsorsApi.getForEvent(eventId).then(setSponsors).catch(() => {}) }
   useEffect(() => { load() }, [eventId])
@@ -51,7 +53,7 @@ export default function SponsorsAdminCard({ eventId }: { eventId: number }) {
   }
 
   const handleDelete = async (id: number) => {
-    if (!confirm(t('sponsors.deleteConfirm'))) return
+    if (!(await confirm({ message: t('sponsors.deleteConfirm'), destructive: true }))) return
     try {
       await sponsorsApi.delete(id)
     } catch (e) {

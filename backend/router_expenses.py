@@ -281,9 +281,25 @@ def _record(db: Session, event: LanEvent, items: List[dict], actor: User, before
     return rows, after, catch_up
 
 
-def _delete_transfer(db: Session, event: LanEvent, transfer: Transfer, actor: User):
-    """Delete one transfer (write lock held). Returns (before, after, recalculated):
-    removing a transfer the frozen plan already counted recomputes it."""
+def _tell(db: Session, actor: User, event: LanEvent, members, action: str, description: str) -> None:
+    """The members a payment concerns hear about it, except whoever did it
+    and deleted accounts."""
+    for member in members:
+        if member is not None and member.id != actor.id and member.deleted_at is None:
+            add_activity(
+                db, user_id=actor.id, action=action, description=description,
+                entity_type="event", entity_id=event.id, recipient_user_id=member.id,
+            )
+
+
+def _delete_transfer(db: Session, event: LanEvent, transfer: Transfer, actor: User, reason: str) -> bool:
+    """Delete one transfer (write lock held): audited, both members told, and
+    anyone whose own payments change because of it. Returns whether the frozen
+    plan was recomputed (removing a transfer it already counted does that)."""
+    payer = db.query(User).filter(User.id == transfer.from_user_id).first()
+    payee = db.query(User).filter(User.id == transfer.to_user_id).first()
+    summary = (f"{_money(db, transfer.amount_cents)} {getattr(payer, 'username', '?')} → "
+               f"{getattr(payee, 'username', '?')} ({event.title}), dated {transfer.transferred_on}")
     before = _state(db, event)
     plan = _plan_row(db, event.id)
     baked = plan is not None and transfer.id in json.loads(plan.baked_transfer_ids)
@@ -293,7 +309,12 @@ def _delete_transfer(db: Session, event: LanEvent, transfer: Transfer, actor: Us
     if baked:
         _freeze(db, event, after, local_today(db))
         after = _state(db, event)
-    return before, after, baked
+    add_audit(db, actor.id, "transfer_deleted", summary)
+    _tell(db, actor, event, (payer, payee), "transfer_deleted", f"deleted the transfer of {summary}")
+    if baked:
+        _audit_recalculated(db, actor, event, reason)
+    _notify_plan_changes(db, event, before, after, actor, skip={getattr(payer, "id", None)})
+    return baked
 
 
 def _audit_recalculated(db: Session, actor: User, event: LanEvent, reason: str) -> None:
@@ -329,15 +350,6 @@ def _settlement_debtor(db: Session, data: SettlementMark, current_user: User) ->
     return debtor
 
 
-def _audit_on_behalf(db: Session, current_user: User, debtor: User, data: SettlementMark, what: str):
-    if debtor.id == current_user.id:
-        return
-    creditor = db.query(User.username).filter(User.id == data.to_user_id).scalar() or "?"
-    event = db.query(LanEvent.title).filter(LanEvent.id == data.event_id).scalar() or "?"
-    add_audit(db, current_user.id, "settlement_recorded",
-              f"{what}: {debtor.username} → {creditor} ({event})")
-
-
 @router.post("/settlements/mark")
 def mark_settlement(
     data: SettlementMark,
@@ -361,11 +373,24 @@ def mark_settlement(
     )
     if cents is None:
         raise HTTPException(400, "Nothing is owed on this line")
-    _, after, _ = _record(db, event, [{
+    rows, after, _ = _record(db, event, [{
         "from_user_id": debtor.id, "to_user_id": data.to_user_id, "cents": cents,
         "transferred_on": local_today(db),
     }], current_user, before)
-    _audit_on_behalf(db, current_user, debtor, data, f"payment of {cents / 100:.2f} € recorded")
+    # "Payment sent" is the debtor's word alone (nobody confirms it): every one
+    # is audited and the creditor is told, so a payment that never arrived can
+    # be contested instead of quietly closing the line.
+    creditor = db.query(User).filter(User.id == data.to_user_id).first()
+    to_name = getattr(creditor, "username", "?")
+    money = _money(db, cents)
+    summary = f"{money} {debtor.username} → {to_name} ({event.title}), dated {rows[0].transferred_on}"
+    if debtor.id == current_user.id:
+        add_audit(db, current_user.id, "settlement_recorded", f"payment sent: {summary}")
+        told = f"says they sent you {money} ({event.title})"
+    else:
+        add_audit(db, current_user.id, "settlement_recorded", f"payment recorded for an inactive member: {summary}")
+        told = f"recorded a payment of {money} from {debtor.username} to {to_name} ({event.title})"
+    _tell(db, current_user, event, (debtor, creditor), "transfer_recorded", told)
     _notify_plan_changes(db, event, before, after, current_user, skip={debtor.id})
     db.commit()
     return {"ok": True, "paid": True, "amount": cents / 100}
@@ -378,7 +403,8 @@ def unmark_settlement(
     current_user: User = Depends(require_feature("treasury")),
 ):
     """Reverses the debtor's latest "payment sent" on this pair (kept for the
-    1.4.1 frontend; the 1.4.2 one deletes a transfer by id)."""
+    1.4.1 frontend; the 1.4.2 one deletes a transfer by id). Audited and told
+    to the other member, exactly like deleting the transfer by id."""
     debtor = _settlement_debtor(db, data, current_user)
     event = _event_or_404(db, data.event_id)
     _lock(db)
@@ -390,21 +416,20 @@ def unmark_settlement(
     if debtor.id == current_user.id:
         query = query.filter(Transfer.recorded_by == debtor.id)
     latest = query.order_by(Transfer.id.desc()).first()
-    removed = 0
     if latest is not None:
-        before, after, recalculated = _delete_transfer(db, event, latest, current_user)
-        if recalculated:
-            _audit_recalculated(db, current_user, event, "a counted payment was reversed")
-            _notify_plan_changes(db, event, before, after, current_user, skip={debtor.id})
-        removed = 1
+        _delete_transfer(db, event, latest, current_user, "a counted payment was reversed")
     # A pre-1.3.4 "paid" flag on the pair is reversed the same way.
-    removed += db.query(SettlementPayment).filter(
+    flags = db.query(SettlementPayment).filter(
         SettlementPayment.event_id == data.event_id,
         SettlementPayment.from_user_id == debtor.id,
         SettlementPayment.to_user_id == data.to_user_id,
     ).delete()
-    if removed:
-        _audit_on_behalf(db, current_user, debtor, data, "recorded payment reversed")
+    if flags:
+        creditor = db.query(User).filter(User.id == data.to_user_id).first()
+        pair = f"{debtor.username} → {getattr(creditor, 'username', '?')} ({event.title})"
+        add_audit(db, current_user.id, "settlement_reversed", f"paid flag reversed: {pair}")
+        _tell(db, current_user, event, (debtor, creditor), "transfer_deleted",
+              f"reversed the payment marked as sent: {pair}")
     db.commit()
     return {"ok": True, "paid": False}
 
@@ -516,13 +541,8 @@ def record_transfers(
         note = f", note: {row.note}" if row.note else ""
         add_audit(db, current_user.id, "transfer_recorded",
                   f"{money} {payer.username} → {payee.username} ({event.title}), dated {row.transferred_on}{note}")
-        for member in (payer, payee):
-            if member.id != current_user.id and member.deleted_at is None:
-                add_activity(
-                    db, user_id=current_user.id, action="transfer_recorded",
-                    description=f"recorded a transfer of {money} from {payer.username} to {payee.username} ({event.title})",
-                    entity_type="event", entity_id=event.id, recipient_user_id=member.id,
-                )
+        _tell(db, current_user, event, (payer, payee), "transfer_recorded",
+              f"recorded a transfer of {money} from {payer.username} to {payee.username} ({event.title})")
     if recalculated:
         _audit_recalculated(db, current_user, event, "a transfer dated before the plan was entered")
     _notify_plan_changes(db, event, before, after, current_user, skip={r.from_user_id for r in rows})
@@ -548,23 +568,7 @@ def delete_transfer(
         raise HTTPException(403, "You can only delete the payments you recorded yourself")
     event = _event_or_404(db, transfer.event_id)
     _lock(db)
-    payer = db.query(User).filter(User.id == transfer.from_user_id).first()
-    payee = db.query(User).filter(User.id == transfer.to_user_id).first()
-    money = _money(db, transfer.amount_cents)
-    summary = (f"{money} {getattr(payer, 'username', '?')} → {getattr(payee, 'username', '?')} "
-               f"({event.title}), dated {transfer.transferred_on}")
-    before, after, recalculated = _delete_transfer(db, event, transfer, current_user)
-    add_audit(db, current_user.id, "transfer_deleted", summary)
-    for member in (payer, payee):
-        if member is not None and member.id != current_user.id and member.deleted_at is None:
-            add_activity(
-                db, user_id=current_user.id, action="transfer_deleted",
-                description=f"deleted the transfer of {summary}",
-                entity_type="event", entity_id=event.id, recipient_user_id=member.id,
-            )
-    if recalculated:
-        _audit_recalculated(db, current_user, event, "a counted transfer was deleted")
-    _notify_plan_changes(db, event, before, after, current_user, skip={getattr(payer, "id", None)})
+    recalculated = _delete_transfer(db, event, transfer, current_user, "a counted transfer was deleted")
     db.commit()
     return {"ok": True, "plan_recalculated": recalculated}
 

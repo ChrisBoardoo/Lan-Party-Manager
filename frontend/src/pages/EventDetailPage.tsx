@@ -6,6 +6,8 @@ import { useAppConfig } from '../contexts/AppConfigContext'
 import { eventsApi, mediaApi, tournamentsApi, expensesApi, settingsApi, prizesApi } from '../lib/api'
 import { LanEvent, MediaItem, Tournament, Expense, Prize } from '../types'
 import { formatDate } from '../lib/formatDate'
+import { apiErrorMessage } from '../lib/apiError'
+import { useToast } from '../contexts/ToastContext'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
 import EventCountdown from '../components/ui/EventCountdown'
@@ -13,6 +15,7 @@ import ExternalLink from '../components/ui/ExternalLink'
 import AttendeeRoster from '../components/AttendeeRoster'
 import Lightbox from '../components/ui/Lightbox'
 import CreateTournamentModal from '../components/CreateTournamentModal'
+import QuickTournamentModal from '../components/QuickTournamentModal'
 import SponsorStrip from '../components/SponsorStrip'
 import SponsorsAdminCard from '../components/SponsorsAdminCard'
 import PrizeGrid from '../components/PrizeGrid'
@@ -20,10 +23,12 @@ import GearSection from '../components/GearSection'
 import GroceriesSection from '../components/GroceriesSection'
 import ChecklistSection from '../components/ChecklistSection'
 import WifiCard from '../components/WifiCard'
+import ServersCard from '../components/servers/ServersCard'
 import EventTrophiesSection from '../components/trophies/EventTrophiesSection'
+import SouvenirDeckSection from '../components/cards/SouvenirDeckSection'
 import {
   ArrowLeft, CalendarDays, MapPin, Clock, ImagePlus, Trophy, DollarSign,
-  Plus, Play, MessageCircle, Gift, Package, ShoppingCart, Sparkles, ChevronRight, ListChecks,
+  Plus, Play, MessageCircle, Gift, Package, ShoppingCart, Sparkles, ChevronRight, ListChecks, Zap,
 } from 'lucide-react'
 
 function isUpcoming(end: string) {
@@ -45,8 +50,9 @@ export default function EventDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { currency, treasuryEnabled, prizesEnabled, gearEnabled, groceriesEnabled, recapEnabled, sponsorsEnabled, checklistEnabled, trophiesEnabled } = useAppConfig()
+  const { currency, treasuryEnabled, prizesEnabled, gearEnabled, groceriesEnabled, recapEnabled, sponsorsEnabled, checklistEnabled, trophiesEnabled, cardsEnabled } = useAppConfig()
   const { t } = useTranslation()
+  const { push } = useToast()
   const eventId = Number(id)
   const isAdmin = user?.role === 'admin'
   const canCreateTournament = user?.is_tournament_organizer || user?.role === 'admin' || user?.role === 'treasurer'
@@ -61,7 +67,9 @@ export default function EventDetailPage() {
   const [notFound, setNotFound] = useState(false)
   const [viewer, setViewer] = useState<{ items: MediaItem[]; index: number } | null>(null)
   const [showTournamentModal, setShowTournamentModal] = useState(false)
+  const [showQuickTournament, setShowQuickTournament] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [uploadStatus, setUploadStatus] = useState<{ done: number; total: number; progress: number } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   // Only the event itself decides "not found". The side panels are optional:
@@ -92,16 +100,25 @@ export default function EventDetailPage() {
   }, [eventId, treasuryEnabled])
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const files = Array.from(e.target.files ?? [])
+    if (files.length === 0) return
     setUploading(true)
-    try {
-      await mediaApi.upload(file, undefined, eventId)
-      load()
-    } finally {
-      setUploading(false)
-      if (fileRef.current) fileRef.current.value = ''
+    let uploadedAny = false
+    for (let i = 0; i < files.length; i++) {
+      setUploadStatus({ done: i, total: files.length, progress: 0 })
+      try {
+        await mediaApi.upload(files[i], undefined, eventId, (pct) => {
+          setUploadStatus({ done: i, total: files.length, progress: pct })
+        })
+        uploadedAny = true
+      } catch (err) {
+        push(apiErrorMessage(err, t), 'error')
+      }
     }
+    setUploading(false)
+    setUploadStatus(null)
+    if (fileRef.current) fileRef.current.value = ''
+    if (uploadedAny) load()
   }
 
   // Keeps the gallery grid and the open lightbox in step after a reaction or
@@ -192,8 +209,53 @@ export default function EventDetailPage() {
         </div>
       </div>
 
+      {/* Mobile/tablet sticky section jump-bar: avoids scrolling past 10 cards
+          to reach Groceries, Gear or the personal packing Checklist on a phone. */}
+      <nav
+        aria-label={event.title}
+        className="xl:hidden sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 -mx-6 px-6 py-2 mb-6 bg-background/95 backdrop-blur border-y border-border flex items-center gap-2 overflow-x-auto scrollbar-thin"
+      >
+        <a
+          href="#event-attendees"
+          className="font-mono-label text-[10px] px-3 py-2 border border-border bg-card text-muted-foreground hover:text-foreground hover:border-accent whitespace-nowrap shrink-0 transition-colors"
+        >
+          {t('eventDetail.jumpOverview')}
+        </a>
+        {hasLogistics && (
+          <a
+            href="#event-logistics"
+            className="font-mono-label text-[10px] px-3 py-2 border border-accent/60 bg-accent/10 text-accent whitespace-nowrap shrink-0 transition-colors"
+          >
+            {t('eventDetail.jumpLogistics')}
+          </a>
+        )}
+        <a
+          href="#event-media"
+          className="font-mono-label text-[10px] px-3 py-2 border border-border bg-card text-muted-foreground hover:text-foreground hover:border-accent whitespace-nowrap shrink-0 transition-colors"
+        >
+          {t('eventDetail.jumpMedia')}
+        </a>
+        <a
+          href="#event-tournaments"
+          className="font-mono-label text-[10px] px-3 py-2 border border-border bg-card text-muted-foreground hover:text-foreground hover:border-accent whitespace-nowrap shrink-0 transition-colors"
+        >
+          {t('eventDetail.jumpTournaments')}
+        </a>
+        {(treasuryEnabled || prizesEnabled || trophiesEnabled) && (
+          <a
+            href="#event-extras"
+            className="font-mono-label text-[10px] px-3 py-2 border border-border bg-card text-muted-foreground hover:text-foreground hover:border-accent whitespace-nowrap shrink-0 transition-colors"
+          >
+            {t('eventDetail.jumpExtras')}
+          </a>
+        )}
+      </nav>
+
       {/* Guest WiFi — only for the current event's attendees (and admins) */}
       {(event.my_rsvp === 'in' || isAdmin) && upcoming && <WifiCard eventId={eventId} />}
+
+      {/* The crew's game servers — every signed-in member, while the LAN is to come or under way */}
+      {upcoming && <ServersCard eventId={eventId} />}
 
       {/* Phone: one column, in this order. With logistics: the event on the
           left, logistics on the right from xl; from 4xl the event side flows
@@ -211,7 +273,7 @@ export default function EventDetailPage() {
           }
         >
           {/* Attendees */}
-          <div className="border border-border bg-card p-6 mb-6">
+          <div id="event-attendees" className="border border-border bg-card p-6 mb-6 scroll-mt-28">
             <p className="font-mono-label text-accent mb-1">{t('eventDetail.attendeesTitle')}</p>
             <AttendeeRoster
               event={event}
@@ -223,14 +285,27 @@ export default function EventDetailPage() {
           </div>
 
           {/* Media */}
-          <div className="border border-border bg-card p-6 mb-6">
+          <div id="event-media" className="border border-border bg-card p-6 mb-6 scroll-mt-28">
             <div className="flex items-center justify-between mb-4">
               <p className="font-mono-label text-accent">{t('eventDetail.mediaTitle')}</p>
-              <input ref={fileRef} type="file" accept="image/*,video/*" className="hidden" onChange={handleUpload} />
+              <input ref={fileRef} type="file" multiple accept="image/*,video/*" className="hidden" onChange={handleUpload} />
               <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()} disabled={uploading}>
-                <ImagePlus size={12} /> {uploading ? t('eventDetail.uploading') : t('eventDetail.addMedia')}
+                <ImagePlus size={12} />{' '}
+                {uploadStatus
+                  ? `${uploadStatus.done + 1}/${uploadStatus.total} · ${uploadStatus.progress}%`
+                  : uploading
+                    ? t('eventDetail.uploading')
+                    : t('eventDetail.addMedia')}
               </Button>
             </div>
+            {uploadStatus && (
+              <div className="h-1 w-full bg-muted mb-4 overflow-hidden">
+                <div
+                  className="h-full bg-accent transition-[width] duration-150"
+                  style={{ width: `${uploadStatus.progress}%` }}
+                />
+              </div>
+            )}
             {media.length === 0 ? (
               <p className="font-mono-label text-muted-foreground text-xs">{t('eventDetail.noMediaYet')}</p>
             ) : (
@@ -257,15 +332,20 @@ export default function EventDetailPage() {
           </div>
 
           {/* Tournaments */}
-          <div className="border border-border bg-card p-6 mb-6">
-            <div className="flex items-center justify-between mb-4">
+          <div id="event-tournaments" className="border border-border bg-card p-6 mb-6 scroll-mt-28">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <p className="font-mono-label text-accent flex items-center gap-1.5">
                 <Trophy size={12} strokeWidth={1.5} /> {t('eventDetail.tournamentsTitle')}
               </p>
               {canCreateTournament && (
-                <Button size="sm" variant="outline" onClick={() => setShowTournamentModal(true)}>
-                  <Plus size={12} /> {t('eventDetail.addTournament')}
-                </Button>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button size="sm" onClick={() => setShowQuickTournament(true)}>
+                    <Zap size={12} /> {t('tournaments.quick.button')}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setShowTournamentModal(true)}>
+                    <Plus size={12} /> {t('eventDetail.addTournament')}
+                  </Button>
+                </div>
               )}
             </div>
             {tournaments.length === 0 ? (
@@ -275,7 +355,7 @@ export default function EventDetailPage() {
                 {tournaments.map((tour) => (
                   <Link
                     key={tour.id}
-                    to="/tournaments"
+                    to={`/tournaments?t=${tour.id}`}
                     className="flex items-center justify-between px-4 py-3 border border-border hover:border-accent transition-colors"
                   >
                     <span className="text-sm font-semibold text-foreground">{tour.game_name}</span>
@@ -287,6 +367,7 @@ export default function EventDetailPage() {
           </div>
 
           {/* Expenses */}
+          <div id="event-extras" className="scroll-mt-28" />
           {treasuryEnabled && (
           <div className="border border-border bg-card p-6">
             <div className="flex items-center justify-between mb-4">
@@ -352,7 +433,7 @@ export default function EventDetailPage() {
         </div>
 
         {/* Right column: its first section's mt-6 would push it below the left one. */}
-        <div className="xl:[&>*:first-child]:mt-0 5xl:col-span-2 5xl:grid 5xl:grid-cols-2 5xl:gap-6 5xl:items-start 5xl:[&>*]:mt-0">
+        <div id="event-logistics" className="scroll-mt-28 xl:[&>*:first-child]:mt-0 5xl:col-span-2 5xl:grid 5xl:grid-cols-2 5xl:gap-6 5xl:items-start 5xl:[&>*]:mt-0">
           {/* Gear / BYO — who's bringing what */}
           {gearEnabled && (
             <div className="border border-border bg-card p-6 mt-6">
@@ -385,6 +466,10 @@ export default function EventDetailPage() {
         </div>
       </div>
 
+      {/* The LAN's Souvenir deck: composed and locked by an admin, full width
+          because its workshop opens full screen anyway. */}
+      {isAdmin && cardsEnabled && <SouvenirDeckSection event={event} />}
+
       {/* Sponsors: admin manager + public strip. Gated on sponsorsEnabled too —
           isAdmin alone used to be enough, so the manager kept showing up here
           even after the feature was switched off in Settings. */}
@@ -410,6 +495,15 @@ export default function EventDetailPage() {
           presetEventId={eventId}
           onClose={() => setShowTournamentModal(false)}
           onCreate={load}
+        />
+      )}
+      {showQuickTournament && (
+        // Straight to the Arena with the new bracket open: that's where its
+        // results are entered.
+        <QuickTournamentModal
+          presetEventId={eventId}
+          onClose={() => setShowQuickTournament(false)}
+          onOpen={(tid) => navigate(`/tournaments?t=${tid}`)}
         />
       )}
     </main>

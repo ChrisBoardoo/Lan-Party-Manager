@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Roi · Blancs · Club Diamant III</title>
+  <defs>
+    <linearGradient id="alloy" x1="0" y1="0" x2="1" y2=".8" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff9e8"/><stop offset=".48" stop-color="#e9dfc7"/><stop offset="1" stop-color="#a49b8a"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <path d="M58 4H70V14H81V24H70V31L82 35 88 43 85 57 77 64 96 70 101 80 88 90 89 98 96 105 89 110H39L32 105 39 98 40 90 27 80 32 70 51 64 43 57 40 43 46 35 58 31V24H47V14H58Z" fill="url(#alloy)" stroke="#fffaec" stroke-width="5.5"/>
+    <path d="M58 4H70V14H81V24H70V31L82 35 88 43 85 57 77 64 96 70 101 80 88 90 89 98 96 105 89 110H39L32 105 39 98 40 90 27 80 32 70 51 64 43 57 40 43 46 35 58 31V24H47V14H58Z" fill="url(#alloy)" stroke="#30383b" stroke-width="2.6"/>
+    <path d="M60 6H65V16H78V19H63V28H60V21H50V16H60Z" fill="#fffbee"/>
+    <path d="M64 31 81 36 86 44 82 56 72 65 64 71 67 55Z" fill="#b8ac96"/>
+    <path d="M43 42 64 35 85 42 82 56 73 64 64 71 55 64 46 56Z" fill="#65645e"/>
+    <path d="M46 45 64 51 82 45 78 54 69 58 64 64 59 58 50 54Z" fill="#FF3D00"/>
+    <path d="M77 65 94 72 98 79 87 85 78 81 71 75Z" fill="#b8ac96"/>
+    <path d="M34 72 51 65 56 73 44 81 30 78Z" fill="#fffbee"/>
+    <path d="M43 83 53 76 64 81 75 76 85 83 78 89 64 85 50 89Z" fill="#65645e"/>
+    <path d="M79 90 86 87 85 98 92 105H71Z" fill="#b8ac96"/>
+    <path d="M64 88 69 93 64 101 59 93Z" fill="#FF3D00"/>
+    <path d="M38 103H90L98 110V116L93 120H35L30 116V110Z" fill="#b8ac96" stroke="#fffaec" stroke-width="5"/>
+    <path d="M38 103H90L98 110V116L93 120H35L30 116V110Z" fill="url(#alloy)" stroke="#30383b" stroke-width="2.6"/>
+    <path d="M33 111H95V115L92 117H36L33 115Z" fill="#65645e"/>
+    <path d="M55 112H73L70 115H58Z" fill="#FF3D00"/>
+  </g>
+</svg>

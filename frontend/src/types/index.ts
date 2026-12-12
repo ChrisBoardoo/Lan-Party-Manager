@@ -58,6 +58,28 @@ export interface Team {
   members: TeamMember[]
 }
 
+/** 1, 3 or 5: a match is won by the first side to `best_of // 2 + 1` games. */
+export type BestOf = 1 | 3 | 5
+
+/** One game of a match as the server stores it. winner_team_id null = a draw
+ *  (round-robin BO1 with draws allowed only). points_* are the optional
+ *  free score of that game (kills, goals…): display only, they decide nothing. */
+export interface MatchGame {
+  game_number: number
+  winner_team_id: number | null
+  points_a: number | null
+  points_b: number | null
+}
+
+/** One game as it is entered: who won it, by side, plus the optional points.
+ *  The body of PUT …/result and POST …/report is `{ games: GameInput[] }`,
+ *  and a player's pending declaration comes back in this shape. */
+export interface GameInput {
+  winner: 'a' | 'b' | 'draw'
+  points_a?: number | null
+  points_b?: number | null
+}
+
 export interface Match {
   id: number
   round: string
@@ -65,12 +87,21 @@ export interface Match {
   match_number: number
   team_a_id: number | null
   team_b_id: number | null
+  /** Games won once the match has games; a legacy match (no games) keeps
+   *  whatever was typed there, kills included. */
   score_a: number
   score_b: number
   winner_id: number | null
   status: 'pending' | 'in_progress' | 'completed'
   team_a: Team | null
   team_b: Team | null
+  /** Copied from the tournament when the bracket was generated (the final
+   *  gets final_best_of); 1 for every match from before 1.6.0. */
+  best_of: number
+  /** In order. Empty for a match not played yet and for a legacy match. */
+  games: MatchGame[]
+  /** A player's pending declaration, game by game (null = none). */
+  reported_games: GameInput[] | null
   reported_score_a: number | null   // pending self-service report (null = none)
   reported_score_b: number | null
   reported_by: number | null
@@ -85,6 +116,12 @@ export interface Tournament {
   event_type: 'team' | 'individual'
   status: string
   max_team_size: number
+  /** Locked, like bracket_type, once the bracket is generated. */
+  best_of: number
+  /** Elimination only; null = the final is played like every other match. */
+  final_best_of: number | null
+  /** Round-robin BO1 only. */
+  allow_draws: boolean
   organizer_id: number
   event_id: number | null
   organizer: User
@@ -103,6 +140,9 @@ export interface RoundRobinStanding {
   draws: number
   points: number
   played: number
+  /** Summed over the matches that have games (0 for legacy ones). */
+  games_won: number
+  games_lost: number
 }
 
 export interface HallOfFameEntry {
@@ -376,6 +416,8 @@ export interface QuestObjective {
   done: boolean
   /** rsvp_next: the LAN to answer. */
   event_title?: string | null
+  /** minigame: the score a run needs to count, per game ("1:00"). */
+  min_runs?: { game: string; score: string }[]
 }
 
 export interface QuestContract {
@@ -393,7 +435,7 @@ export interface QuestContract {
 // Hub "Customize" mode (lib/hubLayout.ts, /api/users/me/hub-layout).
 export type HubBlockId =
   | 'contract' | 'stats' | 'roster' | 'chat' | 'activity'
-  | 'xp' | 'minigames' | 'hallOfFame' | 'recentMedia' | 'shortcuts'
+  | 'xp' | 'minigames' | 'duels' | 'hallOfFame' | 'recentMedia' | 'shortcuts'
 export type HubZone = 'full' | 'main' | 'side'
 export interface HubBlockState {
   id: HubBlockId
@@ -461,6 +503,8 @@ export interface Recap {
   badges: BadgeAward[]
   /** Revealed trophies of this edition (empty when the feature is off). */
   trophies: RecapTrophy[]
+  /** Attendees who said they have an item of the crew's merch (empty when off). */
+  merch_owners?: { user_id: number; username: string; avatar_url: string | null }[]
   generated_at: string
   shared: boolean
 }
@@ -556,7 +600,7 @@ export interface KioskTrophy {
   name: string
   emoji: string | null
   image_url: string | null
-  winners: { username: string; avatar_url: string | null; citation: string | null }[]
+  winners: { username: string; avatar_url: string | null; citation: string | null; frame?: FrameKey | null }[]
   revealed_at: string | null
 }
 
@@ -672,29 +716,32 @@ export interface Prize {
 }
 
 // ── Planning ("Calendar View") ──────────────────────────────────────────────
-
-export interface SlotTally {
-  slot_start: string   // ISO datetime, top-of-the-hour
-  count: number
-}
+// Times are naive local ISO strings ("2026-11-14T23:00:00", the instance's
+// local time, no offset): see lib/planningTime.ts.
 
 export interface ScheduleBlock {
   id: number
   event_id: number
   game: string
+  status: 'proposed' | 'locked'
+  // The proposed slot; equals the locked slot while locked. Null on a
+  // pre-1.6.0 proposal that never got a time ("to place").
   proposed_start: string | null
   proposed_end: string | null
-  status: 'proposed' | 'locked'
   locked_start: string | null
   locked_end: string | null
-  color: string | null   // palette key chosen at lock time; null = derive from game name
+  color: string | null   // palette key; null = derived from the game name
   created_by: number
+  created_by_username: string | null
   created_at: string
-  tallies: SlotTally[]   // approvals per hour-slot across all voters
-  my_slots: string[]     // hour-slots the current user approved
+  // Answers to the current proposed slot, from members still "in".
+  yes_count: number
+  no_count: number
+  my_response: boolean | null
+  yes_users: string[]
+  can_edit: boolean      // move, resize, rename, recolor, delete
+  can_lock: boolean      // lock, unlock
 }
-
-export type PlanningScheduleView = 'list' | 'calendar'
 
 export interface PlanningEvent {
   event_id: number
@@ -704,8 +751,10 @@ export interface PlanningEvent {
   can_vote: boolean
   my_arrival_date: string | null
   my_departure_date: string | null
-  is_attending: boolean  // do I have an "in" RSVP? (gates voting)
-  my_schedule_view: PlanningScheduleView | null   // saved account preference
+  is_attending: boolean  // do I have an "in" RSVP? (gates answering)
+  // A planning day runs from start_hour to end_hour the next morning (10, 4).
+  planning_day_start_hour: number
+  planning_day_end_hour: number
   blocks: ScheduleBlock[]
 }
 
@@ -752,6 +801,8 @@ export interface KioskAttendee {
   username: string
   avatar_url: string | null
   online: boolean
+  /** The avatar frame they wear (backend cosmetics.py); null: none. */
+  frame?: FrameKey | null
 }
 
 export interface KioskChampion {
@@ -812,6 +863,82 @@ export interface KioskSummary {
   trophies: KioskTrophy[]
   /** Open trophy votes of the current event: turnout only, never names. */
   trophy_vote: KioskTrophyVote | null
+  /** The crew's game servers (permanent + current event's), never with a password. */
+  servers: KioskServer[]
+  /** The crew's merch, when its kiosk scene is switched on: no price, no link. */
+  merch?: KioskMerchItem[]
+}
+
+export interface KioskMerchItem {
+  name: string
+  photo_url: string
+  owners: { username: string; avatar_url: string | null }[]
+  owners_total: number
+}
+
+export interface KioskServer {
+  game: string
+  name: string | null
+  address: string
+  port: number
+}
+
+/** A game server typed in by an admin (backend router_servers.py). `event_id`
+ *  null = permanent, shown on every LAN's page. The password is for signed-in
+ *  members only — the kiosk never gets it. */
+export interface GameServer {
+  id: number
+  game_id: number
+  game_name: string
+  name: string | null
+  address: string
+  port: number
+  password: string | null
+  steam_join: boolean
+  event_id: number | null
+  event_title: string | null
+}
+
+export interface GameServerInput {
+  game_name: string
+  name: string | null
+  address: string
+  port: number
+  password: string | null
+  steam_join: boolean
+  event_id: number | null
+}
+
+/** An item of the crew's merch showcase (backend router_merch.py). The price
+ *  is indicative ("from"), in cents of the instance currency: the real one is
+ *  on the shop, where members order. LPM takes no order. */
+export interface MerchItem {
+  id: number
+  name: string
+  description: string | null
+  price_cents: number | null
+  link_url: string
+  /** The shop's host name, for "Order on shop.example.com". */
+  link_host: string
+  sort_order: number
+  featured: boolean
+  /** In order: the first is the front, the second the back. */
+  photos: { id: number; url: string }[]
+  /** Active members who declared they own one. */
+  owners: { id: number; username: string; avatar_url: string | null }[]
+  /** Whether the member asking owns one. */
+  owned: boolean
+  owned_size: string | null
+  owned_color: string | null
+}
+
+export interface MerchItemInput {
+  name: string
+  description: string | null
+  price_cents: number | null
+  link_url: string
+  sort_order: number
+  featured: boolean
 }
 
 export interface KioskTrophyVote {
@@ -1011,8 +1138,20 @@ export interface GroceryImportResult {
   unmatched_usernames: string[]
 }
 
+export interface GameSessionMember {
+  user_id: number
+  username: string
+}
+
+// A game the whole group owns but one member (groups of 3 or more, since
+// 1.6.0-rc5): `missing` says who lacks it.
+export interface GameSessionNear extends GameLibraryEntry {
+  missing: GameSessionMember[]
+}
+
 export interface GameSessionResult {
   games: GameLibraryEntry[]
+  near: GameSessionNear[]
 }
 
 // `games_visible: false` means the linked Steam account's game list is
@@ -1139,12 +1278,31 @@ export interface ChatReaction {
   emoji: string
   count: number
   mine: boolean
+  users?: string[]
 }
 
 export interface ChatMessageReplyPreview {
   id: number
   username: string
   content: string
+  /** Lot 3: a picture, shown as "Photo" when the caption is empty. */
+  has_image?: boolean
+}
+
+/** Lot 3 / v3: a quick poll's choice, with its count and voter usernames. */
+export interface ChatPollOption {
+  id: number
+  label: string
+  count: number
+  voters?: string[]
+}
+
+export interface ChatPoll {
+  options: ChatPollOption[]
+  total: number
+  my_option_id: number | null
+  expires_at?: string | null
+  closed?: boolean
 }
 
 export interface ChatLinkPreview {
@@ -1170,11 +1328,50 @@ export interface ChatMessage {
   reactions: ChatReaction[]
   link_preview: ChatLinkPreview | null
   mentions: ChatMention[]
+  /** Lot 3: a photo (WebP) or a GIF; the content is then its caption, maybe empty. */
+  image_url?: string | null
+  /** Lot 3: a poll, whose question is the content. */
+  poll?: ChatPoll | null
 }
 
 export interface ChatMention {
   user_id: number
   username: string
+}
+
+/** A LAN of the chat thread: where its separator goes (backend router_chat.py). */
+export interface ChatLan {
+  id: number
+  title: string
+  start_date: string
+  end_date: string
+}
+
+/** Someone who can be @-mentioned in the chat: every active member. */
+export interface ChatMember {
+  user_id: number
+  username: string
+  avatar_url: string | null
+}
+
+/** GET /chat/messages: a page of the continuous thread, oldest first. */
+export interface ChatThread {
+  messages: ChatMessage[]
+  has_more: boolean
+  lans: ChatLan[]
+  members: ChatMember[]
+  /** False until the crew has a LAN: a message belongs to one. */
+  can_write: boolean
+  /** Lot 2: where I had read up to (the "New messages" line), and how many
+   *  members have read my latest message (a count, never names). */
+  last_read_id: number
+  seen_by: { message_id: number; count: number } | null
+}
+
+/** GET /chat/unread (lot 2): the badge, and my notification choice. */
+export interface ChatUnread {
+  count: number
+  notify_all: boolean
 }
 
 export interface PinnedMessage {
@@ -1184,6 +1381,7 @@ export interface PinnedMessage {
   avatar_url: string | null
   content: string
   created_at: string
+  has_image?: boolean
 }
 
 export const EXPENSE_CATEGORIES = [
@@ -1201,13 +1399,44 @@ export const EXPENSE_CATEGORIES = [
 // ── Cards & boosters (backend/cards.py) ──────────────────────────────────────
 
 export type CardRarity = 'common' | 'epic'
-export type BoosterSource = 'attendance' | 'trophy' | 'xp_level' | 'purchase'
+export type BoosterSource = 'attendance' | 'trophy' | 'xp_level' | 'purchase' | 'souvenir' | 'daily'
 
-/** A member as printed on a card of one edition (LAN). `image_url` is null when
- *  they had no photo, or their account was deleted (`departed`). */
+export type SouvenirFrame = 'white' | 'blue' | 'black' | 'red' | 'green' | 'gold' | 'artifact'
+export type SouvenirFoil = 'none' | 'holo' | 'gold' | 'rainbow'
+export type SouvenirFilter = 'none' | 'vintage' | 'noir' | 'vivid' | 'warm' | 'cold'
+
+/** A Souvenir card's look (backend schemas.SouvenirDesign, lib/souvenirDesign.ts):
+ *  named values, #rrggbb text colours (null = the frame's own ink), short texts. */
+export interface SouvenirDesign {
+  frame: SouvenirFrame
+  foil: SouvenirFoil
+  filter: SouvenirFilter
+  zoom: number
+  type_line?: string | null
+  flavor?: string | null
+  stat?: string | null
+  title_color?: string | null
+  type_color?: string | null
+  flavor_color?: string | null
+  stat_color?: string | null
+}
+
+/** The trophy a Souvenir card was made from, while its edition is revealed. */
+export interface SouvenirTrophy {
+  name: string
+  emoji: string | null
+  winners: string[]
+}
+
+/** What a card shows. `kind` "member" (or absent): a member as printed on a
+ *  card of one edition (LAN) — `image_url` is null when they had no photo, or
+ *  their account was deleted (`departed`). `kind` "souvenir": a card of the
+ *  LAN's Souvenir deck — no member; `number` / `edition_size` are its place in
+ *  the deck, `image_url` is null once it's withdrawn. */
 export interface CardFace {
-  user_id: number
-  username: string
+  kind?: 'member' | 'souvenir'
+  user_id: number | null
+  username: string | null
   image_url: string | null
   xp_level: number | null
   event_id: number
@@ -1217,6 +1446,14 @@ export interface CardFace {
   edition_size: number
   trophies: string[]
   departed: boolean
+  // Souvenirs only.
+  caption?: string | null
+  emoji?: string | null
+  focus_x?: number | null
+  focus_y?: number | null
+  withdrawn?: boolean
+  trophy?: SouvenirTrophy | null
+  design?: Partial<SouvenirDesign> | null
 }
 
 export interface CardItem {
@@ -1240,6 +1477,8 @@ export interface CardItem {
 export interface Booster {
   id: number
   source_type: BoosterSource
+  /** Players (the crew's faces) or the LAN's Souvenir deck. */
+  kind?: 'members' | 'souvenirs'
   event_id: number
   event_title: string
   size: number
@@ -1259,12 +1498,60 @@ export interface CardsMe {
   next_purchase_at: string | null
   /** Trade offers waiting for my answer; null when trading is off. */
   trades_pending?: number | null
+  /** Today's daily booster (backend cards.daily_status); null when it has nothing to draw from
+   *  (no locked Souvenir deck, and no LAN with someone else in it). */
+  daily?: DailyBooster | null
+  /** Recycling duplicates (backend cards.recycle_status); null when it's off. */
+  recycle?: RecycleStatus | null
+}
+
+/** Spendable XP per recycled common duplicate, how many pay per calendar month, how many still pay this one. */
+export interface RecycleStatus {
+  xp_per_card: number
+  per_month: number
+  paid_left: number
+}
+
+/** Avatar frames (backend cosmetics.py): the Souvenir foils. */
+export type FrameKey = 'holo' | 'gold' | 'rainbow'
+/** A name colour, unlocked by owning a frame (cosmetics.NAME_COLORS, lib/nameColors.ts). */
+export type NameColorKey = 'gold' | 'coral' | 'rose' | 'lilac' | 'sky' | 'cyan' | 'mint' | 'lime'
+
+/** GET /cosmetics/me: spendable balance (null when XP is off), the frames, what I wear. */
+export interface CosmeticsShop {
+  balance: number | null
+  frames: { key: FrameKey; price: number; owned: boolean }[]
+  frame: FrameKey | null
+  name_color: NameColorKey | null
+}
+
+/** What a member wears (GET /cosmetics/crew, by user id). */
+export interface CosmeticStyle {
+  frame: FrameKey | null
+  name_color: NameColorKey | null
+}
+
+export interface RecycleResult {
+  recycled: number
+  /** Spendable XP it brought: 0 once this month's paid recycles are used. */
+  xp: number
+  me: CardsMe
+}
+
+/** "earned": granted today; "waiting": nothing done with the crew yet today;
+ *  "complete": every locked deck and the latest LAN's Players collected, Epics included.
+ *  A daily booster is Souvenirs or Players (`kind`), drawn where the member misses the most. */
+export interface DailyBooster {
+  status: 'earned' | 'waiting' | 'complete'
+  size: number
 }
 
 export interface BoosterOpening {
   booster: Booster
   cards: CardItem[] // slot order: an Epic is always last
   new_member_ids: number[]
+  /** Souvenir cards the owner had no copy of before this booster. */
+  new_face_ids?: number[]
 }
 
 export interface CollectionMember {
@@ -1289,14 +1576,124 @@ export interface CardTypeInfo {
   card_ids: number[]
 }
 
+/** One number of a Souvenir deck in an album. Not held: the number alone (and
+ *  whether it was withdrawn) — an album never gives the deck away. */
+export interface AlbumSlot {
+  number: number | null
+  withdrawn: boolean
+  count: number
+  epic_count: number
+  cards: CardItem[]
+}
+
+/** A member's album of one locked Souvenir deck. */
+export interface CardAlbum {
+  deck_id: number
+  event_id: number
+  event_title: string
+  year: number | null
+  size: number
+  /** Numbers held. */
+  collected: number
+  slots: AlbumSlot[]
+}
+
 export interface CardCollection {
   owner_id: number
   members: CollectionMember[]
   collected: number
   crew_size: number
+  /** Players and Souvenirs. */
   total_cards: number
   epic_cards: number
   types?: CardTypeInfo[]
+  decks?: CardAlbum[]
+}
+
+// ── Souvenir decks (backend/souvenirs.py) ────────────────────────────────────
+
+/** A locked deck, for the purchase picker. */
+export interface SouvenirDeckSummary {
+  id: number
+  event_id: number
+  event_title: string
+  year: number | null
+  size: number
+  locked_at: string | null
+}
+
+/** A card in the deck's editor: what members will see, plus its sources and a
+ *  preview (the photo, or the winner's avatar, until the lock copies it). */
+export interface SouvenirEditorCard extends CardFace {
+  face_id: number
+  media_id: number | null
+  event_trophy_id: number | null
+  preview_url: string | null
+  /** The grid's light image: a draft photo card's gallery thumbnail, else null. */
+  thumbnail_url: string | null
+}
+
+/** A member's pending request to withdraw a card. */
+export interface SouvenirRequest {
+  id: number
+  face_id: number
+  event_id: number
+  number: number | null
+  caption: string | null
+  requester: TradeMember
+  reason: string | null
+  created_at: string | null
+}
+
+/** A deck in its editor (admins only, draft or locked). */
+export interface SouvenirDeck {
+  id: number
+  event_id: number
+  event_title: string
+  status: 'draft' | 'locked'
+  locked_at: string | null
+  min_cards: number
+  max_cards: number
+  cards: SouvenirEditorCard[]
+  requests: SouvenirRequest[]
+}
+
+export interface SouvenirPhoto {
+  media_id: number
+  url: string
+  thumbnail_url: string | null
+  caption: string | null
+  uploader: string | null
+  reactions: number
+  in_deck: boolean
+}
+
+export interface SouvenirTrophySuggestion {
+  event_trophy_id: number
+  name: string
+  emoji: string | null
+  winners: TradeMember[]
+  in_deck: boolean
+}
+
+/** What a card can be made from: the LAN's photos (most reacted first) and its
+ *  revealed trophies. */
+export interface SouvenirSuggestions {
+  photos: SouvenirPhoto[]
+  trophies: SouvenirTrophySuggestion[]
+}
+
+/** A new card (a photo, a trophy, or both) or a card's change. Look fields
+ *  (caption, emote, framing, design) always; position and photo in a draft only. */
+export interface SouvenirCardInput {
+  media_id?: number | null
+  event_trophy_id?: number | null
+  caption?: string | null
+  emoji?: string | null
+  focus_x?: number | null
+  focus_y?: number | null
+  position?: number
+  design?: SouvenirDesign | null
 }
 
 // ── Card trades (backend/card_trades.py) ─────────────────────────────────────
@@ -1348,4 +1745,346 @@ export interface TradeSuggestion {
   member: TradeMember
   they_give: CardItem[]
   i_give: CardItem[]
+}
+
+/** Settings → Backup → cloud copy (backend/router_cloud_backup.py). The rclone
+ *  remote and the encryption password are write-only: never in here. */
+export interface CloudBackupStatus {
+  last_run_at: string | null
+  last_ok_at: string | null
+  ok: boolean | null
+  error: string | null
+  trigger: string | null
+  db_bytes: number
+  files: number
+  bytes: number
+  duration_s: number | null
+}
+
+export interface CloudBackupConfig {
+  enabled: boolean
+  configured: boolean
+  remote_name: string | null
+  remote_type: string | null
+  password_set: boolean
+  path: string
+  keep_days: number
+  running: boolean
+  rclone_version: string | null
+  status: CloudBackupStatus | null
+}
+
+export interface CloudBackupUpdate {
+  enabled?: boolean
+  remote?: string
+  password?: string
+  path?: string
+  keep_days?: number
+}
+
+/** Tracked games beyond LoL (backend/router_tracking.py, 1.6.0). */
+export interface TrackedStatField {
+  key: string
+  kind: 'int' | 'float'
+  total: boolean
+  record: boolean
+}
+
+export interface TrackedGameInfo {
+  key: string
+  name: string
+  enabled: boolean
+  identity: 'steam' | 'account'
+  regions: string[]
+  categories: string[]
+  stats: TrackedStatField[]
+  sort: string
+  catalog_game_id: number | null
+}
+
+/** What the game's labels hook says about a pick (a ship): its display name,
+ *  and for World of Warships its tier, class and nation. null when the
+ *  server doesn't know the pick (yet). */
+export interface PickInfo {
+  label: string
+  tier?: number
+  class?: string
+  nation?: string
+}
+
+export interface TrackingTopPick {
+  /** The game's own id for it (a ship's numeric id, as text). */
+  pick: string
+  games: number
+  info: PickInfo | null
+}
+
+export interface TrackingBoard {
+  user_id: number
+  username: string
+  avatar_url: string | null
+  games: number
+  wins: number
+  losses: number
+  draws: number
+  win_rate: number | null
+  totals: Record<string, number>
+  averages: Record<string, number>
+  /** The member's most played picks, at most 3, the most recent first on a tie. */
+  top_picks: TrackingTopPick[]
+}
+
+export interface TrackingRecord {
+  stat: string
+  value: number
+  user_id: number
+  username: string
+  avatar_url: string | null
+  match_id: number
+}
+
+export interface TrackingStats {
+  game_key: string
+  matches: number
+  players: TrackingBoard[]
+  records: TrackingRecord[]
+}
+
+export interface TrackingMatchPlayer {
+  user_id: number | null
+  username: string | null
+  player_name: string
+  team: number | null
+  result: 'win' | 'loss' | 'draw' | null
+  stats: Record<string, number>
+  pick: string | null
+  pick_info: PickInfo | null
+}
+
+export interface TrackingMatch {
+  id: number
+  event_id: number | null
+  category: string | null
+  mode: string | null
+  map: string | null
+  duration_s: number | null
+  private: boolean
+  played_at: string | null
+  submitted_by: string | null
+  players: TrackingMatchPlayer[]
+}
+
+export interface GameAccountInfo {
+  game_key: string
+  account_name: string
+  region: string | null
+}
+
+/** GET /api/tracking/wargaming (admin): the World of Warships ship names'
+ *  source (backend/wargaming.py). The key itself never comes back. */
+export interface WargamingStatus {
+  configured: boolean
+  realm: string
+  realms: string[]
+  ships_known: number
+  last_refresh_at: string | null
+  /** Wargaming's error code (INVALID_APPLICATION_ID…) or ours (UNREACHABLE…). */
+  last_error: string | null
+  refreshing: boolean
+}
+
+export interface WargamingUpdate {
+  /** Empty or absent: keep the key there is. */
+  application_id?: string
+  realm?: string
+  clear?: boolean
+}
+
+/** GET /api/push/public-key (backend/router_push.py). `enabled` is the admin's
+ *  push_enabled switch; every other /api/push route answers 404 while it's off. */
+export interface PushPublicKey {
+  /** The instance's VAPID public key, base64url — what the browser subscribes with. */
+  public_key: string | null
+  enabled: boolean
+}
+
+/** POST /api/push/subscriptions: the browser's PushSubscription.toJSON(), plus
+ *  whether this device also wants the crew announcements. */
+export interface PushSubscriptionInput {
+  endpoint: string
+  keys: { p256dh: string; auth: string }
+  announcements?: boolean
+}
+
+// ── Duels: chess between two members (backend duels.py, router_duels.py) ─────
+
+export interface DuelMove {
+  ply: number
+  uci: string
+  san: string
+  created_at: string
+}
+
+/** A line of the players' chat. Always written by one of the two players. */
+export interface DuelMessage {
+  id: number
+  user_id: number
+  content: string
+  created_at: string
+}
+
+export type DuelStatus = 'pending' | 'expired' | 'active' | 'finished' | 'declined' | 'cancelled'
+export type DuelSide = 'white' | 'black'
+
+export interface Duel {
+  id: number
+  game: string
+  status: DuelStatus
+  challenger: User
+  opponent: User
+  white: User | null
+  black: User | null
+  result: DuelSide | 'draw' | null
+  end_reason: string | null
+  move_days: number
+  /** The position; the server is the only referee, the client just draws it. */
+  fen: string | null
+  ply: number
+  /** Goes up with every change: what a poll sends back to get a 204. */
+  rev: number
+  turn: DuelSide | null
+  in_check: boolean
+  draw_offered_by: number | null
+  pieces_lost: { white: number; black: number }
+  created_at: string
+  expires_at: string
+  started_at: string | null
+  last_move_at: string | null
+  finished_at: string | null
+  move_deadline: string | null
+  closes_at: string | null
+  /** Only in the full view of one game. */
+  moves: DuelMove[] | null
+  /** Only in the full view of one game: the players' chat, oldest first. */
+  messages: DuelMessage[] | null
+  /** Only for the player whose turn it is (UCI: "e2e4", "e7e8q"). */
+  legal_moves: string[]
+  can_claim_timeout: boolean
+  /** One of the two players, while the game is played and a day after it ends. */
+  can_chat: boolean
+}
+
+export interface DuelRecord {
+  wins: number
+  draws: number
+  losses: number
+}
+
+export interface DuelRules {
+  max_incoming: number
+  max_outgoing: number
+  move_days: number[]
+  default_move_days: number
+  challenge_days: number
+  abandon_days: number
+  win_xp: number
+  win_xp_per_month: number
+  xp_min_ply: number
+}
+
+export interface DuelsOverview {
+  active: Duel | null
+  incoming: Duel[]
+  outgoing: Duel[]
+  live: Duel[]
+  record: DuelRecord
+  rules: DuelRules
+}
+
+export interface DuelLeaderboardEntry {
+  user: User
+  /** 1 a win, ½ a draw. */
+  points: number
+  games: number
+  wins: number
+  draws: number
+  losses: number
+}
+
+export interface DuelMember {
+  user: User
+  in_game: boolean
+  waiting: number
+  can_challenge: boolean
+  reason: 'playing_you' | 'challenge_waiting' | 'you_have_one_waiting' | 'queue_full' | null
+}
+
+export type DuelAction =
+  | 'accept' | 'decline' | 'cancel' | 'resign'
+  | 'draw-offer' | 'draw-accept' | 'draw-decline' | 'claim-timeout'
+
+// ── Chess against the computer (backend bot_games.py, router_duel_bot.py) ────
+// Only the Elo moves: no win/draw/loss tally, no XP, nothing in the duels' record.
+
+export type BotResult = 'win' | 'draw' | 'loss'
+/** How a game can end, as the browser reports it. The bot never resigns. */
+export type BotEnd =
+  | 'checkmate' | 'stalemate' | 'insufficient_material' | 'repetition' | 'fifty_moves' | 'move_limit'
+  | 'resignation'
+
+export interface BotGame {
+  id: number
+  bot_elo: number
+  /** The member's colour. */
+  color: DuelSide
+  status: 'playing' | 'finished'
+  /** The member's result. */
+  result: BotResult | null
+  /** "abandoned": another game was started while this one was open. */
+  end_reason: BotEnd | 'abandoned' | null
+  plies: number
+  rating_before: number | null
+  rating_after: number | null
+  started_at: string
+  finished_at: string | null
+}
+
+/** What a bot of the ladder is worth now, win, draw or loss (Elo points). */
+export interface BotLevel {
+  bot_elo: number
+  win: number
+  draw: number
+  loss: number
+}
+
+export interface BotRating {
+  rating: number
+  /** The first games: the Elo still moves fast. */
+  provisional: boolean
+  /** The strongest bot beaten. */
+  best_win: number | null
+}
+
+export interface BotMe extends BotRating {
+  open_game: BotGame | null
+  last_game: BotGame | null
+  next_color: DuelSide
+  /** The first bot of the ladder. */
+  start: number
+  levels: BotLevel[]
+}
+
+export interface BotStartResult {
+  game: BotGame
+  /** The game that was still open, now counted lost. */
+  abandoned: BotGame | null
+  rating: number
+}
+
+export interface BotFinishResult extends BotRating {
+  game: BotGame
+}
+
+export interface BotLeaderboardEntry extends BotRating {
+  user: User
 }

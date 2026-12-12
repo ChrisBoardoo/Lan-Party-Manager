@@ -1,17 +1,19 @@
-import { ReactNode, useEffect, useState } from 'react'
+import { ReactNode, useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { useUpcomingEvent } from '../contexts/UpcomingEventContext'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
-import { usersApi, expensesApi, tournamentsApi, activityApi, mediaApi, miniGamesApi, xpApi } from '../lib/api'
+import { usersApi, expensesApi, tournamentsApi, activityApi, mediaApi, miniGamesApi, xpApi, duelsApi } from '../lib/api'
+import DuelsHubCard from '../components/duels/DuelsHubCard'
 import { useLoad } from '../hooks/useLoad'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import LoadError from '../components/ui/LoadError'
 import { useActivityFeed } from '../hooks/useActivityFeed'
-import { User, Tournament, ActivityLogEntry, HallOfFameEntry, MediaItem, MiniGameInfo, MiniGameScore, XpCrewEntry, HubBlockId, HubBlockState, HubZone } from '../types'
+import { User, Tournament, ActivityLogEntry, HallOfFameEntry, MediaItem, MiniGameInfo, MiniGameScore, XpCrewEntry, HubBlockId, HubBlockState, HubZone, DuelsOverview } from '../types'
 import { timeAgo, formatDate } from '../lib/formatDate'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
@@ -30,6 +32,7 @@ import { DEFAULT_HUB_LAYOUT, hubSections, isDefaultHubLayout, mergeHubLayout, re
 import { ChefHat, Trophy, DollarSign, User as UserIcon, ArrowRight, Medal, Activity, ImageIcon, Play, UserX, UserCheck, Gamepad2, Download, CalendarDays, MessageCircle, ChevronDown, ChevronUp, LayoutGrid } from 'lucide-react'
 import { formatMiniGameScore } from '../components/MiniGames'
 import { buildCsv, csvFormatFor, downloadCsv } from '../lib/csv'
+import { FramedAvatar } from '../components/ui/Framed'
 
 const ACTIVITY_PREVIEW_COUNT = 6
 
@@ -52,6 +55,15 @@ const ACTION_ICONS: Record<string, string> = {
   card_trade_accepted: '🤝',
   card_trade_declined: '✋',
   card_trade_epic: '✨',
+  cloud_backup_failed: '☁️',
+  duel_challenge: '♟️',
+  duel_accepted: '♟️',
+  duel_declined: '✋',
+  duel_your_move: '♟️',
+  duel_reminder: '⏳',
+  duel_draw_offer: '🤝',
+  duel_draw_declined: '✋',
+  duel_finished: '🏁',
 }
 
 // Trophy-night notifications are addressed to the viewer: shown in their
@@ -59,10 +71,16 @@ const ACTION_ICONS: Record<string, string> = {
 // open the vote modal.
 const TROPHY_VOTE_ACTIONS = new Set(['trophy_vote_open', 'trophy_vote_nudge'])
 
+// Other notices addressed to the viewer, shown in their language rather than
+// the stored English line (the admins' "cloud copy failed", cloud_backup.py).
+const LOCALIZED_ACTIONS: Record<string, string> = {
+  cloud_backup_failed: 'settings.cloudBackup.feedFailed',
+}
+
 export default function Dashboard() {
   const { user } = useAuth()
-  const { currency, treasuryEnabled, minigamesEnabled, trophiesEnabled, xpEnabled, questsEnabled, cravingChatEnabled } = useAppConfig()
-  const { nextEvent, chatEvent } = useUpcomingEvent()
+  const { currency, treasuryEnabled, minigamesEnabled, duelsEnabled, trophiesEnabled, xpEnabled, questsEnabled, cravingChatEnabled, serversEnabled } = useAppConfig()
+  const { nextEvent } = useUpcomingEvent()
   const { t, i18n } = useTranslation()
   const [users, setUsers] = useState<User[]>([])
   const [tournaments, setTournaments] = useState<Tournament[]>([])
@@ -79,6 +97,8 @@ export default function Dashboard() {
   const [featuredTop, setFeaturedTop] = useState<MiniGameScore | null>(null)
   const [featuredMine, setFeaturedMine] = useState<MiniGameScore | null>(null)
   const [crewXp, setCrewXp] = useState<XpCrewEntry[]>([])
+  // My game of chess and the challenges waiting for me (the Duels block).
+  const [duelOverview, setDuelOverview] = useState<DuelsOverview | null>(null)
   // The member's own block arrangement (Customize mode), saved on the account.
   // Starts from this browser's copy of it so the Hub doesn't open in the
   // default layout and then jump; `draft` is non-null while editing.
@@ -140,7 +160,16 @@ export default function Dashboard() {
   }, [xpEnabled])
   const xpByUser = new Map(crewXp.map((e) => [e.user_id, e]))
 
+  // Duels: opt-in, own effect and own fallback like the cards above. Read
+  // again when the feed brings a duel notice (a move, a challenge).
+  const loadDuels = useCallback(() => {
+    if (!duelsEnabled) { setDuelOverview(null); return }
+    duelsApi.overview().then(setDuelOverview).catch(() => setDuelOverview(null))
+  }, [duelsEnabled])
+  useEffect(loadDuels, [loadDuels])
+
   const { push } = useToast()
+  const { confirm } = useConfirm()
 
   // Own effect, own fallback: a layout that can't be fetched leaves the Hub in
   // the cached (or default) arrangement, never blank.
@@ -188,6 +217,7 @@ export default function Dashboard() {
   }
 
   useActivityFeed(!loading, (newItems) => {
+    if (newItems.some((e) => e.entity_type === 'duel')) loadDuels()
     setActivity((prev) => {
       const existingIds = new Set(prev.map((e) => e.id))
       const fresh = newItems.filter((e) => !existingIds.has(e.id))
@@ -233,7 +263,7 @@ export default function Dashboard() {
   const handleToggleActive = async (e: React.MouseEvent, target: User) => {
     e.preventDefault()
     e.stopPropagation()
-    if (target.is_active && !confirm(t('players.deactivateConfirm', { username: target.username }))) return
+    if (target.is_active && !(await confirm({ message: t('players.deactivateConfirm', { username: target.username }), destructive: true }))) return
     try {
       if (target.is_active) {
         await usersApi.deactivate(target.id)
@@ -263,13 +293,15 @@ export default function Dashboard() {
       : id === 'chat' ? cravingChatEnabled
         : id === 'xp' ? xpEnabled
           : id === 'minigames' ? minigamesEnabled
-            : true
+            : id === 'duels' ? duelsEnabled
+              : true
   const isShown = (id: HubBlockId) => {
     if (!isListed(id)) return false
     switch (id) {
-      case 'chat': return !!chatEvent
+      case 'chat': return cravingChatEnabled
       case 'xp': return crewXp.length > 0
       case 'minigames': return !!featuredGame
+      case 'duels': return !!duelOverview && (!!duelOverview.active || duelOverview.incoming.length > 0)
       case 'hallOfFame': return hallOfFame.length > 0
       case 'recentMedia': return recentMedia.length > 0
       default: return true
@@ -350,14 +382,17 @@ export default function Dashboard() {
                   >
                     {isAdmin && u.id !== user?.id && (
                       <button
+                        type="button"
                         onClick={(e) => handleToggleActive(e, u)}
                         title={u.is_active ? t('players.deactivateAccount') : t('players.reactivateAccount')}
-                        className="absolute bottom-4 right-4 z-10 p-1 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-400 transition-opacity"
+                        aria-label={u.is_active ? t('players.deactivateAccount') : t('players.reactivateAccount')}
+                        className="absolute bottom-3 right-3 z-10 p-2 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-red-400 transition-opacity"
                       >
                         {u.is_active ? <UserX size={14} strokeWidth={1.5} /> : <UserCheck size={14} strokeWidth={1.5} />}
                       </button>
                     )}
-                    <div className="relative w-12 h-12 mb-3">
+                    <div className="relative w-fit mb-3">
+                      <FramedAvatar userId={u.id} keepSpace>
                       <div className="w-12 h-12 bg-muted border border-border overflow-hidden">
                         {u.avatar_url ? (
                           <img src={u.avatar_url} alt={u.username} className="w-full h-full object-cover" />
@@ -369,6 +404,7 @@ export default function Dashboard() {
                           </div>
                         )}
                       </div>
+                      </FramedAvatar>
                       {u.is_online && (
                         <span
                           title={t('dashboard.online')}
@@ -414,7 +450,7 @@ export default function Dashboard() {
         // from the Hub instead of several clicks — see md/2.features/Craving_chat_v2.md.
         // The title itself links to the full-page version (CravingChatPage,
         // also reachable from the Navbar's temporary chat icon).
-        return chatEvent ? (
+        return cravingChatEnabled ? (
           <div>
             <Link to="/craving-chat" className="flex items-center gap-2 mb-4 w-fit group">
               <MessageCircle size={14} strokeWidth={1.5} className="text-accent" />
@@ -422,7 +458,11 @@ export default function Dashboard() {
                 {t('cravingChat.blockTitle')}
               </h2>
             </Link>
-            <CravingChatSection eventId={chatEvent.id} attendees={chatEvent.attendees} />
+            <CravingChatSection
+              activeEventId={nextEvent?.id ?? null}
+              duelsEnabled={minigamesEnabled && duelsEnabled}
+              serversEnabled={serversEnabled}
+            />
           </div>
         ) : null
       case 'activity':
@@ -492,6 +532,10 @@ export default function Dashboard() {
                           >
                             {t(entry.action === 'trophy_vote_open' ? 'trophies.feed.voteOpen' : 'trophies.feed.voteNudge')}
                           </button>
+                        ) : LOCALIZED_ACTIONS[entry.action] ? (
+                          <p className="text-xs text-foreground leading-snug truncate">
+                            {t(LOCALIZED_ACTIONS[entry.action])}
+                          </p>
                         ) : (
                           <p className="text-xs text-foreground leading-snug truncate">
                             {entry.description}
@@ -540,7 +584,7 @@ export default function Dashboard() {
               </h2>
             </div>
             <Link
-              to="/minigames"
+              to="/minigames?mode=arcade"
               className="block border border-border bg-card p-4 hover:border-accent transition-colors duration-150 group"
             >
               <div className="flex items-center justify-between gap-3 mb-3">
@@ -589,6 +633,10 @@ export default function Dashboard() {
             </Link>
           </div>
         ) : null
+      case 'duels':
+        return duelOverview && (duelOverview.active || duelOverview.incoming.length > 0) ? (
+          <DuelsHubCard overview={duelOverview} userId={user?.id} />
+        ) : null
       case 'hallOfFame':
         return hallOfFame.length > 0 ? (
           <div>
@@ -596,17 +644,18 @@ export default function Dashboard() {
               <Medal size={14} strokeWidth={1.5} className="text-accent" />
               <h2 className="text-lg font-black tracking-tight text-foreground">{t('dashboard.hallOfFame')}</h2>
             </div>
-            <div className="border border-border bg-card">
+            <div className={zone === 'side' ? 'border border-border bg-card' : 'grid grid-cols-1 sm:grid-cols-2 gap-px bg-border border border-border'}>
               {hallOfFame.map((entry, idx) => (
                 <div
                   key={entry.user_id}
-                  className="flex items-center gap-3 px-4 py-3 border-b border-border last:border-0"
+                  className={`flex items-center gap-3 px-4 py-3 bg-card ${zone === 'side' ? 'border-b border-border last:border-0' : ''}`}
                 >
                   <span className={`font-mono font-black text-sm w-5 text-center ${
                     idx === 0 ? 'text-yellow-400' : idx === 1 ? 'text-gray-400' : idx === 2 ? 'text-orange-400' : 'text-muted-foreground'
                   }`}>
                     {idx + 1}
                   </span>
+                  <FramedAvatar userId={entry.user_id} keepSpace>
                   <div className="w-8 h-8 bg-muted border border-border overflow-hidden flex-shrink-0">
                     {entry.avatar_url ? (
                       <img src={entry.avatar_url} alt={entry.username} className="w-full h-full object-cover" />
@@ -618,6 +667,7 @@ export default function Dashboard() {
                       </div>
                     )}
                   </div>
+                  </FramedAvatar>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-bold text-foreground truncate">{entry.username}</p>
                     <p className="font-mono-label text-muted-foreground text-[10px]">
@@ -825,22 +875,6 @@ export default function Dashboard() {
       </div>
 
       {viewer && <Lightbox items={viewer.items} index={viewer.index} onClose={() => setViewer(null)} />}
-
-      {/* Admin — invite management */}
-      {user?.role === 'admin' && (
-        <div className="mb-12 border-l-2 border-accent pl-6 py-2">
-          <p className="font-mono-label text-accent mb-1">{t('dashboard.playerInvitesAdminOnly')}</p>
-          <p className="text-sm text-muted-foreground mb-3">
-            {t('dashboard.inviteCodesDesc')}
-          </p>
-          <Link
-            to="/events"
-            className="inline-flex items-center gap-2 font-mono-label text-foreground hover:text-accent transition-colors"
-          >
-            {t('dashboard.goToLanParty')} <ArrowRight size={12} />
-          </Link>
-        </div>
-      )}
     </main>
     {draft && (
       <HubLayoutEditor

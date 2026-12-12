@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Award, BellRing, Check, Eye, EyeOff, Lock, Pause, Play, Plus, RotateCcw, Sparkles, Trash2, Vote, X } from 'lucide-react'
 import { trophiesApi } from '../../lib/api'
 import { useToast } from '../../contexts/ToastContext'
+import { useConfirm } from '../../contexts/ConfirmContext'
 import type { EventAttendee, LanEvent, Trophy, TrophyEdition, TrophyMode } from '../../types'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
@@ -108,6 +109,7 @@ function WinnersEditor({
 }) {
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const initial = (): WinnerRow[] => edition.winners.map((w) => ({ user_id: w.user_id, citation: w.citation ?? '' }))
   const [rows, setRows] = useState<WinnerRow[]>(initial)
   const [discord, setDiscord] = useState(false)
@@ -144,7 +146,7 @@ function WinnersEditor({
   }
 
   const reveal = () => run(async () => {
-    if (!confirm(t('trophies.revealConfirm', { name: edition.trophy.name }))) return
+    if (!(await confirm(t('trophies.revealConfirm', { name: edition.trophy.name })))) return
     if (dirty) await save()
     onChange(await trophiesApi.reveal(edition.id, discord))
   })
@@ -217,6 +219,7 @@ function EditionCard({
 }) {
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [busy, setBusy] = useState(false)
   const { status, mode } = edition
 
@@ -307,7 +310,9 @@ function EditionCard({
               size="sm"
               variant="ghost"
               disabled={busy}
-              onClick={() => confirm(t('trophies.unrevealConfirm')) && setStatus(mode === 'vote' ? 'closed' : 'draft')}
+              onClick={async () => {
+                if (await confirm(t('trophies.unrevealConfirm'))) void setStatus(mode === 'vote' ? 'closed' : 'draft')
+              }}
             >
               <EyeOff size={12} /> {t('trophies.unreveal')}
             </Button>
@@ -323,18 +328,23 @@ function EditionCard({
               {t(mode === 'vote' ? 'trophies.switchToDirect' : 'trophies.switchToVote')}
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            className="ml-auto"
-            onClick={() =>
-              confirm(t('trophies.removeEditionConfirm', { name: edition.trophy.name })) &&
-              run(async () => { await trophiesApi.deleteEdition(edition.id); onRemoved() })
-            }
-          >
-            <Trash2 size={12} /> {t('trophies.removeEdition')}
-          </Button>
+          {/* A revealed trophy stays won (the server refuses its removal):
+              undoing the reveal comes first. */}
+          {status !== 'revealed' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              className="ml-auto"
+              onClick={async () => {
+                if (await confirm({ message: t('trophies.removeEditionConfirm', { name: edition.trophy.name }), destructive: true })) {
+                  void run(async () => { await trophiesApi.deleteEdition(edition.id); onRemoved() })
+                }
+              }}
+            >
+              <Trash2 size={12} /> {t('trophies.removeEdition')}
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -362,6 +372,7 @@ function TrophyNightPanel({
 }) {
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [notify, setNotify] = useState(true)
@@ -390,7 +401,7 @@ function TrophyNightPanel({
   })
 
   const close = () => run(async () => {
-    if (!confirm(t('trophies.night.closeConfirm'))) return
+    if (!(await confirm(t('trophies.night.closeConfirm')))) return
     const res = await trophiesApi.closeVotes(event.id)
     onEditions(res.editions)
     push(t('trophies.night.closed'))

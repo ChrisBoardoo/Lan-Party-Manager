@@ -4,8 +4,10 @@ from sqlalchemy.orm import Session
 from datetime import date
 from typing import Optional, List
 
+import tracked_games
+from activity import add_audit, clip
 from database import get_db
-from models import AppSetting, EventRSVP, User
+from models import AppSetting, EventRSVP, MerchItem, User
 from event_utils import current_event, local_today
 from schemas import AppSettingOut, AppSettingUpdate
 from auth import require_admin, get_current_user
@@ -59,12 +61,21 @@ ALLOWED_KEYS = {
     "quests_enabled",
     "cards_enabled",
     "cards_trading_enabled",
-    # Craving Chat window (see router_chat.chat_window): days before a LAN its
-    # room opens, days after it closes, and "always open" (rooms chain from one
-    # LAN to the next).
-    "craving_chat_open_days_before",
-    "craving_chat_close_days_after",
-    "craving_chat_always_open",
+    # Recycling a duplicate into spendable XP (cards.recycle): off by default.
+    "cards_recycling_enabled",
+    # Avatar frames bought with spendable XP (cosmetics.py): off by default.
+    "avatar_frames_enabled",
+    # Web Push (push.py, router_push.py): off by default; each member then
+    # turns it on per device.
+    "push_enabled",
+    # Game servers panel (router_servers.py): off by default.
+    "servers_enabled",
+    # Crew merch showcase (router_merch.py): off by default; its kiosk scene is a
+    # separate choice (an ad on the big screen), off by default too.
+    "merch_enabled",
+    "merch_kiosk_enabled",
+    # Duels, chess between two members (duels.py): off by default.
+    "duels_enabled",
     # The day cards started counting (ISO date): boosters are earned from it,
     # nothing before (no backfill). Set when cards are first switched on; an
     # admin may move it back to pay out a past LAN.
@@ -77,6 +88,25 @@ ALLOWED_KEYS = {
     "wifi_security",
     "wifi_hidden",
 }
+
+# Settings whose value never goes into an audit line: credentials, and a URL
+# that is one (whoever holds a Discord webhook URL posts as the crew). Their
+# line only says the key was set, changed or cleared. A key holding one of
+# _SECRET_HINTS counts too, so a new secret is covered before it's listed here.
+SECRET_KEYS = {
+    "twitch_client_secret",
+    "discord_webhook_url",
+    "discord_oauth_client_secret",
+    "steam_web_api_key",
+    "smtp_password",
+    "wifi_password",
+    # Wargaming's application_id is the API key itself (wargaming.py): written
+    # through /api/tracking/wargaming, never through PUT /settings, listed anyway.
+    "wargaming_application_id",
+}
+_SECRET_HINTS = ("secret", "password", "token", "api_key", "webhook", "cloud_backup_")
+# Room for the key and both values in one audit line (activity.AUDIT_DETAILS_MAX).
+AUDIT_VALUE_MAX = 80
 
 # Currency symbols the UI knows how to render. Keep in sync with the
 # frontend selector in Settings.tsx and the CURRENCIES list there.
@@ -108,9 +138,9 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
     - checklist: opt-in, default OFF (private per-event packing checklist)
     - minigames: opt-in, default OFF (embedded games + score leaderboard)
     - games:    opt-in, default OFF (profile game library/wishlist + games finder)
-    - craving_chat: default ON, opt-out (per-event hype chat, open 30 days
-      before an event's start through 15 days after its end — see
-      router_chat.py's _window_open)
+    - craving_chat: default ON, opt-out (one continuous thread for the crew,
+      every active member, all year round — router_chat.py; until 1.6.0 a
+      room per LAN, open around it)
     - trophies: opt-in, default OFF (crew-defined trophies awarded per event,
       by vote or by an admin — see router_trophies.py)
     - lol_stats: opt-in, default OFF (League of Legends games captured by the
@@ -121,6 +151,14 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
     - cards:    opt-in, default OFF (collectible crew cards and boosters — see cards.py)
     - quests:   opt-in, default OFF, and only with XP on (the monthly contract,
                 worth XP — see quests.py)
+    - push:     opt-in, default OFF (Web Push notifications on members' devices,
+                which needs the app served over https — see push.py)
+    - servers:  opt-in, default OFF (the crew's game servers on a LAN's page and
+                the kiosk — see router_servers.py)
+    - merch:    opt-in, default OFF (the crew's merch showcase, linking out to
+                its own shop — see router_merch.py)
+    - duels:    opt-in, default OFF, and only with mini-games on, whose page
+                they live in (chess between two members — see duels.py)
     - treasury: default ON, but auto-hidden when prizes is enabled
     - streams:  default ON, opt-out (not every LAN has a streamer in their ranks)
     - merch_size: default ON, opt-out (not every crew does event merch/t-shirts)
@@ -166,34 +204,67 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
         return get_setting(db, "cards_enabled") == "true"
     if feature == "cards_trading":
         return get_setting(db, "cards_trading_enabled") == "true" and get_setting(db, "cards_enabled") == "true"
+    if feature == "cards_recycling":
+        return get_setting(db, "cards_recycling_enabled") == "true" and get_setting(db, "cards_enabled") == "true"
+    if feature == "avatar_frames":
+        return get_setting(db, "avatar_frames_enabled") == "true" and get_setting(db, "xp_enabled") == "true"
     if feature == "quests":
         return get_setting(db, "quests_enabled") == "true" and get_setting(db, "xp_enabled") == "true"
+    if feature == "push":
+        return get_setting(db, "push_enabled") == "true"
+    if feature == "servers":
+        return get_setting(db, "servers_enabled") == "true"
+    if feature == "merch":
+        return get_setting(db, "merch_enabled") == "true"
+    if feature == "duels":
+        return get_setting(db, "duels_enabled") == "true" and get_setting(db, "minigames_enabled") == "true"
+    if feature.startswith("tracking_"):
+        # A tracked game (tracked_games.py): opt-in, default OFF, one flag per game.
+        return get_setting(db, f"{feature}_enabled") == "true"
     return True
 
 
-# Craving Chat window defaults: a room opens 30 days before its LAN and closes
-# 15 days after. Admins tune both, or set "always open" (router_chat.chat_window).
-CHAT_DEFAULT_DAYS_BEFORE = 30
-CHAT_DEFAULT_DAYS_AFTER = 15
-CHAT_WINDOW_MAX_DAYS = 365
-CHAT_WINDOW_DAY_KEYS = ("craving_chat_open_days_before", "craving_chat_close_days_after")
+def any_tracking_enabled(db: Session) -> bool:
+    """True when at least one registered tracked game is switched on — what
+    opens the Games page (and its "Game tracking" tab) to members when no
+    other Games feature is on. False while the registry is empty."""
+    return any(is_feature_enabled(db, f"tracking_{key}") for key in tracked_games.REGISTRY)
 
 
-def _days_setting(db: Session, key: str, default: int) -> int:
-    raw = get_setting(db, key)
-    if raw is None or not raw.isdigit():
-        return default
-    return min(int(raw), CHAT_WINDOW_MAX_DAYS)
+def settable_keys() -> set[str]:
+    """ALLOWED_KEYS plus one tracking flag per registered game (the registry
+    is code, so the list follows it without a migration)."""
+    return ALLOWED_KEYS | {tracked_games.flag_key(key) for key in tracked_games.REGISTRY}
 
 
-def chat_window_config(db: Session) -> dict:
-    """The Craving Chat window as /public-config exposes it (the frontend
-    mirrors the rule to decide which room to show; the backend enforces it)."""
-    return {
-        "craving_chat_open_days_before": _days_setting(db, "craving_chat_open_days_before", CHAT_DEFAULT_DAYS_BEFORE),
-        "craving_chat_close_days_after": _days_setting(db, "craving_chat_close_days_after", CHAT_DEFAULT_DAYS_AFTER),
-        "craving_chat_always_open": get_setting(db, "craving_chat_always_open") == "true",
-    }
+def is_secret_setting(key: str) -> bool:
+    """A setting whose value is never echoed in an audit line. The write-only
+    keys a database copy scrubs (router_backup.SNAPSHOT_SETTINGS) count too,
+    though this API refuses them anyway."""
+    from router_backup import SNAPSHOT_SETTINGS  # lazy: kept off this module's import
+
+    return key in SECRET_KEYS or key in SNAPSHOT_SETTINGS or any(hint in key for hint in _SECRET_HINTS)
+
+
+def _audit_value(value: Optional[str]) -> str:
+    return clip(value, AUDIT_VALUE_MAX) if value else "(empty)"
+
+
+def audit_setting(db: Session, admin_id: int, key: str, old: Optional[str], new: Optional[str],
+                  note: Optional[str] = None) -> None:
+    """One audit line for a setting that changed (D-5 of the 2026-10-20 review:
+    a flag turns an XP source on or off, cards_since moved back pays boosters
+    for past LANs). Nothing for a value saved again unchanged; a secret's line
+    never carries its value."""
+    if (old or "") == (new or ""):
+        return
+    if is_secret_setting(key):
+        details = f"{key}: {'set' if not old else 'cleared' if not new else 'changed'}"
+    else:
+        details = f"{key}: {_audit_value(old)} → {_audit_value(new)}"
+    if note:
+        details += f" ({note})"
+    add_audit(db, admin_id, "setting_changed", clip(details))
 
 
 def wifi_config(db: Session) -> Optional[dict]:
@@ -243,11 +314,12 @@ def require_feature(feature: str):
 
 @router.get("/", response_model=List[AppSettingOut])
 def list_settings(db: Session = Depends(get_db), _: User = Depends(require_admin)):
-    rows = db.query(AppSetting).filter(AppSetting.key.in_(ALLOWED_KEYS)).all()
+    keys = settable_keys()
+    rows = db.query(AppSetting).filter(AppSetting.key.in_(keys)).all()
     # Return a row for each key even if not stored yet
     stored = {r.key: r for r in rows}
     result = []
-    for key in sorted(ALLOWED_KEYS):
+    for key in sorted(keys):
         if key in stored:
             result.append(stored[key])
         else:
@@ -293,7 +365,14 @@ def get_public_config(db: Session = Depends(get_db), _: User = Depends(get_curre
         "quests_enabled": is_feature_enabled(db, "quests"),
         "cards_enabled": is_feature_enabled(db, "cards"),
         "cards_trading_enabled": is_feature_enabled(db, "cards_trading"),
-        **chat_window_config(db),
+        "avatar_frames_enabled": is_feature_enabled(db, "avatar_frames"),
+        "push_enabled": is_feature_enabled(db, "push"),
+        "servers_enabled": is_feature_enabled(db, "servers"),
+        "merch_enabled": is_feature_enabled(db, "merch"),
+        # The footer's "Merch" link shows only when there's something to see.
+        "merch_has_items": db.query(MerchItem.id).first() is not None,
+        "duels_enabled": is_feature_enabled(db, "duels"),
+        "tracking_enabled": any_tracking_enabled(db),
     }
 
 
@@ -376,17 +455,14 @@ def upsert_setting(
     key: str,
     data: AppSettingUpdate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
-    if key not in ALLOWED_KEYS:
+    if key not in settable_keys():
         raise HTTPException(400, f"Unknown setting key: {key}")
     if key == "currency" and data.value and data.value not in ALLOWED_CURRENCIES:
         raise HTTPException(400, f"Unsupported currency: {data.value}")
     if key == "wifi_security" and data.value and data.value not in ALLOWED_WIFI_SECURITY:
         raise HTTPException(400, f"Unsupported WiFi security: {data.value}")
-    if key in CHAT_WINDOW_DAY_KEYS and data.value not in (None, ""):
-        if not data.value.isdigit() or int(data.value) > CHAT_WINDOW_MAX_DAYS:
-            raise HTTPException(400, f"{key} must be a number of days from 0 to {CHAT_WINDOW_MAX_DAYS}")
     if key == "cards_since" and data.value:
         try:
             date.fromisoformat(data.value)
@@ -394,8 +470,17 @@ def upsert_setting(
             raise HTTPException(400, "cards_since must be a date (YYYY-MM-DD)")
     if key == "cards_enabled" and data.value == "true" and not get_setting(db, "cards_since"):
         # The first switch-on starts the count: boosters are earned from today.
-        db.add(AppSetting(key="cards_since", value=local_today(db).isoformat()))
+        # An admin may have cleared the date earlier: its row then exists with an
+        # empty value, and a second row would break the key's unique constraint.
+        since = local_today(db).isoformat()
+        row = db.query(AppSetting).filter(AppSetting.key == "cards_since").first()
+        if row:
+            row.value = since
+        else:
+            db.add(AppSetting(key="cards_since", value=since))
+        audit_setting(db, admin.id, "cards_since", None, since, "set when cards were switched on")
     s = db.query(AppSetting).filter(AppSetting.key == key).first()
+    audit_setting(db, admin.id, key, s.value if s else None, data.value)
     if s:
         s.value = data.value
     else:

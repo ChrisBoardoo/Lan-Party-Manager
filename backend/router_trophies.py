@@ -35,11 +35,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from activity import add_activity
+from activity import add_activity, add_audit, clip
 from cards import revoke_trophy_boosters
 from auth import require_admin
 from database import get_db
-from models import ActivityLog, EventRSVP, EventTrophy, EventTrophyWinner, LanEvent, Trophy, TrophyVote, User
+from models import (
+    ActivityLog, CardFace, EventRSVP, EventTrophy, EventTrophyWinner, LanEvent, Trophy, TrophyVote, User,
+)
 from router_settings import get_setting, require_feature
 from schemas import (
     TrophyBallotOut, TrophyBrief, TrophyBulkOut, TrophyCreate, TrophyEditionCreate, TrophyEditionOut,
@@ -195,6 +197,28 @@ def _trophy_label(t: Trophy) -> str:
     return f"{t.emoji or '🏆'} {t.name}"
 
 
+# ── Audit ─────────────────────────────────────────────────────────────────────
+# A revealed trophy pays XP and a booster: who won it, and who changed that, is
+# an admin lever on the economy (D-5 of the 2026-10-20 review). The reveal, the
+# un-reveal, the winners rewritten and a deleted edition each leave a line.
+
+def _audit_label(e: EventTrophy) -> str:
+    event = e.event.title if e.event else f"event {e.event_id}"
+    return f"{_trophy_label(e.trophy)} @ {event} (edition {e.id})"
+
+
+def _names(usernames: Iterable[str]) -> str:
+    return ", ".join(usernames) or "nobody"
+
+
+def _winner_names(e: EventTrophy) -> str:
+    return _names(w.user.username if w.user else f"user {w.user_id}" for w in _sorted_winners(e))
+
+
+def _revoked(n: int) -> str:
+    return f", {n} unopened booster{'s' if n > 1 else ''} taken back" if n else ""
+
+
 # ── Cabinet (admin) ───────────────────────────────────────────────────────────
 
 def _cabinet_out(db: Session, trophies: Iterable[Trophy]) -> list[TrophyOut]:
@@ -271,6 +295,7 @@ def delete_trophy(trophy_id: int, db: Session = Depends(get_db), _: User = Depen
     t = _trophy_or_404(db, trophy_id)
     if any(e.status == "revealed" and e.winners for e in t.editions):
         raise HTTPException(409, "This trophy has been awarded — archive it instead")
+    _refuse_if_on_a_card(db, [e.id for e in t.editions])
     remove_upload(t.image_url, "trophies")
     db.delete(t)
     db.commit()
@@ -370,7 +395,10 @@ def update_edition(
             e.winners.clear()
         if e.status == "revealed":
             e.revealed_at = None
-            revoke_trophy_boosters(db, e.id)  # the unopened ones; see cards.py
+            revoked = revoke_trophy_boosters(db, e.id)  # the unopened ones; see cards.py
+            add_audit(db, admin.id, "trophy_unrevealed", clip(
+                f"{_audit_label(e)}: {_winner_names(e)}, back to {target}{_revoked(revoked)}"
+            ))
         e.status = target
 
     if fields.get("sort_order") is not None:
@@ -380,12 +408,29 @@ def update_edition(
 
 
 @router.delete("/editions/{edition_id}")
-def delete_edition(edition_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+def delete_edition(edition_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    """A revealed edition stays: its winners earned XP and a place in their
+    showcase. Taking it back is a separate, audited step (undo the reveal), as
+    for its winners and for a whole trophy."""
     e = _edition_or_404(db, edition_id)
-    revoke_trophy_boosters(db, e.id)
+    if e.status == "revealed" and e.winners:
+        raise HTTPException(409, "This trophy has been revealed: undo the reveal first")
+    _refuse_if_on_a_card(db, [e.id])
+    revoked = revoke_trophy_boosters(db, e.id)
+    add_audit(db, admin.id, "trophy_edition_deleted", clip(
+        f"{_audit_label(e)}, {e.status}: {_winner_names(e)}{_revoked(revoked)}"
+    ))
     db.delete(e)
     db.commit()
     return {"ok": True}
+
+
+def _refuse_if_on_a_card(db: Session, edition_ids: list[int]) -> None:
+    """A Souvenir card can show a trophy (card_faces.event_trophy_id). Foreign
+    keys are enforced since 1.6.0: the card has to leave its deck first, which
+    the admin decides, rather than losing its trophy here."""
+    if edition_ids and db.query(CardFace.id).filter(CardFace.event_trophy_id.in_(edition_ids)).first():
+        raise HTTPException(409, "A Souvenir card shows this trophy: remove the card from its deck first")
 
 
 @router.put("/editions/{edition_id}/winners", response_model=TrophyEditionOut)
@@ -398,22 +443,27 @@ def set_winners(
     if e.status == "voting":
         raise HTTPException(400, "Close the vote first")
     ids = list(dict.fromkeys(w.user_id for w in data.winners))
-    found = {u.id for u in db.query(User).filter(User.id.in_(ids)).all()} if ids else set()
-    if set(ids) - found:
+    found = {u.id: u.username for u in db.query(User).filter(User.id.in_(ids)).all()} if ids else {}
+    if set(ids) - set(found):
         raise HTTPException(404, "User not found")
     if e.status == "revealed" and not ids:
         raise HTTPException(400, "A revealed trophy needs a winner — un-reveal it first")
 
     votes = dict(_tally(e)) if e.mode == "vote" else {}
     citations = {w.user_id: (w.citation or "").strip() or None for w in data.winners}
+    before = _winner_names(e)
     e.winners.clear()
     db.flush()
     for uid in ids:
         e.winners.append(EventTrophyWinner(user_id=uid, citation=citations[uid], vote_count=votes.get(uid)))
+    revoked = 0
     if e.status == "revealed":
         # A winner removed after the reveal loses the trophy's unopened booster;
         # a new one gets theirs on their next visit (cards.ensure_grants).
-        revoke_trophy_boosters(db, e.id, keep_owner_ids=ids)
+        revoked = revoke_trophy_boosters(db, e.id, keep_owner_ids=ids)
+    add_audit(db, admin.id, "trophy_winners_set", clip(
+        f"{_audit_label(e)}, {e.status}: {before} → {_names(found[uid] for uid in ids)}{_revoked(revoked)}"
+    ))
     db.commit()
     return _edition_out(db, _edition_or_404(db, e.id), admin, _attendee_ids(db, e.event_id))
 
@@ -475,6 +525,7 @@ def reveal(
             f"{_trophy_label(e.trophy)}" + (f" — {w.citation}" if w.citation else ""),
             "trophy_edition", e.id,
         )
+    add_audit(db, admin.id, "trophy_revealed", clip(f"{_audit_label(e)}: {_winner_names(e)}"))
     db.commit()
 
     if data.post_to_discord:

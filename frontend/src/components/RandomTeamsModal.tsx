@@ -1,18 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { eventsApi, tournamentsApi } from '../lib/api'
-import { Draw, drawTeams, maxTeams } from '../lib/randomTeams'
+import { DRAW_COLORS, Draw, drawTeams, maxTeams } from '../lib/randomTeams'
+import { formatSettings } from '../lib/matchSeries'
 import { apiErrorMessage } from '../lib/apiError'
 import { Tournament, User } from '../types'
 import Button from './ui/Button'
 import Input from './ui/Input'
 import { Check, Dices, RefreshCw, X } from 'lucide-react'
-
-// One color per drawn team, in order; the organizer can still change them after.
-const DRAW_COLORS = [
-  '#FF3D00', '#2979FF', '#00C853', '#FFD600', '#AA00FF',
-  '#00B8D4', '#FF4081', '#FF9100', '#76FF03', '#8D6E63',
-]
 
 /**
  * Random team draw for a pending team tournament: pick the players (this LAN's
@@ -33,6 +29,7 @@ export default function RandomTeamsModal({
   onDone: () => void
 }) {
   const { t } = useTranslation()
+  const { confirm } = useConfirm()
   const [format, setFormat] = useState(tournament.bracket_type)
   const [sizeInput, setSizeInput] = useState(String(Math.max(2, tournament.max_team_size)))
   // '' = as many full teams as the players make
@@ -100,12 +97,18 @@ export default function RandomTeamsModal({
   const save = async () => {
     if (!draw) return
     const existing = tournament.teams.length
-    if (existing > 0 && !confirm(t('tournaments.draw.replaceConfirm', { count: existing }))) return
+    if (existing > 0 && !(await confirm(t('tournaments.draw.replaceConfirm', { count: existing })))) return
     setBusy(true)
     setError('')
     try {
       if (format !== tournament.bracket_type || size !== tournament.max_team_size) {
-        await tournamentsApi.update(tournament.id, { bracket_type: format, max_team_size: size })
+        // A new format may make the BO settings invalid (a final BO in
+        // round-robin, draws outside it): sent cleaned along, or the server 422s.
+        await tournamentsApi.update(tournament.id, {
+          bracket_type: format,
+          max_team_size: size,
+          ...formatSettings(format, tournament.best_of, tournament.final_best_of, tournament.allow_draws),
+        })
       }
       await tournamentsApi.replaceTeams(
         tournament.id,

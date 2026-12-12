@@ -21,13 +21,21 @@ export interface TradeOption {
   missing: boolean
 }
 
-/** Every card type in a collection, keyed, with a card that shows it. */
+/** Every card type in a collection, keyed, with a card that shows it: the
+ *  members' cards and the Souvenir albums' alike. */
 export function cardsByType(collection: CardCollection | null | undefined): Map<string, CardItem> {
   const out = new Map<string, CardItem>()
-  for (const m of collection?.members ?? []) {
-    for (const c of m.cards) if (!out.has(typeKey(c))) out.set(typeKey(c), c)
+  const add = (cards: CardItem[]) => {
+    for (const c of cards) if (!out.has(typeKey(c))) out.set(typeKey(c), c)
   }
+  for (const m of collection?.members ?? []) add(m.cards)
+  for (const album of collection?.decks ?? []) for (const slot of album.slots) add(slot.cards)
   return out
+}
+
+/** What a card is called: its member, or a Souvenir's caption. */
+export function cardName(card: CardItem): string {
+  return card.face.username ?? card.face.caption ?? card.face.trophy?.name ?? ''
 }
 
 /** How many copies of each type a collection holds. */
@@ -65,7 +73,7 @@ export function tradeOptions(
     (a, b) =>
       Number(b.missing) - Number(a.missing) ||
       Number(b.card.rarity === 'epic') - Number(a.card.rarity === 'epic') ||
-      a.card.face.username.localeCompare(b.card.face.username) ||
+      cardName(a.card).localeCompare(cardName(b.card)) ||
       (b.card.face.year ?? 0) - (a.card.face.year ?? 0),
   )
 }

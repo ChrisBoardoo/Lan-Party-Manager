@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import QRCode from 'react-qr-code'
 import { X } from 'lucide-react'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 
 export default function QRModal({
   value,
@@ -16,6 +17,7 @@ export default function QRModal({
   hideValue?: boolean
 }) {
   const { t } = useTranslation()
+  useBodyScrollLock(true)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', handler)
@@ -24,17 +26,25 @@ export default function QRModal({
 
   return (
     <div
-      className="fixed inset-0 bg-background/90 z-50 flex items-center justify-center p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('common.qrCode')}
+      className="fixed inset-0 bg-background/90 z-50 flex items-center justify-center p-4 sm:p-6 overscroll-contain"
       onClick={onClose}
     >
       <div
-        className="bg-card border border-border p-8 flex flex-col items-center gap-6 max-w-xs w-full"
+        className="bg-card border border-border p-6 sm:p-8 flex flex-col items-center gap-6 max-w-xs w-full max-h-[calc(100dvh-2rem)] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between w-full">
           <p className="font-mono-label text-accent">{t('common.qrCode')}</p>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
-            <X size={14} />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('common.close')}
+            className="p-2 -m-2 text-muted-foreground hover:text-foreground"
+          >
+            <X size={16} />
           </button>
         </div>
         <div className="bg-white p-4">

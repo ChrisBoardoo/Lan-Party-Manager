@@ -1,21 +1,26 @@
-"""Cards & boosters endpoints — /api/cards. The rules live in cards.py and
-cards_rules.py; this only maps them to HTTP. Gated by the `cards` feature
-(admins pass, as everywhere, but get no grants while it's off)."""
-from fastapi import APIRouter, Depends, HTTPException
+"""Cards & boosters endpoints — /api/cards. The rules live in cards.py,
+card_trades.py, souvenirs.py and cards_rules.py; this only maps them to HTTP.
+Gated by the `cards` feature (admins pass, as everywhere, but get no grants
+while it's off). The Souvenir decks' editor is for admins only."""
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from typing import List
+from typing import List, Optional
 
 import card_trades
 import cards
+import souvenirs
+from auth import require_admin
 from cards_rules import BOOSTER_PRICE_XP, PURCHASES_PER_WEEK
 from database import get_db
 from models import CardTrade, User
 from router_settings import is_feature_enabled, require_feature
 from schemas import (
-    BoosterOpenOut, CardsMeOut, CollectionOut, ListingCreate, ListingOut, TradeCreate, TradeOut, TradesOut,
-    TradeSuggestionOut,
+    BoosterBuy, BoosterOpenOut, CardsMeOut, CollectionOut, ListingCreate, ListingOut, RecycleIn, RecycleOut,
+    SouvenirCardIn,
+    SouvenirCardUpdate, SouvenirDeckOut, SouvenirDeckSummaryOut, SouvenirPhotosIn, SouvenirRequestOut,
+    SouvenirSuggestionsOut, TradeCreate, TradeOut, TradesOut, TradeSuggestionOut, WithdrawalRequestIn,
 )
 
 router = APIRouter()
@@ -52,6 +57,8 @@ def _me(db: Session, user: User, ledger=None) -> CardsMeOut:
         purchases_left=left,
         next_purchase_at=next_at,
         trades_pending=card_trades.pending_received(db, user.id) if is_feature_enabled(db, "cards_trading") else None,
+        daily=cards.daily_status(db, user),
+        recycle=cards.recycle_status(db, user),
     )
 
 
@@ -65,17 +72,22 @@ def my_cards(db: Session = Depends(get_db), user: User = Depends(require_feature
 
 
 @router.post("/boosters/buy", response_model=CardsMeOut)
-def buy(db: Session = Depends(get_db), user: User = Depends(require_feature("cards"))):
-    """Buy a booster with spendable XP. Doesn't open it."""
+def buy(
+    data: Optional[BoosterBuy] = None, db: Session = Depends(get_db),
+    user: User = Depends(require_feature("cards")),
+):
+    """Buy a booster with spendable XP: Players (no body), or Souvenirs of a
+    locked deck (`deck_id`). Doesn't open it."""
     if not is_feature_enabled(db, "cards"):
         raise HTTPException(400, "Cards are not enabled")
     # Same race as _grant_and_commit on the faces (uq_card_face): two purchases
     # at once that draw a member nobody had drawn yet. The loser runs again and
     # finds the face — or, more likely, finds its XP already spent (400).
     ledger = cards.xp_ledger(db)  # earned XP doesn't change with a purchase
+    deck_id = data.deck_id if data else None
     for attempt in range(RETRIES):
         try:
-            cards.buy_booster(db, user, ledger)
+            cards.buy_booster(db, user, ledger, deck_id)
             db.commit()
             break
         except IntegrityError:
@@ -83,6 +95,17 @@ def buy(db: Session = Depends(get_db), user: User = Depends(require_feature("car
             if attempt == RETRIES - 1:
                 raise
     return _me(db, user, ledger)
+
+
+@router.post("/recycle", response_model=RecycleOut)
+def recycle(data: RecycleIn, db: Session = Depends(get_db), user: User = Depends(require_feature("cards_recycling"))):
+    """Recycle common duplicates into spendable XP (cards.recycle): one type,
+    or all of them. Under the write lock: two clicks at once never take the
+    last copy. 409 when there's no duplicate left to recycle."""
+    card_trades.lock(db)
+    out = cards.recycle(db, user, data.face_id, data.count)
+    db.commit()
+    return RecycleOut(**out, me=_me(db, user))
 
 
 @router.post("/boosters/{booster_id}/open", response_model=BoosterOpenOut)
@@ -96,6 +119,7 @@ def open_booster(booster_id: int, db: Session = Depends(get_db), user: User = De
         booster=cards.booster_out(booster),
         cards=[view.card(c) for c in sorted(booster.cards, key=lambda c: c.slot)],
         new_member_ids=cards.new_member_ids(db, booster),
+        new_face_ids=cards.new_face_ids(db, booster),
     )
 
 
@@ -248,3 +272,134 @@ def trade_suggestions(db: Session = Depends(get_db), user: User = Depends(requir
         }
         for s in card_trades.suggestions(db, user)
     ]
+
+
+# ── Souvenir decks (souvenirs.py) ─────────────────────────────────────────────
+# Members: the locked decks (purchase picker; their cards come through the
+# collection's albums) and a withdrawal request. Admins: the editor. Every
+# write takes the write lock first (card_trades.lock), like the trades: a
+# double click on "Lock" must lock once.
+
+@router.get("/decks", response_model=List[SouvenirDeckSummaryOut])
+def list_decks(db: Session = Depends(get_db), user: User = Depends(require_feature("cards"))):
+    return cards.locked_decks(db)
+
+
+@router.post("/souvenirs/{face_id}/withdrawal-request")
+def ask_withdrawal(
+    face_id: int, data: WithdrawalRequestIn, db: Session = Depends(get_db),
+    user: User = Depends(require_feature("cards")),
+):
+    """Ask the admins to withdraw a locked card. They see it in the deck's
+    editor; nothing goes to the activity feed."""
+    card_trades.lock(db)
+    face, _ = souvenirs.get_card(db, face_id, locked_only=True)
+    try:
+        souvenirs.request_withdrawal(db, face, user, data.reason)
+        db.commit()
+    except IntegrityError:  # the partial unique index: a request filed at the same moment
+        db.rollback()
+        raise HTTPException(409, "You already asked for this card's withdrawal")
+    return {"ok": True}
+
+
+def _deck(db: Session, event_id: int) -> dict:
+    return souvenirs.deck_out(db, souvenirs.get_deck(db, event_id))
+
+
+@router.get("/decks/{event_id}", response_model=SouvenirDeckOut)
+def get_deck(event_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """The deck's editor, draft or locked. Admins only: a locked deck's full
+    list would give the albums away."""
+    return _deck(db, event_id)
+
+
+@router.get("/decks/{event_id}/suggestions", response_model=SouvenirSuggestionsOut)
+def deck_suggestions(event_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    return souvenirs.suggestions(db, event_id)
+
+
+@router.post("/decks/{event_id}", response_model=SouvenirDeckOut)
+def create_deck(event_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    """Start the LAN's draft (or return its deck: one per LAN)."""
+    card_trades.lock(db)
+    souvenirs.create_deck(db, event_id, admin)
+    db.commit()
+    return _deck(db, event_id)
+
+
+@router.post("/decks/{event_id}/cards", response_model=SouvenirDeckOut)
+def add_card(event_id: int, data: SouvenirCardIn, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    card_trades.lock(db)
+    souvenirs.add_card(db, souvenirs.get_deck(db, event_id), data.model_dump())
+    db.commit()
+    return _deck(db, event_id)
+
+
+@router.post("/decks/{event_id}/cards/bulk", response_model=SouvenirDeckOut)
+def add_photos(event_id: int, data: SouvenirPhotosIn, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Several photos at once — "add the N most reacted"."""
+    card_trades.lock(db)
+    souvenirs.add_photos(db, souvenirs.get_deck(db, event_id), data.media_ids)
+    db.commit()
+    return _deck(db, event_id)
+
+
+@router.patch("/souvenirs/{face_id}", response_model=SouvenirDeckOut)
+def update_card(face_id: int, data: SouvenirCardUpdate, db: Session = Depends(get_db),
+                _: User = Depends(require_admin)):
+    card_trades.lock(db)
+    face, deck = souvenirs.get_card(db, face_id)
+    fields = data.model_dump(exclude_unset=True)
+    if data.design is not None:
+        # Stored whole, defaults included: a card keeps its look if they change.
+        fields["design"] = data.design.model_dump()
+    souvenirs.update_card(db, face, deck, fields)
+    db.commit()
+    return _deck(db, deck.event_id)
+
+
+@router.delete("/souvenirs/{face_id}", response_model=SouvenirDeckOut)
+def delete_card(face_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    card_trades.lock(db)
+    face, deck = souvenirs.get_card(db, face_id)
+    souvenirs.delete_card(db, face, deck)
+    db.commit()
+    return _deck(db, deck.event_id)
+
+
+@router.post("/decks/{event_id}/lock", response_model=SouvenirDeckOut)
+def lock_deck(event_id: int, background: BackgroundTasks, db: Session = Depends(get_db),
+              admin: User = Depends(require_admin)):
+    """Final: numbers the cards, copies their images, and every attendee gets
+    a Souvenirs booster on their next visit. After the response, each copy is
+    replaced by a lighter image (minutes on a Pi: too long for a request)."""
+    card_trades.lock(db)
+    souvenirs.lock_deck(db, souvenirs.get_deck(db, event_id), admin)
+    db.commit()
+    background.add_task(souvenirs.lighten_card_images)
+    return _deck(db, event_id)
+
+
+@router.post("/souvenirs/{face_id}/withdraw", response_model=SouvenirDeckOut)
+def withdraw_card(face_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    card_trades.lock(db)
+    face, deck = souvenirs.get_card(db, face_id)
+    souvenirs.withdraw(db, face, deck, admin, "withdrawn by an admin")
+    db.commit()
+    return _deck(db, deck.event_id)
+
+
+@router.get("/withdrawal-requests", response_model=List[SouvenirRequestOut])
+def withdrawal_requests(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Every deck's pending requests, oldest first — for a counter."""
+    return souvenirs.requests_out(db)
+
+
+@router.post("/withdrawal-requests/{request_id}/dismiss")
+def dismiss_request(request_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    """The card stays."""
+    card_trades.lock(db)
+    souvenirs.dismiss_request(db, request_id, admin)
+    db.commit()
+    return {"ok": True}

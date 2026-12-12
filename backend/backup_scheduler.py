@@ -24,8 +24,10 @@ def run_scheduled_backup() -> None:
     so any exception here must be caught — an uncaught one would kill the
     scheduler thread and silently take the daily reminder job down with it.
     """
+    tmp_path = None
     try:
         os.makedirs(BACKUP_DIR, exist_ok=True)
+        _remove_leftovers()
         _checkpoint_wal()
 
         timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
@@ -37,7 +39,8 @@ def run_scheduled_backup() -> None:
         # on-demand export uses level 0 for the same reason).
         with tarfile.open(tmp_path, mode="w:gz", compresslevel=1) as tar:
             if os.path.exists(DB_PATH):
-                # A consistent snapshot, not the live file (see _snapshot_db).
+                # A consistent snapshot, not the live file, and without the
+                # cloud copy's remote and password (see _snapshot_db).
                 fd, snapshot = tempfile.mkstemp(prefix="lanparty_snapshot_", suffix=".db", dir=BACKUP_DIR)
                 os.close(fd)
                 try:
@@ -53,6 +56,25 @@ def run_scheduled_backup() -> None:
         logger.info("Scheduled backup written: %s", path)
     except Exception:
         logger.exception("Scheduled backup failed")
+        # A half-written archive is as big as a whole one: on a full disk it
+        # would make every next night fail too.
+        if tmp_path:
+            _remove_quietly(tmp_path)
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _remove_leftovers() -> None:
+    """Archives a previous run never finished (the process was killed, the
+    Pi lost power): nothing reads a .tmp, and pruning only counts .tar.gz."""
+    for name in os.listdir(BACKUP_DIR):
+        if name.startswith("lanparty_backup_") and name.endswith(".tar.gz.tmp"):
+            _remove_quietly(os.path.join(BACKUP_DIR, name))
 
 
 def _prune_old_backups() -> None:

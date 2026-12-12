@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Tournament, Match, Team } from '../types'
-import Button from './ui/Button'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { Tournament, Match } from '../types'
 import { useAuth } from '../contexts/AuthContext'
 import { tournamentsApi } from '../lib/api'
 import { useToast } from '../contexts/ToastContext'
 import { apiErrorMessage } from '../lib/apiError'
+import { gamesOfMatch, seriesState } from '../lib/matchSeries'
+import MatchResultDialog, { GameLines, roundName } from './MatchResultDialog'
 
 interface TournamentBracketProps {
   tournament: Tournament
@@ -15,22 +17,17 @@ interface TournamentBracketProps {
 interface MatchCardProps {
   match: Match
   canEdit: boolean
-  onUpdate: (matchId: number, data: { score_a?: number; score_b?: number; status?: string; winner_id?: number }) => void
-  onReport: (matchId: number, data: { score_a: number; score_b: number }) => void
+  onEnter: (match: Match, mode: 'save' | 'report') => void
   onConfirm: (matchId: number) => void
   onReject: (matchId: number) => void
 }
 
-function MatchCard({ match, canEdit, onUpdate, onReport, onConfirm, onReject }: MatchCardProps) {
+const actionBtn = 'w-full min-h-[40px] text-xs font-mono-label transition-colors'
+
+function MatchCard({ match, canEdit, onEnter, onConfirm, onReject }: MatchCardProps) {
   const { t } = useTranslation()
   const { user } = useAuth()
-  const [editing, setEditing] = useState(false)
-  const [scoreA, setScoreA] = useState(match.score_a)
-  const [scoreB, setScoreB] = useState(match.score_b)
-  const [saving, setSaving] = useState(false)
-  const [reporting, setReporting] = useState(false)
-  const [repA, setRepA] = useState(0)
-  const [repB, setRepB] = useState(0)
+  const [showGames, setShowGames] = useState(false)
 
   const isDone = match.status === 'completed'
   const teamA = match.team_a
@@ -38,136 +35,109 @@ function MatchCard({ match, canEdit, onUpdate, onReport, onConfirm, onReject }: 
   const hasReport = match.reported_by != null
   const isParticipant = !!user && [teamA, teamB].some((tm) => tm?.members?.some((m) => m.user_id === user.id))
 
-  const submitReport = async () => {
-    setSaving(true)
-    try {
-      await onReport(match.id, { score_a: repA, score_b: repB })
-      setReporting(false)
-    } finally {
-      setSaving(false)
-    }
-  }
+  // A match with games shows games won (live while in progress); a match from
+  // before 1.6.0 has none and shows its raw score exactly as it used to.
+  const games = gamesOfMatch(match)
+  const hasGames = games.length > 0
+  const series = seriesState(games, match.best_of)
+  const shownScore = (side: 'a' | 'b') =>
+    hasGames ? (side === 'a' ? series.winsA : series.winsB) : isDone ? (side === 'a' ? match.score_a : match.score_b) : '—'
 
-  const handleSave = async (winnerId: number) => {
-    setSaving(true)
-    try {
-      await onUpdate(match.id, {
-        score_a: scoreA,
-        score_b: scoreB,
-        winner_id: winnerId,
-        status: 'completed',
-      })
-      setEditing(false)
-    } finally {
-      setSaving(false)
-    }
+  const declared = match.reported_games
+  const declaredState = declared ? seriesState(declared, match.best_of) : null
+  const reporter = [teamA, teamB]
+    .flatMap((tm) => tm?.members ?? [])
+    .find((m) => m.user_id != null && m.user_id === match.reported_by)?.player_name
+  const declaredLine = declaredState
+    ? reporter && match.reported_by !== user?.id
+      ? t('tournaments.result.declaredBy', { a: declaredState.winsA, b: declaredState.winsB, name: reporter })
+      : t('tournaments.result.declared', { a: declaredState.winsA, b: declaredState.winsB })
+    // A declaration sent before 1.6.0: a bare score, no games.
+    : t('tournaments.bracketView.reported', { a: match.reported_score_a, b: match.reported_score_b })
+
+  const teamRow = (side: 'a' | 'b') => {
+    const team = side === 'a' ? teamA : teamB
+    const won = isDone && team != null && match.winner_id === team.id
+    return (
+      <div
+        className={`flex items-center justify-between gap-2 px-3 py-2 ${side === 'a' ? 'border-b border-border' : ''} ${won ? 'bg-accent/10' : ''}`}
+      >
+        <span className={`text-sm font-semibold truncate ${won ? 'text-accent' : team ? 'text-foreground' : 'text-muted-foreground'}`}>
+          {team?.team_name ?? t('tournaments.bracketView.tbd')}
+        </span>
+        <span className="font-mono text-sm font-bold text-foreground tabular-nums">{shownScore(side)}</span>
+      </div>
+    )
   }
 
   return (
     <div
-      className={`border ${isDone ? 'border-border' : 'border-border hover:border-border-hover'} bg-card transition-colors duration-150 min-w-[200px]`}
+      className={`border ${isDone ? 'border-border' : 'border-border hover:border-border-hover'} bg-card transition-colors duration-150 min-w-[200px] max-w-[280px]`}
     >
-      {/* Team A */}
-      <div
-        className={`flex items-center justify-between px-3 py-2 border-b border-border ${
-          isDone && match.winner_id === teamA?.id ? 'bg-accent/10' : ''
-        }`}
-      >
-        <span
-          className={`text-sm font-semibold truncate ${
-            isDone && match.winner_id === teamA?.id ? 'text-accent' : teamA ? 'text-foreground' : 'text-muted-foreground'
-          }`}
-        >
-          {teamA?.team_name ?? t('tournaments.bracketView.tbd')}
-        </span>
-        {editing ? (
-          <input
-            type="number"
-            min={0}
-            value={scoreA}
-            onChange={(e) => setScoreA(Number(e.target.value))}
-            className="w-10 h-6 text-center text-sm bg-input border border-border focus:border-accent outline-none font-mono"
-          />
-        ) : (
-          <span className="font-mono text-sm font-bold text-foreground">{isDone ? match.score_a : '—'}</span>
-        )}
-      </div>
+      {teamRow('a')}
+      {teamRow('b')}
 
-      {/* Team B */}
-      <div
-        className={`flex items-center justify-between px-3 py-2 ${
-          isDone && match.winner_id === teamB?.id ? 'bg-accent/10' : ''
-        }`}
-      >
-        <span
-          className={`text-sm font-semibold truncate ${
-            isDone && match.winner_id === teamB?.id ? 'text-accent' : teamB ? 'text-foreground' : 'text-muted-foreground'
-          }`}
-        >
-          {teamB?.team_name ?? t('tournaments.bracketView.tbd')}
-        </span>
-        {editing ? (
-          <input
-            type="number"
-            min={0}
-            value={scoreB}
-            onChange={(e) => setScoreB(Number(e.target.value))}
-            className="w-10 h-6 text-center text-sm bg-input border border-border focus:border-accent outline-none font-mono"
-          />
-        ) : (
-          <span className="font-mono text-sm font-bold text-foreground">{isDone ? match.score_b : '—'}</span>
-        )}
-      </div>
-
-      {/* Actions */}
-      {canEdit && !isDone && teamA && teamB && (
-        <div className="px-3 py-2 border-t border-border bg-muted/50">
-          {editing ? (
-            <div className="flex gap-1">
+      {/* Format and the games, folded: "G1: Team A, 10–11" */}
+      {(match.best_of > 1 || hasGames) && (
+        <div className="border-t border-border">
+          <div className="flex items-center justify-between gap-2 px-3 min-h-[32px]">
+            <span className="font-mono-label text-[10px] text-muted-foreground">
+              {t('tournaments.format.bo', { n: match.best_of })}
+              {match.status === 'in_progress' && <> · {t('tournaments.result.inProgress')}</>}
+            </span>
+            {hasGames && (
               <button
-                onClick={() => handleSave(scoreA >= scoreB ? teamA.id : teamB.id)}
-                disabled={saving || scoreA === scoreB}
-                className="flex-1 text-xs font-mono-label py-1 bg-accent text-accent-foreground hover:bg-accent/90 disabled:opacity-40 transition-colors"
+                type="button"
+                onClick={() => setShowGames((v) => !v)}
+                aria-expanded={showGames}
+                className="font-mono-label text-[10px] text-muted-foreground hover:text-foreground flex items-center gap-1 min-h-[32px]"
               >
-                {saving ? '...' : t('common.save')}
+                {t('tournaments.result.gamesToggle', { count: games.length })}
+                {showGames ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
               </button>
-              <button
-                onClick={() => setEditing(false)}
-                className="px-2 text-xs font-mono-label py-1 border border-border text-muted-foreground hover:text-foreground transition-colors"
-              >
-                ✕
-              </button>
+            )}
+          </div>
+          {showGames && hasGames && (
+            <div className="px-3 pb-2">
+              <GameLines games={games} teamA={teamA} teamB={teamB} />
             </div>
-          ) : (
-            <button
-              onClick={() => setEditing(true)}
-              className="w-full text-xs font-mono-label py-1 text-muted-foreground hover:text-foreground transition-colors"
-            >
-              {t('tournaments.bracketView.setScore')}
-            </button>
           )}
         </div>
       )}
 
-      {/* Self-service score reporting (participants report, organizer confirms) */}
+      {/* Organizer: enter, correct or reopen the result */}
+      {canEdit && teamA && teamB && (
+        <div className="px-3 py-1 border-t border-border bg-muted/50">
+          <button
+            type="button"
+            onClick={() => onEnter(match, 'save')}
+            className={`${actionBtn} text-muted-foreground hover:text-foreground`}
+          >
+            {hasGames || isDone ? t('tournaments.result.edit') : t('tournaments.result.enter')}
+          </button>
+        </div>
+      )}
+
+      {/* Self-service: a player declares, the organizer confirms */}
       {!isDone && teamA && teamB && (
         <>
-          {/* Organizer: a pending reported score to accept or reject */}
+          {/* Organizer: a pending declaration, game by game, to accept or reject */}
           {canEdit && hasReport && (
-            <div className="px-3 py-2 border-t border-border bg-accent/5">
-              <p className="font-mono-label text-accent text-[10px] mb-1.5">
-                {t('tournaments.bracketView.reported', { a: match.reported_score_a, b: match.reported_score_b })}
-              </p>
+            <div className="px-3 py-2 border-t border-border bg-accent/5 space-y-1.5">
+              <p className="font-mono-label text-accent text-[10px]">{declaredLine}</p>
+              {declared && <GameLines games={declared} teamA={teamA} teamB={teamB} />}
               <div className="flex gap-1">
                 <button
+                  type="button"
                   onClick={() => onConfirm(match.id)}
-                  className="flex-1 text-xs font-mono-label py-1 bg-accent text-accent-foreground hover:bg-accent/90 transition-colors"
+                  className={`${actionBtn} flex-1 bg-accent text-accent-foreground hover:bg-accent/90`}
                 >
                   {t('tournaments.bracketView.confirm')}
                 </button>
                 <button
+                  type="button"
                   onClick={() => onReject(match.id)}
-                  className="px-2 text-xs font-mono-label py-1 border border-border text-muted-foreground hover:text-foreground transition-colors"
+                  className={`${actionBtn} !w-auto px-3 border border-border text-muted-foreground hover:text-foreground`}
                 >
                   {t('tournaments.bracketView.reject')}
                 </button>
@@ -175,57 +145,32 @@ function MatchCard({ match, canEdit, onUpdate, onReport, onConfirm, onReject }: 
             </div>
           )}
 
-          {/* Participant (non-organizer): report a score from your own device */}
+          {/* Player (not the organizer): declare from their own phone */}
           {!canEdit && isParticipant && (
             hasReport ? (
-              <div className="px-3 py-2 border-t border-border">
+              <div className="px-3 py-2 border-t border-border space-y-1">
                 <p className="font-mono-label text-muted-foreground text-[10px]">
-                  {t('tournaments.bracketView.reported', { a: match.reported_score_a, b: match.reported_score_b })}
-                  {' · '}{t('tournaments.bracketView.awaitingConfirm')}
+                  {declaredLine}{' · '}{t('tournaments.bracketView.awaitingConfirm')}
                 </p>
+                {declared && <GameLines games={declared} teamA={teamA} teamB={teamB} />}
                 {match.reported_by === user?.id && (
                   <button
+                    type="button"
                     onClick={() => onReject(match.id)}
-                    className="mt-1 text-[10px] font-mono-label text-muted-foreground hover:text-foreground transition-colors"
+                    className="min-h-[32px] text-[10px] font-mono-label text-muted-foreground hover:text-foreground transition-colors"
                   >
                     {t('tournaments.bracketView.withdraw')}
                   </button>
                 )}
               </div>
-            ) : reporting ? (
-              <div className="px-3 py-2 border-t border-border bg-muted/50 flex items-center gap-1">
-                <input
-                  type="number" min={0} value={repA}
-                  onChange={(e) => setRepA(Number(e.target.value))}
-                  className="w-10 h-6 text-center text-sm bg-input border border-border focus:border-accent outline-none font-mono"
-                />
-                <span className="text-muted-foreground">–</span>
-                <input
-                  type="number" min={0} value={repB}
-                  onChange={(e) => setRepB(Number(e.target.value))}
-                  className="w-10 h-6 text-center text-sm bg-input border border-border focus:border-accent outline-none font-mono"
-                />
-                <button
-                  onClick={submitReport}
-                  disabled={saving}
-                  className="flex-1 text-xs font-mono-label py-1 bg-accent text-accent-foreground hover:bg-accent/90 disabled:opacity-40 transition-colors"
-                >
-                  {saving ? '...' : t('tournaments.bracketView.submitReport')}
-                </button>
-                <button
-                  onClick={() => setReporting(false)}
-                  className="px-2 text-xs font-mono-label py-1 border border-border text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  ✕
-                </button>
-              </div>
             ) : (
-              <div className="px-3 py-2 border-t border-border">
+              <div className="px-3 py-1 border-t border-border">
                 <button
-                  onClick={() => setReporting(true)}
-                  className="w-full text-xs font-mono-label py-1 text-muted-foreground hover:text-foreground transition-colors"
+                  type="button"
+                  onClick={() => onEnter(match, 'report')}
+                  className={`${actionBtn} text-muted-foreground hover:text-foreground`}
                 >
-                  {t('tournaments.bracketView.reportScore')}
+                  {t('tournaments.result.declare')}
                 </button>
               </div>
             )
@@ -236,7 +181,9 @@ function MatchCard({ match, canEdit, onUpdate, onReport, onConfirm, onReject }: 
       {isDone && (
         <div className="px-3 py-1.5 border-t border-border">
           <span className="font-mono-label text-accent text-[10px]">
-            {t('tournaments.bracketView.winner', { name: teamA?.id === match.winner_id ? teamA?.team_name : teamB?.team_name })}
+            {match.winner_id == null
+              ? t('tournaments.result.drawn')
+              : t('tournaments.bracketView.winner', { name: teamA?.id === match.winner_id ? teamA?.team_name : teamB?.team_name })}
           </span>
         </div>
       )}
@@ -249,8 +196,12 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
   const { user } = useAuth()
   const { push } = useToast()
   const canEdit = user?.id === tournament.organizer_id || user?.role === 'admin'
+  // By id, so the dialog follows the match through a reload.
+  const [entry, setEntry] = useState<{ matchId: number; mode: 'save' | 'report' } | null>(null)
+  const entryMatch = entry ? tournament.matches.find((m) => m.id === entry.matchId) : undefined
 
-  const rounds = Array.from(new Set(tournament.matches.map((m) => m.round_number))).sort()
+  const isRoundRobin = tournament.bracket_type === 'round_robin'
+  const rounds = Array.from(new Set(tournament.matches.map((m) => m.round_number))).sort((a, b) => a - b)
 
   const matchesByRound = (rn: number) =>
     tournament.matches
@@ -268,14 +219,6 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
       push(apiErrorMessage(e, t), 'error')
     }
   }
-
-  const handleMatchUpdate = (
-    matchId: number,
-    data: { score_a?: number; score_b?: number; status?: string; winner_id?: number }
-  ) => run(() => tournamentsApi.updateMatch(tournament.id, matchId, data))
-
-  const handleReport = (matchId: number, data: { score_a: number; score_b: number }) =>
-    run(() => tournamentsApi.reportMatch(tournament.id, matchId, data))
 
   const handleConfirm = (matchId: number) => run(() => tournamentsApi.confirmMatch(tournament.id, matchId))
 
@@ -297,27 +240,27 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
       <div className="flex gap-8 items-start min-w-max">
         {rounds.map((rn) => {
           const roundMatches = matchesByRound(rn)
-          const roundName = roundMatches[0]?.round ?? ''
 
           return (
             <div key={rn} className="flex flex-col gap-2">
               {/* Round header */}
               <div className="font-mono-label text-accent text-center pb-2 border-b border-border">
-                {t(`roundLabels.${roundName}`, roundName.toUpperCase())}
+                {roundMatches[0] ? roundName(roundMatches[0], t) : ''}
               </div>
 
-              {/* Matches */}
+              {/* Matches: spread out round after round in a bracket; a
+                  round-robin's rounds are plain lists (the doubling gap
+                  reached 512 px by round 7). */}
               <div
                 className="flex flex-col"
-                style={{ gap: `${Math.pow(2, rn - 1) * 8}px` }}
+                style={{ gap: `${isRoundRobin ? 8 : Math.pow(2, rn - 1) * 8}px` }}
               >
                 {roundMatches.map((match) => (
                   <MatchCard
                     key={match.id}
                     match={match}
                     canEdit={canEdit}
-                    onUpdate={handleMatchUpdate}
-                    onReport={handleReport}
+                    onEnter={(m, mode) => setEntry({ matchId: m.id, mode })}
                     onConfirm={handleConfirm}
                     onReject={handleReject}
                   />
@@ -327,6 +270,16 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
           )
         })}
       </div>
+
+      {entry && entryMatch && (
+        <MatchResultDialog
+          tournament={tournament}
+          match={entryMatch}
+          mode={entry.mode}
+          onClose={() => setEntry(null)}
+          onDone={onUpdate}
+        />
+      )}
     </div>
   )
 }

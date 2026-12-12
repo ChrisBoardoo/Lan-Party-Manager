@@ -1,53 +1,33 @@
-import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CardItem } from '../../types'
+import SouvenirCard from './SouvenirCard'
+import { useCardTilt } from './useCardTilt'
 
 // A crew card: the member's photo as it was at that LAN (a copy, so a later
 // avatar change never touches it), their name, the edition, and — on an Epic —
 // the trophies they won there, under a holographic sheen. The look lives in
 // index.css (`.lpm-card*`), sized in cqw so the card scales with its width:
-// give the wrapper a width, the card fills it.
+// give the wrapper a width, the card fills it. A Souvenir card goes to
+// SouvenirCard: every place that shows a card (opening, collection, market,
+// trades) shows both kinds.
 
-const TILT_DEG = 14
-
-function reducedMotion() {
-  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-}
-
-export default function PlayerCard({
-  card,
-  interactive = true,
-  className = '',
-}: {
+interface CardProps {
   card: CardItem
   /** Tilt and light follow the pointer (mouse; touch only where the page doesn't scroll). */
   interactive?: boolean
   className?: string
-}) {
+}
+
+export default function PlayerCard(props: CardProps) {
+  return props.card.face.kind === 'souvenir' ? <SouvenirCard {...props} /> : <MemberCard {...props} />
+}
+
+function MemberCard({ card, interactive = true, className = '' }: CardProps) {
   const { t } = useTranslation()
-  const ref = useRef<HTMLDivElement>(null)
+  const { ref, move, leave } = useCardTilt(interactive)
   const { face } = card
   const epic = card.rarity === 'epic'
-
-  const move = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = ref.current
-    if (!el || !interactive || reducedMotion()) return
-    const r = el.getBoundingClientRect()
-    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
-    const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
-    el.style.setProperty('--lpm-mx', `${(x * 100).toFixed(1)}%`)
-    el.style.setProperty('--lpm-my', `${(y * 100).toFixed(1)}%`)
-    el.style.setProperty('--lpm-rx', `${((0.5 - y) * TILT_DEG).toFixed(2)}deg`)
-    el.style.setProperty('--lpm-ry', `${((x - 0.5) * TILT_DEG).toFixed(2)}deg`)
-    el.dataset.active = 'true'
-  }
-
-  const leave = () => {
-    const el = ref.current
-    if (!el) return
-    for (const v of ['--lpm-mx', '--lpm-my', '--lpm-rx', '--lpm-ry']) el.style.removeProperty(v)
-    el.dataset.active = 'false'
-  }
+  const username = face.username ?? ''
 
   // "C'est La LAN 2026 #2" already says the year: don't print it twice.
   const edition = face.year && !face.event_title.includes(String(face.year)) ? `${face.event_title} · ${face.year}` : face.event_title
@@ -70,7 +50,7 @@ export default function PlayerCard({
         data-active="false"
         role="img"
         aria-label={t('cards.ariaLabel', {
-          name: face.username,
+          name: username,
           edition: face.event_title,
           rarity: t(`cards.rarity.${card.rarity}`),
         })}
@@ -85,11 +65,11 @@ export default function PlayerCard({
               <img src={face.image_url} alt="" draggable={false} loading="lazy" decoding="async" />
             ) : (
               <span className="lpm-card__initial" aria-hidden="true">
-                {face.username.charAt(0).toUpperCase()}
+                {username.charAt(0).toUpperCase()}
               </span>
             )}
           </div>
-          <div className="lpm-card__name">{face.username}</div>
+          <div className="lpm-card__name">{username}</div>
           <div className="lpm-card__meta">{meta}</div>
           {epic && face.trophies.length > 0 && (
             <div className="lpm-card__meta lpm-card__meta--accent">{face.trophies.join(' · ')}</div>

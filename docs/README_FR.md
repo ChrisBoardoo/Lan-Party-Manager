@@ -7,7 +7,7 @@
 **Gestion d'événements auto-hébergée pour LAN parties** — invitations, tournois, trésorerie,
 médias et streams en direct, le tout sur votre propre matériel. D'un Raspberry Pi à un NUC.
 
-[![Version](https://img.shields.io/badge/version-1.5.3-FF3D00?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.6.0-FF3D00?style=flat-square)](#)
 [![Licence](https://img.shields.io/badge/licence-AGPL--3.0-4C566A?style=flat-square)](../LICENSE)
 [![Plateforme](https://img.shields.io/badge/plateforme-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#)
 [![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/crosswax/lanpartymanager-backend)
@@ -58,20 +58,24 @@ compte cloud, aucune télémétrie, aucun abonnement. Les données de votre équ
 | **Connexion flexible** | Connectez-vous avec **votre pseudo ou votre e-mail** ; **SSO Discord** optionnel pour une connexion et une inscription en un clic ; **mot de passe oublié / réinitialisation** en libre-service par e-mail (SMTP). Les joueurs lient/délient Discord depuis leur profil ; les admins le configurent dans les Réglages. |
 | **Gestion de l'équipe** | Inscription protégée par un code d'invitation par événement (6 caractères, places liées à la capacité de l'événement) ; profils, tailles de t-shirt, avatars WebP, pages de profil joueur. |
 | **Calendrier des LAN** | Planifiez des événements avec dates, lieu, description et capacité optionnelle ; RSVP avec dates d'arrivée/départ bornées à la fenêtre de l'événement et décompte en direct des participants ; code d'invitation partageable par QR pour chaque événement ; **ajout au calendrier** (lien Google Agenda ou fichier `.ics`) pour chaque événement. |
-| **Craving Chat** | Un chat de groupe léger par événement, réservé aux participants confirmés, ouvert de 30 jours avant l'événement à 15 jours après. Réponses, fenêtre d'auto-édition de 10 minutes, une réaction emoji par personne, autocomplétion des mentions @, aperçus de liens, message épinglé par un admin, indicateur « en train d'écrire… » en direct, et recherche dans les messages. Des raccourcis tapés comme `<3`, `:)`, `xD` et `:rofl:` s'affichent en emoji. Activé par défaut ; un admin peut le désactiver et régler la fenêtre. |
-| **Planification (vue calendrier)** | Proposez des jeux pour un événement et **votez sur les heures** pour y jouer via une heatmap jour × heure — dans les limites de la présence de chacun — puis un organisateur **verrouille** le planning. Deux bascules indépendantes (proposer / voter). Optionnel. |
+| **Craving Chat** | Un seul chat pour toute la crew, toute l'année : chaque membre actif y écrit, le fil garde tout son historique (les messages plus anciens se chargent en remontant) et marque le début de chaque LAN. Réponses, modification de ses messages pendant 10 minutes, une réaction emoji par personne, auto-complétion des @mentions sur toute la crew, aperçus de liens, un message épinglé par un admin, indicateur « en train d'écrire… » en direct et recherche dans les messages. Photos et GIF (une photo est réencodée sans ses métadonnées : l'endroit où elle a été prise ne sort jamais ; un GIF est gardé tel quel, 12 Mo au plus) et sondages rapides (2 à 6 choix, un vote chacun, des compteurs seulement). Un compteur de non-lus sur l'icône Chat, une ligne « Nouveaux messages », « vu par N » sous son dernier message et, si on le demande, une notification pour chaque message (une toutes les 10 minutes au plus). Au téléphone : appui long pour le menu d'un message, glisser vers la droite pour répondre. Des raccourcis comme `<3`, `:)`, `xD` ou `:rofl:` s'affichent en emoji. Activé par défaut ; un admin peut le désactiver. Jusqu'à la 1.6.0, chaque LAN avait son salon, ouvert autour d'elle à ses participants : ces salons se lisent maintenant comme un seul fil. |
+| **Planification (vue calendrier)** | Un calendrier des jours de la LAN, de 10:00 à 04:00 par demi-heure : sélectionnez un créneau pour le **verrouiller** ou le **proposer au vote**, et la crew répond « Je joue » / « Pas dispo » — dans les limites de la présence de chacun. Les créneaux se déplacent et s'étirent ; les propositions en attente sont listées sous le calendrier. Deux bascules indépendantes (proposer / voter) ; les deux coupées = seuls les admins planifient. Optionnel. |
 | **Matériel BYO** | « Qui apporte quoi » par événement : les membres **annoncent** le matériel qu'ils apportent, les admins publient des **demandes** (« il nous faut un 4ᵉ écran ») qu'un membre peut **réclamer**, et un casier de matériel personnel reprend le kit habituel d'un membre en un clic pour le prochain événement. Optionnel. |
 | **Checklist de préparation** | Une checklist de préparation **privée**, par membre et par événement — 9 objets pré-remplis (ordinateur, écran, câbles, casque…) plus jusqu'à 10 champs personnalisés, avec reprise en un clic de « votre liste habituelle » depuis le dernier événement. Personne d'autre que le propriétaire ne peut jamais la voir, pas même un admin. Optionnel. |
 | **Mini-Jeux** | Jeux d'arcade intégrés avec un **classement persistant par joueur**, pour faire revenir le crew entre deux LAN. Livré avec *Neon Survivor* (un roguelite) ; le schéma est multi-jeux, d'autres peuvent donc être ajoutés sans migration. Seules les parties solo sont classées — une partie coop à deux dure mécaniquement plus longtemps. Les scores sont vérifiés côté serveur contre un jeton de partie et le temps réellement écoulé. Optionnel. |
-| **Ludothèque et recherche de jeux** | Chaque membre tient sa ludothèque (favoris, nombre de joueurs, liste de souhaits), importable depuis un compte Steam lié. La recherche classe les coéquipiers par jeux en commun et liste ce que tout un groupe possède, pour une session qui démarre sans le tour de « qui l'a ? ». Optionnel. |
+| **Duels (échecs)** | Les membres se défient aux **échecs, un coup à la fois**, depuis la page des Mini-Jeux : une demi-heure si les deux sont là, plusieurs jours sinon. **Une partie à la fois** par membre, et jusqu'à 3 défis en attente. Pas de pendule : chaque coup a 1, 3 ou 7 jours (choisi au défi) ; passé ce délai, celui qui attend peut réclamer la victoire, et après 14 jours sans coup la partie se ferme seule, gagnée par celui qui a perdu le moins de pièces. Le serveur arbitre chaque coup d'un duel, et tout membre peut regarder une partie. Un classement range la crew (1 point par victoire, ½ par nulle), le Hub montre à qui c'est de jouer, et la fiche de chaque joueur son bilan. Une victoire rapporte 35 XP, jusqu'à 175 XP (cinq victoires) par mois (une partie de moins de 5 coups chacun ne paie que si elle finit par un mat), et un coup compte comme l'action du jour pour le booster quotidien. Les membres peuvent aussi jouer contre **l'ordinateur** : une échelle de bots de 400 à 1600, qui jouent dans le navigateur (aucun moteur sur le serveur). Tu gagnes, tu montes ; tu perds, tu descends. Seul l'Elo du joueur bouge (ni bilan, ni XP, ni booster, rien dans le fil), visible dans le second onglet du classement et sur la fiche de chaque joueur. La partie est gardée sur l'appareil, un rechargement la reprend ; en lancer une autre compte perdue celle qui était ouverte. Optionnel, et demande que les Mini-Jeux soient activés. |
+| **Ludothèque et recherche de jeux** | Chaque membre tient sa ludothèque (favoris, nombre de joueurs, liste de souhaits), importable depuis un compte Steam lié. La recherche classe les coéquipiers par jeux en commun et liste ce que tout un groupe possède (et, dès trois joueurs, ce qui ne manque qu'à l'un d'eux, avec son nom), pour une session qui démarre sans le tour de « qui l'a ? » ; les joueurs de la LAN se cochent d'un geste. « Tirer au sort », en haut de l'onglet, choisit ensuite l'un de ces jeux après un court défilement, visible seulement par celui qui tire. Optionnel. |
 | **Riot ID et stats LoL** | Les membres renseignent leur Riot ID ; l'application de bureau capture les parties de League of Legends jouées pendant une LAN, et la page Jeux affiche les stats par événement et globales. Les envois sont limités et bornés, une partie ne compte pour un membre que si sa propre application l'a envoyée, et un admin peut retirer une partie qui ne devrait pas compter. Optionnel. |
 | **Temps de jeu** | L'application de bureau reconnaît les jeux lancés sur le PC d'un membre (bibliothèques Steam et Epic, plus une liste de jeux connus servie par l'instance) et compte le temps passé dans chacun pendant une LAN. Jeux › Temps de jeu affiche les totaux par jeu et par membre, qui joue en ce moment, et les jours × heures de la LAN. Seul le nom du jeu quitte le PC ; chaque membre peut couper le comptage, cacher ce à quoi il joue, ou compter aussi hors LAN. Pas d'XP. Optionnel. |
-| **XP et niveaux** | XP et niveaux du crew dérivés à la lecture des tournois, des présences, du chat et des médias — rien n'est stocké, rien à migrer — avec un classement sur le Hub et le détail sur chaque profil. Un tournoi ne rapporte d'XP que si les deux camps ont des comptes liés. Optionnel. |
-| **Cartes à collectionner et boosters** | Dépensez de l'XP en boosters qui révèlent des cartes du crew (l'Épique toujours en dernier) ; la collection de chaque membre est une vitrine que tout le crew peut parcourir. Achat et ouverture sont atomiques — un double clic ne dépense jamais deux fois. Optionnel, nécessite l'XP. Les membres peuvent aussi échanger leurs doublons — offres, Bourse du crew, suggestions — sous un drapeau à part, désactivé par défaut. |
+| **Suivi jeux** | Les matchs d'autres jeux, envoyés par l'application de bureau et affichés dans Jeux › Suivi jeux : le classement de chaque membre, les records et les matchs eux-mêmes, par LAN ou au global. **World of Warships** est le premier jeu : l'application envoie le fichier de la bataille dès qu'elle commence, donc le classement compte les batailles et les navires que chacun a le plus joués (pas encore de résultat ni de dégâts — le fichier est écrit avant la bataille). Chaque membre ajoute son pseudo en jeu sur son profil ; les joueurs croisés en matchmaking ne sont jamais enregistrés, une salle d'entraînement garde tout le crew. Les noms des navires viennent de l'API Wargaming, avec la clé d'un admin (en écriture seule, noms gardés en mémoire seulement). Un interrupteur par jeu, éteint par défaut. |
+| **XP et niveaux** | XP et niveaux du crew dérivés à la lecture des tournois, des présences, du chat et des médias — rien n'est stocké, rien à migrer — avec un classement sur le Hub et le détail sur chaque profil. Un tournoi ne rapporte d'XP que si les deux camps ont des comptes liés. Optionnel. Sous un drapeau à part, désactivé par défaut, l'XP à dépenser achète un cadre d'avatar (holo 200, or 250, arc-en-ciel 300 — les reflets des cartes Souvenirs) dont les couleurs tournent lentement autour de l'avatar, et avec lui une couleur pour le pseudo, dans une palette vérifiée pour le contraste : acheté une fois, gardé pour toujours, le niveau ne bouge pas ; visible sur les profils, dans le chat, les classements, le Hub et le kiosque. |
+| **Cartes à collectionner et boosters** | Dépensez de l'XP en boosters qui révèlent des cartes du crew (l'Épique toujours en dernier) ; la collection de chaque membre est une vitrine que tout le crew peut parcourir. Achat et ouverture sont atomiques — un double clic ne dépense jamais deux fois. Optionnel, nécessite l'XP. Les membres peuvent aussi échanger leurs doublons — offres, Bourse du crew, suggestions — sous un drapeau à part, désactivé par défaut. Un échange qui apporte à l'un des deux une carte qu'il n'avait pas rapporte 50 XP à chacun, cinq échanges par mois ; un aller-retour n'apporte rien à personne et ne rapporte rien. Sous un autre drapeau, désactivé par défaut, un membre recycle un doublon de carte commune contre 25 XP à dépenser (dix payés par mois, ensuite le recyclage range seulement ; un exemplaire de chaque carte reste toujours, les Épiques ne se recyclent pas, le niveau ne bouge jamais). La première action de chaque jour avec le crew (toute interaction : un message, une réaction, une photo envoyée, une réponse à une invitation, une proposition ou un vote de planning, un échange accepté, un défi ou un coup aux échecs, un « J'en ai un » sur le merch ; ouvrir l'app ne compte pas) rapporte un booster de 2 cartes, tiré là où il manque le plus de cartes à ce membre : un deck Souvenirs verrouillé ou les Joueurs de la dernière LAN, selon les cartes qui lui manquent (les normales d'abord, puis les Épiques ; uniquement des Joueurs tant qu'aucun deck n'est verrouillé). La chance d'Épique reste de 3 %. Plus rien une fois les deux complets, Épiques comprises. |
 | **Contrat mensuel** | Une série d'objectifs pour le mois, qui rapporte de l'XP une fois le nombre requis atteint, avec la progression de chaque membre calculée à partir de ce qu'il fait déjà. Optionnel, nécessite l'XP. |
-| **Trophées et votes** | Des trophées définis par le crew et décernés par événement — par vote des participants (ouverture, clôture, relance des retardataires, révélation) ou par un admin. Les brouillons restent réservés aux admins jusqu'à la révélation ; les trophées d'un membre font sa vitrine. Optionnel. |
+| **Trophées et votes** | Des trophées définis par le crew et décernés par événement — par vote des participants (ouverture, clôture, relance des retardataires, révélation) ou par un admin. Les brouillons restent réservés aux admins jusqu'à la révélation. Les trophées d'un membre font sa vitrine, LAN par LAN, juste après son XP, avec le nombre de trophées sous son pseudo (et un mot d'encouragement sur sa propre vitrine encore vide). Un trophée révélé reste gagné : pour le retirer, ou supprimer la LAN où il a été gagné, il faut d'abord annuler sa révélation. Optionnel. |
 | **Courses** | Une liste de courses par événement : les participants ajoutent des articles, désignent qui achète, cochent ce qui est acheté, ou importent toute une liste d'un coup. Optionnel. |
 | **WiFi invités (QR)** | Les admins saisissent une fois le SSID, la sécurité et le mot de passe du lieu ; la page de l'événement et le kiosque affichent un QR code WiFi à scanner. Un SSID vide le masque. |
+| **Serveurs de jeu** | Les admins listent les serveurs de la crew dans *Paramètres → Serveurs de jeu* : le jeu (choisi dans le catalogue partagé, ou tapé : un nouveau titre y entre), l'adresse et le port, et au besoin un nom, le mot de passe du serveur et la LAN à laquelle il est réservé. La page de chaque LAN à venir affiche les serveurs permanents et les siens, avec un bouton pour copier et, pour les jeux que Steam sait rejoindre, un bouton **Rejoindre** (`steam://connect`, masqué sur téléphone). Les membres connectés voient le mot de passe ; le kiosque affiche les serveurs sans lui. LPM ne contacte jamais les serveurs. 50 serveurs au plus ; chaque modification est dans le journal d'audit (jamais le mot de passe). Optionnel. |
+| **Merch** | Une vitrine du merch de la crew, accessible depuis le pied de page (et le menu du téléphone), jamais depuis la barre de navigation. Les admins ajoutent les articles dans *Paramètres → Merch* : nom, texte, prix indicatif « à partir de », lien vers le produit sur la boutique de la crew (https seulement) et jusqu'à 4 photos, réencodées sans métadonnées. La première est le devant, la deuxième le dos : les membres touchent l'article pour le retourner. **Commander sur …** ouvre la boutique dans un nouvel onglet : LPM ne vend rien, n'encaisse rien et ne voit aucune commande. Les membres peuvent dire **J'en ai un** ; l'article montre alors qui l'a. 50 articles au plus ; chaque modification d'un admin est dans le journal d'audit. Les admins peuvent remplir le catalogue avant de l'activer. Optionnel. |
 | **Verrou des présences** | Dès le premier jour d'un événement, les membres ne peuvent plus changer leur réponse (409 avec un message clair) ; un trésorier ou un admin la fixe pour eux, avec trace d'audit et notification — le prorata repose ainsi sur les nuits réelles. |
 | **Trésorerie** | Suivi des dépenses par catégorie, **répartition automatique au prorata** selon les nuits de présence, règlement entre pairs (P2P) avec transferts enregistrés (partiels, rattrapage) et plan figé, et export CSV en un clic. |
 | **Lots** | Présentez les lots (photo + description) par événement pour récompenser les vainqueurs des tournois. Activer les Lots masque la Trésorerie — les équipes qui offrent des lots ne partagent généralement pas les dépenses. Optionnel. |
@@ -261,6 +265,95 @@ par jour (03h00, heure locale), en conservant les 7 derniers par défaut — en 
 place, du bouton « Exporter les données » dans Settings. Réglable ou désactivable via les
 variables d'environnement `BACKUP_ENABLED` / `BACKUP_KEEP_COUNT`.
 
+### Copie dans le cloud (optionnelle, éteinte par défaut)
+
+Ces archives de nuit sont sur le même disque que la base. **Réglages → Sauvegarde des données →
+Copie dans le cloud** envoie chaque nuit à 03:30 une copie chiffrée vers un stockage à vous
+(Google Drive, Dropbox, OneDrive, Nextcloud/WebDAV, S3, B2, SFTP… tout ce que
+[rclone](https://rclone.org) sait joindre ; rclone est inclus dans l'image backend). Rien ne quitte
+le serveur tant qu'un admin ne l'a pas allumée.
+
+1. Sur votre PC, installez rclone, puis connectez votre stockage. Pour Google Drive :
+   `rclone config create lpm drive scope=drive.file` (une fenêtre du navigateur s'ouvre ;
+   `drive.file` limite le jeton aux fichiers que rclone crée). Un remote Drive avec un autre
+   scope, ou sans scope, est refusé.
+2. `rclone config show lpm`, et collez le tout dans Réglages. Les options qui lancent un programme
+   (`ssh`, `*_command`) et les types « enveloppe » (`crypt`, `alias`, `local`…) sont refusés. De
+   même pour les options qui feraient utiliser à rclone l'identité du serveur lui-même
+   (`env_auth`, `use_msi`, `msi_*`, `use_az`, `key_use_agent`…, sauf à `false`) ou qui désignent
+   un fichier sur ce serveur (`*_file`, `*_path`, `*_socket`, `*_ccache`, sauf vides) : collez
+   plutôt leur forme en ligne, comme `key_pem` ou `service_account_credentials`.
+3. Choisissez un **mot de passe de chiffrement** (12 caractères ou plus) et **gardez-le hors de
+   LPM**, dans un gestionnaire de mots de passe. Sans lui, personne ne peut lire les copies, même
+   pas vous. Testez la connexion, envoyez une première copie, allumez la copie de nuit.
+
+Ce qui part : la base (un instantané cohérent, compressé) sous `db/lanparty_<horodatage UTC>.db.gz`,
+gardée 30 jours par défaut, et `uploads/` **par ajout seulement** : les nouveaux fichiers partent,
+rien n'est jamais supprimé à distance. Les noms de fichiers et de dossiers sont chiffrés aussi.
+rclone envoie un fichier à la fois avec une limite mémoire Go de 32 Mio (≈30 Mo de mémoire privée
+mesurés sous Linux amd64). Une nuit en échec s'affiche dans la carte et prévient les admins une
+fois par série d'échecs. Le jeton et le mot de passe ne repartent jamais vers le navigateur.
+
+**Restaurer sur un nouveau serveur** (avec rclone sur n'importe quelle machine) :
+
+```bash
+rclone config create lpm drive scope=drive.file              # le même compte qu'avant
+rclone config create lpmcrypt crypt remote=lpm:LPM "password=VOTRE MOT DE PASSE"   # dossier de Réglages
+rclone lsl lpmcrypt:db                                        # les copies ; prenez la plus récente
+rclone copy lpmcrypt:db/lanparty_AAAAMMJJ_HHMMSS.db.gz .
+rclone copy lpmcrypt:uploads ./uploads
+gunzip lanparty_AAAAMMJJ_HHMMSS.db.gz && mv lanparty_AAAAMMJJ_HHMMSS.db lanparty.db
+tar -czf lpm_restore.tar.gz lanparty.db uploads
+```
+
+Puis, sur la nouvelle instance : Réglages → Sauvegarde des données → Restaurer →
+`lpm_restore.tar.gz`. (`password=` en ligne de commande finit dans l'historique du shell :
+`rclone config` le demande de façon interactive.) `data/secret_key` n'est dans aucune sauvegarde :
+un nouveau serveur, et chacun se reconnecte une fois.
+
+Le remote rclone et le mot de passe de chiffrement ne sont dans aucune sauvegarde non plus : les
+exports, les archives de nuit et les copies dans le cloud elles-mêmes les laissent de côté, et
+reviennent avec la copie dans le cloud éteinte. Après une restauration, recollez le remote et le
+mot de passe dans Réglages, puis rallumez la copie de nuit.
+
+### Notifications sur téléphone (Web Push, optionnel, éteint par défaut)
+
+LPM peut prévenir les téléphones et les ordinateurs des membres quand l'app est fermée : les
+notifications qui leur sont adressées (une @mention dans le chat, un échange de cartes, leur séjour
+ajusté, la trésorerie, les votes des trophées, le compte à rebours J-10/J-7/J-1), et les annonces de
+la crew sur les appareils qui les demandent. Un admin l'allume (`push_enabled`, Réglages) ; chaque
+membre l'active ensuite appareil par appareil, dans son Profil. Aucun compte nulle part, aucun
+store : chaque instance signe ses propres envois, et leur contenu est chiffré de bout en bout
+(RFC 8291) : Google, Apple, Mozilla ou Microsoft les transportent sans pouvoir les lire.
+
+- **HTTPS seulement.** Les navigateurs n'autorisent les notifications que sur un site en
+  `https://` (ou `localhost`), jamais en `http://<ip-du-lan>` : une instance atteinte ainsi marche
+  comme avant, sans notifications.
+- **iPhone et iPad : iOS/iPadOS 16.4 ou plus récent, et l'app ajoutée d'abord à l'écran d'accueil**
+  (Safari → Partager → « Sur l'écran d'accueil »), puis activée depuis cette icône. Un onglet Safari
+  ne peut pas les recevoir. Android, et Chrome, Edge, Firefox et Safari (macOS 13+) sur ordinateur,
+  marchent depuis le navigateur.
+- **La paire de clés** qui signe les envois (VAPID) est générée au premier démarrage dans
+  `./data/vapid_private_key.pem` (lisible par le seul utilisateur du backend ; seule la clé
+  publique quitte le serveur). Comme `data/secret_key`, elle n'est dans aucune sauvegarde (ni
+  l'export, ni les archives de nuit, ni la copie dans le cloud) : **sauvegardez tout le dossier
+  `data/`**. Une nouvelle paire de clés (fichier perdu ou supprimé, nouveau serveur) rend muets
+  tous les appareils, jusqu'à ce que chacun réactive les notifications dans son Profil.
+- **Le backend appelle** les services de push en HTTPS : `fcm.googleapis.com` (Chrome, Edge sur
+  Android, Opera, Samsung Internet), `updates.push.services.mozilla.com` (Firefox),
+  `*.push.apple.com` (Safari), `*.notify.windows.com` (Edge sur Windows). Un appareil dont le
+  navigateur donne une autre adresse est refusé : le serveur n'envoie jamais de requête ailleurs (et
+  ne suit jamais une redirection). Autorisez ces hôtes si votre réseau filtre le trafic sortant.
+- **Adresse de contact.** Chaque envoi porte un contact pour les services de push : l'adresse
+  `https://` de **l'URL de base de l'app** (Réglages) si elle est renseignée, sinon l'adresse
+  d'expédition des e-mails (`smtp_from_address`), sinon `https://lanpartymanager.com`. Renseignez
+  l'URL de base pour qu'ils puissent vous joindre, vous, plutôt que le projet.
+- **Borné par construction :** un seul fil d'envoi, une file de 500 envois (au-delà, l'envoi est
+  jeté et journalisé), des délais de 10 s, 10 appareils par membre (un nouveau remplace le plus
+  ancien). Un appareil dont le service de push répond 404/410 est oublié ; désactiver ou supprimer
+  un compte retire ses appareils. Éteindre `push_enabled` arrête tout d'un coup et garde les
+  appareils, qui reçoivent de nouveau quand on le rallume.
+
 ### Premier compte administrateur
 
 Ouvrez http://localhost:3001/register — le **premier** compte inscrit devient automatiquement
@@ -317,6 +410,7 @@ services:
 | `DATABASE_URL` | `sqlite:///./data/lanparty.db` | Chaîne de connexion SQLAlchemy                 |
 | `UPLOAD_DIR`   | `/app/uploads`                 | Répertoire des avatars, médias et miniatures   |
 | `LPM_TRUSTED_PROXIES` (frontend) | `172.16.0.0/12` | D'où se connecte votre reverse proxy — voir [Utiliser votre propre reverse proxy](#utiliser-votre-propre-reverse-proxy-nginx-caddy-traefik) |
+| `VAPID_PRIVATE_KEY_FILE` | `data/vapid_private_key.pem` | La paire de clés du Web Push, générée là au premier démarrage — voir [Notifications sur téléphone](#notifications-sur-téléphone-web-push-optionnel-éteint-par-défaut) |
 
 > Les identifiants Twitch et Discord ne sont **pas** des variables d'environnement — ils sont
 > stockés en base via la page **Réglages** (admin), et survivent donc aux reconstructions sans jamais
@@ -327,7 +421,9 @@ services:
 Ces répertoires hôtes sont montés comme volumes Docker et survivent aux redémarrages/reconstructions :
 
 ```
-./data/      → Base de données SQLite (lanparty.db)
+./data/      → Base de données SQLite (lanparty.db), la clé de signature des sessions
+               (secret_key) et la paire de clés du Web Push (vapid_private_key.pem) —
+               sauvegardez tout le dossier
 ./uploads/   → Avatars, fichiers médias et miniatures vidéo
   ├── media/       images et vidéos envoyées
   └── thumbnails/  miniatures vidéo auto-générées (ffmpeg)
@@ -427,6 +523,7 @@ Les endpoints de liste acceptent la pagination `?limit=` et `?offset=`.
 | GET     | `/api/auth/discord/config`    | Public   | Renvoie `{ enabled: bool }` — le SSO Discord est-il configuré ?       |
 | GET     | `/api/auth/discord/authorize` | Public   | Démarre la connexion/inscription Discord (`?code=` invitation optionnelle) |
 | POST    | `/api/auth/discord/link-ticket` | Requis | Confirme le mot de passe du compte ; renvoie un ticket de 5 minutes pour `/discord/link` |
+| POST    | `/api/auth/desktop/exchange` | Public | App desktop 1.6.0+ : échange le code de connexion à usage unique reçu par son écoute locale (avec le nonce de la tentative) contre le jeton de session — valable une fois, 60 s |
 | GET     | `/api/auth/discord/link`      | Requis   | Démarre la liaison de Discord au compte courant (`code` = le ticket)  |
 | DELETE  | `/api/auth/discord/link`      | Requis   | Délie Discord (refusé si le compte n'a pas de mot de passe)           |
 | GET     | `/api/auth/discord/callback`  | Public   | Cible de redirection OAuth2 — finalise la connexion/liaison, renvoie le JWT |
@@ -480,6 +577,21 @@ Les endpoints de liste acceptent la pagination `?limit=` et `?offset=`.
 | PUT     | `/api/sponsors/{id}`              | Admin uniquement | Modifier nom/lien/ordre d'affichage           |
 | DELETE  | `/api/sponsors/{id}`              | Admin uniquement | Supprimer un sponsor                          |
 
+### Merch
+
+*Optionnel — 404 pour les non-admins tant que l'option `merch` est désactivée. LPM ne prend ni commande ni paiement : chaque article renvoie vers la boutique de la crew (https seulement). 50 articles et 4 photos par article au plus ; chaque écriture d'un admin est dans le journal d'audit.*
+
+| Méthode | Chemin                                | Accès            | Description                                                        |
+|---------|----------------------------------------|------------------|----------------------------------------------------------------------|
+| GET     | `/api/merch/`                          | Tous             | La vitrine : articles mis en avant d'abord, photos, qui en a un       |
+| POST    | `/api/merch/`                          | Admin uniquement | Ajouter un article (nom, texte, prix indicatif en centimes, lien)     |
+| PUT     | `/api/merch/{id}`                      | Admin uniquement | Modifier un article                                                  |
+| DELETE  | `/api/merch/{id}`                      | Admin uniquement | Supprimer un article, ses photos et ses « J'en ai un »               |
+| POST    | `/api/merch/{id}/photos`               | Admin uniquement | Ajouter une photo (réencodée en WebP, métadonnées retirées)          |
+| DELETE  | `/api/merch/{id}/photos/{photo_id}`    | Admin uniquement | Retirer une photo                                                    |
+| PUT     | `/api/merch/{id}/owned`                | Tous             | « J'en ai un », avec une taille et une couleur facultatives (idempotent) |
+| DELETE  | `/api/merch/{id}/owned`                | Tous             | Retirer son « J'en ai un »                                           |
+
 ### Tournois
 
 | Méthode | Chemin                                       | Accès               | Description                                  |
@@ -489,7 +601,7 @@ Les endpoints de liste acceptent la pagination `?limit=` et `?offset=`.
 | GET     | `/api/tournaments/{id}`                      | Tous                | Détail d'un tournoi                          |
 | GET     | `/api/tournaments/{id}/standings`            | Tous                | Classement toutes rondes (V/D/N/Pts)         |
 | POST    | `/api/tournaments/`                          | Organisateur+       | Créer un tournoi                             |
-| PUT     | `/api/tournaments/{id}`                      | Organisateur / Admin | Modifier le nom ou le statut ; format et taille d'équipe tant qu'il est en attente |
+| PUT     | `/api/tournaments/{id}`                      | Organisateur / Admin | Modifier le nom ou le statut ; format, taille d'équipe, BO (et celui de la finale), nuls tant qu'il est en attente |
 | DELETE  | `/api/tournaments/{id}`                      | Organisateur / Admin | Supprimer un tournoi                        |
 | POST    | `/api/tournaments/{id}/teams`                | Organisateur / Admin | Ajouter une équipe                          |
 | PUT     | `/api/tournaments/{id}/teams`                | Organisateur / Admin | Remplacer toutes les équipes (tirage aléatoire), tant qu'il est en attente |
@@ -497,7 +609,10 @@ Les endpoints de liste acceptent la pagination `?limit=` et `?offset=`.
 | PATCH   | `/api/tournaments/{id}/teams/{team_id}/seed` | Organisateur / Admin | Définir la tête de série                    |
 | DELETE  | `/api/tournaments/{id}/teams/{team_id}`      | Organisateur / Admin | Retirer une équipe                          |
 | POST    | `/api/tournaments/{id}/generate-brackets`    | Organisateur / Admin | Générer l'arbre / le calendrier toutes rondes |
-| PUT     | `/api/tournaments/{id}/matches/{match_id}`   | Organisateur / Admin | Mettre à jour le score / faire avancer      |
+| POST    | `/api/tournaments/{id}/reset-brackets`       | Organisateur / Admin | Supprimer les matchs et revenir en attente, tant que rien n'est joué |
+| PUT     | `/api/tournaments/{id}/matches/{match_id}/result` | Organisateur / Admin | Saisir le résultat manche par manche (`{games: [{winner, points_a, points_b}]}`) ; liste vide = match rouvert |
+| POST    | `/api/tournaments/{id}/matches/{match_id}/report` | Joueur du match | Déclarer le résultat, même corps ; un organisateur confirme (`…/confirm`) ou rejette (`DELETE …/report`) |
+| PUT     | `/api/tournaments/{id}/matches/{match_id}`   | Organisateur / Admin | Chemin historique : statut, scores, vainqueur d'un match BO1 sans manches |
 
 ### Événements LAN
 
@@ -517,35 +632,42 @@ Les endpoints de liste acceptent la pagination `?limit=` et `?offset=`.
 
 ### Craving Chat
 
-*Optionnel — 404 pour les non-admins tant que l'option `craving_chat` est désactivée. Réservé aux
-participants confirmés (statut RSVP « présent »), et uniquement dans une fenêtre allant de 30 jours
-avant l'événement à 15 jours après — en dehors de cette fenêtre, chaque route (REST et WebSocket)
-répond comme si le salon n'existait pas.*
+*Activé par défaut — 404 pour les non-admins tant que le drapeau `craving_chat` est désactivé. Un
+seul fil pour la crew depuis la 1.6.0 : chaque membre actif lit et écrit, toute l'année. Un message
+appartient à la LAN en cours, sinon à la suivante, sinon à la dernière ; sans aucune LAN, le fil se
+lit sans pouvoir y écrire (409 à l'envoi).*
 
-| Méthode | Chemin                                          | Accès      | Description                                                          |
-|---------|----------------------------------------------------|------------|------------------------------------------------------------------------|
-| GET     | `/api/chat/{event_id}/messages`                       | Participant | Les 200 derniers messages de l'événement, du plus ancien au plus récent |
-| POST    | `/api/chat/{event_id}/messages`                       | Participant | Poster un message (`reply_to_id` optionnel) ; mentions @ résolues côté serveur, aperçus de liens récupérés en arrière-plan |
-| PATCH   | `/api/chat/{event_id}/messages/{message_id}`          | Propriétaire | Modifier son propre message (fenêtre de 10 minutes)                   |
-| DELETE  | `/api/chat/{event_id}/messages/{message_id}`          | Propriétaire | Supprimer son propre message                                          |
-| POST    | `/api/chat/{event_id}/messages/{message_id}/react`    | Participant | Définir sa réaction emoji (renvoyer le même emoji l'efface)            |
-| GET     | `/api/chat/{event_id}/pinned`                         | Participant | Le message actuellement épinglé de l'événement, s'il existe            |
-| POST    | `/api/chat/{event_id}/pin/{message_id}`               | Admin uniquement | Épingler un message (remplace toute épingle précédente)          |
-| DELETE  | `/api/chat/{event_id}/pin`                            | Admin uniquement | Désépingler                                                        |
-| WS      | `/api/chat/{event_id}/ws`                             | Participant | Diffusion en direct des messages/épingle modifiés, plus le relais « en train d'écrire… ». Première trame : `{"type": "auth", "token": "<JWT>"}` (jamais dans l'URL) |
+| Méthode | Chemin                                  | Accès       | Description |
+|---------|-----------------------------------------|-------------|-------------|
+| GET     | `/api/chat/messages`                    | Tous        | Une page du fil, du plus ancien au plus récent : les `limit` derniers (100, 200 au plus), ou ceux d'avant `before_id` ; avec `has_more`, les LAN (séparateurs), les membres (@mentions) et `can_write` |
+| POST    | `/api/chat/messages`                    | Tous        | Envoyer un message (`reply_to_id` facultatif) ; @mentions résolues côté serveur, aperçus de liens récupérés en arrière-plan. Avec `poll_options` (2 à 6, 60 caractères chacun), un sondage dont `content` est la question. 30 par minute et par compte |
+| POST    | `/api/chat/messages/image`              | Tous        | Multipart : `file` (JPEG, PNG, WebP ou GIF, 12 Mo), `content` (légende) et `reply_to_id` facultatifs. Une photo est réencodée en WebP sans métadonnées, un GIF gardé tel quel (4 mégapixels au plus). 10 par minute et par compte |
+| POST    | `/api/chat/messages/{message_id}/vote`  | Tous        | Voter à un sondage `{option_id}` : un autre choix déplace le vote, le même le retire. Votes, réactions, modifications, suppressions et marques de lecture : 60 par minute et par compte, chaque route la sienne |
+| GET     | `/api/chat/unread`                      | Tous        | Les messages des autres depuis le dernier lu (compte arrêté à 100 : le badge affiche 99+), et son choix de notifications |
+| POST    | `/api/chat/read`                        | Tous        | Lu jusqu'à `{message_id}` (n'avance que vers l'avant, jamais au-delà du dernier message) |
+| PUT     | `/api/chat/notify`                      | Tous        | `{enabled}` : une notification pour chaque message (une toutes les 10 minutes au plus), ou les mentions seulement (par défaut) |
+| PATCH   | `/api/chat/messages/{message_id}`       | Auteur      | Modifier son message (fenêtre de 10 minutes) |
+| DELETE  | `/api/chat/messages/{message_id}`       | Auteur      | Supprimer son message (une réponse garde son texte ; l'épinglé, l'image, les choix et votes du sondage s'en vont) |
+| POST    | `/api/chat/messages/{message_id}/react` | Tous        | Poser sa réaction emoji (le même emoji une deuxième fois la retire) |
+| GET     | `/api/chat/pinned`                      | Tous        | Le message épinglé du fil, s'il y en a un |
+| POST    | `/api/chat/pin/{message_id}`            | Admin seul  | Épingler un message (remplace l'épinglé précédent) |
+| DELETE  | `/api/chat/pin`                         | Admin seul  | Désépingler |
+| WS      | `/api/chat/ws`                          | Tous        | Diffusion en direct des messages modifiés et de l'épinglé, plus le relais « en train d'écrire… ». Premier message : `{"type": "auth", "token": "<JWT>"}` (jamais dans l'URL) |
 
 ### Planification (vue calendrier)
 
-*Optionnel — 404 pour les non-admins tant que l'option `planning` est désactivée ; les bascules par événement `can_propose`/`can_vote` filtrent en plus certaines routes.*
+*Optionnel — 404 pour les non-admins tant que l'option `planning` est désactivée ; les bascules par événement `can_propose`/`can_vote` filtrent en plus certaines routes. Les deux coupées = « LAN pro » : seuls les admins créent, modifient, verrouillent et suppriment les créneaux. Les heures sont locales, sans fuseau, à l'heure ou à la demi-heure, et un créneau tient dans une journée de planning (de 10:00 à 04:00 le lendemain) comprise dans les jours de l'événement — 400 sinon.*
 
 | Méthode | Chemin                                     | Accès | Description                                                     |
 |---------|----------------------------------------------|-------|--------------------------------------------------------------------|
-| GET     | `/api/planning/events/{event_id}`              | Tous  | Le tableau de planification complet — propositions, créneaux, votes |
-| POST    | `/api/planning/events/{event_id}/blocks`       | Tous  | Proposer un jeu pour un créneau jour × heure                       |
-| DELETE  | `/api/planning/blocks/{block_id}`              | Tous  | Retirer un créneau proposé                                         |
-| PUT     | `/api/planning/blocks/{block_id}/votes`        | Tous  | Voter/changer son vote, borné par sa fenêtre RSVP                  |
-| POST    | `/api/planning/blocks/{block_id}/lock`         | Tous  | L'organisateur verrouille un créneau comme choix final              |
-| POST    | `/api/planning/blocks/{block_id}/unlock`       | Tous  | Déverrouiller un créneau précédemment verrouillé                    |
+| GET     | `/api/planning/events/{event_id}`              | Tous  | Le calendrier de l'événement : chaque créneau avec les réponses au créneau actuel (`yes_count`, `no_count`, `yes_users`, `my_response`) et ce que l'on peut en faire (`can_edit`, `can_lock`) |
+| POST    | `/api/planning/events/{event_id}/blocks`       | `can_propose` ou admin | Créer un créneau `{game, color?, start, end, lock}` : proposé à la crew, ou verrouillé d'emblée (409 si le même jeu occupe déjà ce créneau). Un membre doit avoir répondu « in » à l'événement ; 40 créneaux par membre (admins exceptés), 300 par événement, 20 par minute et par compte |
+| PATCH   | `/api/planning/blocks/{block_id}`              | Auteur ou admin | Déplacer, redimensionner, renommer ou recolorer le créneau ; déplacer une proposition rend ses réponses caduques |
+| DELETE  | `/api/planning/blocks/{block_id}`              | Auteur ou admin | Supprimer un créneau et ses réponses                       |
+| PUT     | `/api/planning/blocks/{block_id}/response`     | `can_vote` ou admin | Répondre à une proposition placée `{available: true / false / null}` (« Je joue » / « Pas dispo » / retirer sa réponse) ; il faut un RSVP « in » dont les dates couvrent la journée du créneau |
+| POST    | `/api/planning/blocks/{block_id}/lock`         | Auteur ou admin | Verrouiller une proposition, sur son créneau proposé sauf si le corps donne `{start?, end?, color?}` |
+| POST    | `/api/planning/blocks/{block_id}/unlock`       | Auteur ou admin | Revenir à une proposition, sur le créneau verrouillé       |
+| PATCH   | `/api/planning/view-preference`                | Tous  | Enregistrer sa vue liste/calendrier                        |
 
 ### Matériel BYO
 
@@ -599,6 +721,48 @@ dans `backend/minigames_registry.py`. Ajouter un jeu, c'est une entrée là plus
 | GET     | `/api/minigames/leaderboard?game=`       | Tous  | Meilleure partie par joueur, la meilleure d'abord — une ligne par joueur |
 | GET     | `/api/minigames/me/best?game=`           | Tous  | Votre propre record sur un jeu                                  |
 | DELETE  | `/api/minigames/scores/{score_id}`       | Admin | Supprimer une entrée aberrante à la main                        |
+
+### Duels (échecs)
+
+*Optionnel — 404 pour les non-admins tant que l'option `duels` est désactivée (elle demande aussi `minigames`). Le serveur est le seul arbitre : le client envoie un coup et le demi-coup qu'il croit jouer, et reçoit la position (FEN) et, pour le joueur au trait seulement, les coups légaux. Une partie à la fois par membre ; jusqu'à 3 défis en attente par membre ; un défi attend 14 jours.*
+
+| Méthode | Chemin                             | Auth | Description                                                                 |
+|---------|------------------------------------|------|-----------------------------------------------------------------------------|
+| GET     | `/api/duels/`                      | Tous | Ma partie, les défis reçus et envoyé, les parties de la crew, mon bilan     |
+| GET     | `/api/duels/members`               | Tous | Qui peut être défié, et pourquoi pas (`reason`)                             |
+| GET     | `/api/duels/history`               | Tous | Parties finies, la plus récente d'abord (`user_id`, `limit`, `offset`)      |
+| GET     | `/api/duels/leaderboard`           | Tous | Le classement de la crew : 1 point par victoire, ½ par nulle (`limit`, 100 au plus) |
+| GET     | `/api/duels/record/{user_id}`      | Tous | Victoires, nulles, défaites — et le même compte face à l'appelant ; `bot` : son Elo contre l'ordinateur, ou null |
+| POST    | `/api/duels/challenges`            | Tous | Défier un membre (`opponent_id`, `move_days` : 1, 3 ou 7)                   |
+| POST    | `/api/duels/{id}/accept`           | Tous | Accepter (le membre défié ; les deux doivent être libres). Couleurs tirées au sort |
+| POST    | `/api/duels/{id}/decline`          | Tous | Refuser (le membre défié)                                                   |
+| POST    | `/api/duels/{id}/cancel`           | Tous | Retirer son propre défi                                                     |
+| GET     | `/api/duels/{id}`                  | Tous | Une partie avec ses coups. Avec `?rev=N` : 204 si rien n'a changé           |
+| POST    | `/api/duels/{id}/moves`            | Tous | Jouer (`uci`, par exemple `e2e4` ou `e7e8q` ; `ply`). 409 si l'échiquier est périmé |
+| POST    | `/api/duels/{id}/resign`           | Tous | Abandonner                                                                  |
+| POST    | `/api/duels/{id}/draw-offer`       | Tous | Proposer la nulle (un coup la retire)                                       |
+| POST    | `/api/duels/{id}/draw-accept`      | Tous | Accepter la proposition de l'adversaire                                     |
+| POST    | `/api/duels/{id}/draw-decline`     | Tous | La refuser                                                                  |
+| POST    | `/api/duels/{id}/claim-timeout`    | Tous | Réclamer la victoire quand le délai de l'adversaire pour jouer est dépassé  |
+| POST    | `/api/duels/{id}/messages`         | Tous | Un message dans la discussion de la partie (`content`, 200 caractères ; les deux joueurs) |
+| DELETE  | `/api/duels/{id}/messages/{msg_id}`| Tous | Retirer son message (l'auteur), ou en supprimer un (admin, journalisé)      |
+
+Les deux joueurs d'une partie discutent pendant qu'elle se joue et un jour après la fin ; la crew qui regarde lit la discussion sans y écrire. Jusqu'à 100 messages par partie, gardés avec elle et renvoyés avec elle (`messages`, `can_chat`) ; un message arrive chez les autres avec le suivi de l'échiquier. Un message ne rapporte pas d'XP et n'envoie pas de notification.
+
+Une partie se termine par mat, pat, matériel insuffisant, trois fois la même position, cinquante coups sans prise (tous détectés par le serveur), abandon, accord, délai réclamé, ou toute seule après 14 jours sans coup — gagnée alors par celui qui a perdu le moins de pièces. Un défi n'est visible que de ses deux membres ; une partie peut être regardée par tout membre. Une fois par coup, le joueur au trait reçoit un rappel avant la fin du délai : 24 heures avant avec 3 ou 7 jours par coup, 6 heures avant avec 1 jour.
+
+### Échecs contre l'ordinateur
+
+*Derrière la même option `duels`. Le bot joue dans le navigateur du membre (`frontend/src/lib/chessBot`, dans un Web Worker) ; le serveur ne le fait jamais tourner. Le serveur garde les parties et l'Elo du membre contre le bot, et rejoue chaque partie avec python-chess quand elle se termine. Seul l'Elo bouge : une partie contre l'ordinateur ne compte dans aucun bilan, classement, XP, booster ni fil.*
+
+| Méthode | Chemin                             | Auth | Description                                                                 |
+|---------|------------------------------------|------|-----------------------------------------------------------------------------|
+| GET     | `/api/duels/bot/me`                | Tous | Mon Elo (provisoire sur les 10 premières parties), ma meilleure victoire, la partie ouverte et la dernière, la prochaine couleur, et ce que vaut chaque bot maintenant (`levels` : victoire, nulle, défaite) |
+| GET     | `/api/duels/bot/leaderboard`       | Tous | L'Elo de la crew contre l'ordinateur, le meilleur d'abord (`limit`, 100 au plus) |
+| POST    | `/api/duels/bot/start`             | Tous | Commencer une partie (`bot_elo` : de 400 à 1600 par 100). Une partie encore ouverte compte perdue (`abandoned`) ; le même départ deux fois en 10 s est la même partie. 30 par heure |
+| POST    | `/api/duels/bot/{id}/finish`       | Tous | La terminer : tous les coups depuis le départ (`moves`, UCI) et sa fin (`end`). Rejouée ; la fin doit être vraie sur l'échiquier, ou `resignation`. Envoyée deux fois, comptée une fois. 20 par minute |
+
+L'Elo suit la formule standard contre le chiffre du bot : K = 40 sur les 10 premières parties, puis 20, jamais sous 100. Une victoire contre un bot à plus de 400 points sous l'Elo du joueur ne rapporte rien ; une défaite coûte toujours. Les couleurs alternent, les blancs d'abord. Un membre garde ses 50 dernières parties ; supprimer le compte les supprime. Limite connue : le serveur ne peut pas vérifier que les coups du bot sont les siens (il tourne dans le navigateur), donc une requête fabriquée peut se donner une victoire — une raison de plus pour que rien ne s'y gagne que le chiffre.
 
 ### Streams
 
@@ -697,7 +861,7 @@ dans `backend/minigames_registry.py`. Ajouter un jeu, c'est une entrée là plus
 | POST    | `/api/games/me/wishlist`                   | Tous  | Ajouter un jeu à ma liste de souhaits                                   |
 | DELETE  | `/api/games/me/wishlist/{game_id}`         | Tous  | L'en retirer                                                            |
 | GET     | `/api/games/matches`                       | Tous  | Chaque autre membre, classé par jeux en commun avec moi                 |
-| POST    | `/api/games/session`                       | Tous  | Les jeux possédés par tous les membres listés, avec le plafond de joueurs du groupe |
+| POST    | `/api/games/session`                       | Tous  | Les jeux possédés par tous les membres listés, puis (dès 3) ceux qui ne manquent qu'à l'un d'eux, avec son nom ; dans le plafond de joueurs du groupe |
 | POST    | `/api/games/me/import-steam`               | Tous  | Importer mes jeux Steam dans ma ludothèque                              |
 
 ### Trophées
@@ -748,6 +912,26 @@ dans `backend/minigames_registry.py`. Ajouter un jeu, c'est une entrée là plus
 | GET     | `/api/gametime/catalog`            | Tous  | Les exécutables que l'application reconnaît et ceux qu'elle ignore (`backend/gametime_catalog.json`) |
 | GET     | `/api/gametime/events/{event_id}`  | Tous  | Le temps de jeu d'une LAN : totaux par jeu et par membre, carte par jour et heure locaux, en jeu maintenant, plus longue session |
 
+### Suivi jeux (capture par l'application de bureau)
+
+*Un interrupteur par jeu, `tracking_<jeu>_enabled`, éteint par défaut — 404 pour les membres tant qu'un jeu est éteint. `{game}` est une clé du registre (`backend/tracked_games.py`) : `wows` (World of Warships) aujourd'hui.*
+
+| Méthode | Chemin                                 | Accès              | Description                                                                 |
+|---------|----------------------------------------|--------------------|-----------------------------------------------------------------------------|
+| GET     | `/api/tracking/games`                  | Tous               | Les jeux suivis, dans l'ordre de l'onglet : clé, nom, allumé ou non, comment un membre est reconnu (lien Steam ou compte de jeu), régions, catégories, stats |
+| GET     | `/api/tracking/capture-status`         | Tous               | Ce que l'application de bureau interroge : quels jeux sont allumés, et si une LAN à laquelle le membre participe est en cours |
+| POST    | `/api/tracking/{game}/matches`         | Tous, 30 par heure | Envoyer un match : `{"data": …}`, les données du jeu telles quelles (World of Warships : `replays/tempArenaInfo.json` tel qu'il apparaît au début de la bataille). 201 créé, 200 déjà là (l'application d'un autre membre l'a envoyé — pour World of Warships, reconnu à l'empreinte de la bataille et à une heure de début à moins de 3 minutes), 400 pas de compte renseigné, 403 pas parmi les joueurs, 422 refusé |
+| GET     | `/api/tracking/{game}/stats`           | Tous               | Le classement de chaque membre lié (matchs, résultats, stats, ce qu'il a le plus joué — les navires), et les records (`?event_id=`, `?category=`) |
+| GET     | `/api/tracking/{game}/matches`         | Tous               | Les matchs, du plus récent au plus ancien, par pages de 100 au plus (`?event_id=`, `?limit=`, `?offset=`) ; ce que chaque joueur a joué, avec son nom quand il est connu |
+| DELETE  | `/api/tracking/matches/{match_id}`     | Admin uniquement   | Retirer un match qui ne devrait pas compter ; audité                        |
+| GET     | `/api/tracking/accounts`               | Tous               | Mes comptes de jeu                                                          |
+| PUT     | `/api/tracking/accounts/{game}`        | Tous               | Renseigner mon pseudo en jeu (et la région, pour un jeu qui en a ; World of Warships : le pseudo seul). Un compte, un membre |
+| DELETE  | `/api/tracking/accounts/{game}`        | Tous               | Oublier mon compte (les matchs déjà joués gardent leurs lignes)             |
+| GET     | `/api/tracking/member-accounts`        | Admin uniquement   | Qui a déclaré quel compte, `?game_key=` pour filtrer (500 au plus)          |
+| DELETE  | `/api/tracking/member-accounts/{user_id}/{game}` | Admin uniquement | Libérer le compte d'un membre, pris par erreur ou par quelqu'un d'autre (journalisé ; ses matchs gardent leurs lignes). Supprimer un membre libère aussi les siens |
+| GET     | `/api/tracking/wargaming`              | Admin uniquement   | Noms des navires de World of Warships : si une clé Wargaming est enregistrée (jamais la clé), le serveur, le nombre de navires connus, la dernière récupération et la dernière erreur |
+| PUT     | `/api/tracking/wargaming`              | Admin uniquement   | `{application_id?, realm?, clear?}`. Une nouvelle clé est d'abord essayée par un appel ; un refus est un 400 dont le détail est le code d'erreur de Wargaming (`INVALID_APPLICATION_ID`, `INVALID_IP_ADDRESS`…). En écriture seule, auditée sans sa valeur, effacée de toute copie de la base |
+
 ### XP et niveaux
 
 *Optionnel — 404 tant que le drapeau `xp` est désactivé. Dérivé à la lecture des tournois, présences, chat et médias ; le registre est mis en cache 30 s par processus et invalidé par toute écriture qui compte.*
@@ -757,16 +941,28 @@ dans `backend/minigames_registry.py`. Ajouter un jeu, c'est une entrée là plus
 | GET     | `/api/xp/crew`              | Tous  | L'XP et le niveau de chaque membre actif, du meilleur au dernier (classement du Hub) |
 | GET     | `/api/xp/users/{user_id}`   | Tous  | L'XP d'un membre avec son détail                                            |
 
+### Cadres d'avatar
+
+*Optionnel — 404 tant que le drapeau `avatar_frames` est désactivé (il demande aussi `xp`). Payé avec le solde à dépenser, comme les boosters ; le niveau ne bouge pas.*
+
+| Méthode | Chemin                                | Accès | Description |
+|---------|---------------------------------------|-------|-------------|
+| GET     | `/api/cosmetics/me`                   | Tous  | Mon solde à dépenser, les trois cadres (prix, possédés) et ce que je porte |
+| POST    | `/api/cosmetics/frames/{frame}/buy`   | Tous  | Acheter un cadre (`holo`, `gold`, `rainbow`) et le porter ; 400 si le solde ne suffit pas, 409 s'il est déjà à moi |
+| PUT     | `/api/cosmetics/wear`                 | Tous  | Porter un cadre que je possède et une couleur de pseudo (`frame`, `name_color` : gold, coral, rose, lilac, sky, cyan, mint ou lime, avec un cadre possédé ; null pour aucun) |
+| GET     | `/api/cosmetics/crew`                 | Tous  | Ce que porte chaque membre actif, par id — seulement ceux qui portent quelque chose |
+
 ### Cartes et boosters
 
 *Optionnel — 404 tant que le drapeau `cards` est désactivé ; nécessite l'XP.*
 
 | Méthode | Chemin                                     | Accès | Description                                                                          |
 |---------|--------------------------------------------|-------|--------------------------------------------------------------------------------------|
-| GET     | `/api/cards/me`                            | Tous  | Mes boosters non ouverts, après attribution de ce que j'ai gagné depuis ma dernière visite |
+| GET     | `/api/cards/me`                            | Tous  | Mes boosters non ouverts, après attribution de ce que j'ai gagné depuis ma dernière visite (booster du jour compris, avec son état) |
 | POST    | `/api/cards/boosters/buy`                  | Tous  | Acheter un booster avec l'XP dépensable ; 409 quand le solde ne couvre plus         |
 | POST    | `/api/cards/boosters/{booster_id}/open`    | Tous  | Révéler les cartes d'un booster dans l'ordre des emplacements (l'Épique en dernier) ; une seconde ouverture est refusée |
 | GET     | `/api/cards/collection/{user_id}`          | Tous  | La collection d'un membre, visible par tout le crew                                  |
+| POST    | `/api/cards/recycle`                       | Tous  | Recycler des doublons de cartes communes contre de l'XP à dépenser : `count` exemplaires d'un type (`face_id`), ou tous (`face_id` nul) ; un exemplaire de chaque reste. 409 quand il n'en reste plus ; 404 tant que `cards_recycling` est désactivé |
 
 ### Échanges de cartes
 
@@ -792,12 +988,24 @@ dans `backend/minigames_registry.py`. Ajouter un jeu, c'est une entrée là plus
 |---------|-------------------------|-------|----------------------------------------------------------------------------------|
 | GET     | `/api/quests/current`   | Tous  | Le contrat du mois et ma progression (le premier regard du mois le crée)         |
 
+### Web Push
+
+*Optionnel — toutes les routes sauf `public-key` répondent 404 tant que `push_enabled` est éteint, admins compris. Un abonnement est désigné par son `endpoint`, envoyé dans le corps JSON (`DELETE` compris) ; ce doit être une URL `https` d'un service de push connu (FCM, Mozilla, Apple, Microsoft WNS), tout le reste est un 422.*
+
+| Méthode | Chemin                     | Accès | Description |
+|---------|----------------------------|-------|-------------|
+| GET     | `/api/push/public-key`     | Tous  | `{public_key, enabled}` : la clé publique VAPID (base64url, l'`applicationServerKey` du navigateur), `null` tant que le push est éteint ; 503 si le fichier de clés est illisible |
+| POST    | `/api/push/subscriptions`  | Tous  | Abonner cet appareil : `PushSubscription.toJSON()` (`endpoint`, `keys.p256dh`, `keys.auth`) et `announcements` facultatif. `201 {endpoint, announcements}`. Un endpoint déjà connu est rattaché au compte appelant ; sans `announcements`, l'appareil garde son choix (faux s'il est nouveau). 10 appareils par membre, le plus ancien partant |
+| PATCH   | `/api/push/subscriptions`  | Tous  | `{endpoint, announcements}` : cet appareil reçoit-il aussi les annonces de la crew ; 404 s'il n'est pas à l'appelant |
+| DELETE  | `/api/push/subscriptions`  | Tous  | `{endpoint}` : oublier cet appareil ; `204`, aussi quand il n'y avait rien à oublier. Jamais celui d'un autre |
+| POST    | `/api/push/test`           | Tous  | Une notification de test vers mes propres appareils : `{devices, queued}`. 3 par minute et par compte |
+
 ### Réglages, Activité, Audit et Sauvegarde
 
 | Méthode | Chemin                | Accès           | Description                                                                  |
 |---------|-----------------------|-----------------|------------------------------------------------------------------------------|
 | GET     | `/api/settings/`      | Admin uniquement | Lister tous les réglages configurables                                      |
-| PUT     | `/api/settings/{key}` | Admin uniquement | Enregistrer un réglage (twitch_client_id/secret, discord_oauth_enabled/client_id/client_secret, …) |
+| PUT     | `/api/settings/{key}` | Admin uniquement | Enregistrer un réglage (twitch_client_id/secret, discord_oauth_enabled/client_id/client_secret, push_enabled, …) |
 | GET     | `/api/activity/`      | Tous            | Fil d'activité paginé (`?limit=`)                                            |
 | GET     | `/api/audit/`         | Admin uniquement | Journal d'audit admin paginé                                                |
 | GET     | `/api/backup/export`  | Admin uniquement | Télécharger un `tar.gz` de la BDD + du dossier uploads (instantané SQLite cohérent ; `X-Backup-Estimate` porte la taille) |
@@ -945,11 +1153,15 @@ Lan-Party-Manager/
 │   ├── router_tournaments.py  # /api/tournaments (toutes rondes, classements, Panthéon, têtes de série)
 │   ├── router_events.py       # /api/events (RSVP avec dates, capacité, codes d'invitation par événement)
 │   ├── router_chat.py         # /api/chat (Craving Chat optionnel : messages, réactions, épingle, WebSocket)
-│   ├── router_planning.py     # /api/planning (proposition/vote/verrouillage optionnels)
+│   ├── router_planning.py     # /api/planning (calendrier optionnel : proposer, répondre, verrouiller)
 │   ├── router_gear.py         # /api/gear (matériel BYO optionnel : annonces, demandes, casier)
 │   ├── router_checklist.py    # /api/checklist (checklist de préparation privée, optionnelle)
 │   ├── router_minigames.py    # /api/minigames (optionnel, jetons de partie + classement)
 │   ├── minigames_registry.py  # Métrique, plafond et validation par jeu — ajouter un jeu ici
+│   ├── router_duels.py        # /api/duels (optionnel, les échecs entre deux membres)
+│   ├── duels.py               # Règles des duels : une partie à la fois, délais, python-chess en arbitre
+│   ├── router_duel_bot.py     # /api/duels/bot (optionnel, les échecs contre l'ordinateur : l'échelle d'Elo)
+│   ├── bot_games.py           # Les parties et l'Elo contre le bot, rejouées avec python-chess (le bot joue dans le navigateur)
 │   ├── router_streams.py      # /api/streams (détection de clips, statut Twitch en direct)
 │   ├── router_media.py        # /api/media (filtre par événement, réactions, suppression groupée)
 │   ├── router_setup.py        # /api/setup (vitrine « Ma configuration » optionnelle + lien public)
@@ -961,6 +1173,7 @@ Lan-Party-Manager/
 │   ├── router_games.py        # /api/games (optionnel : ludothèque, souhaits, import Steam, recherche)
 │   ├── router_trophies.py     # /api/trophies (optionnel : trophées, éditions, votes, révélation)
 │   ├── router_lol.py          # /api/lol (optionnel, parties LoL capturées par l'application de bureau)
+│   ├── router_tracking.py     # /api/tracking (les autres jeux suivis : World of Warships…)
 │   ├── router_xp.py           # /api/xp (optionnel, XP et niveaux dérivés à la lecture — xp.py)
 │   ├── router_cards.py        # /api/cards (optionnel, cartes et boosters — cards.py)
 │   ├── router_quests.py       # /api/quests (optionnel, contrat mensuel — quests.py)
@@ -1006,7 +1219,7 @@ Lan-Party-Manager/
             ├── PlayerProfile.tsx  # Profil d'un coéquipier dans l'app (configuration, sponsors, stats)
             ├── Events.tsx         # RSVP avec dates, affichage de la capacité, codes d'invitation admin
             ├── EventDetailPage.tsx # Matériel, Checklist, Planification, Sponsors pour un événement
-            ├── Planning.tsx       # Heatmap jour × heure pour proposer/voter, verrouillage organisateur
+            ├── Planning.tsx       # Calendrier de la LAN : sélectionner un créneau pour le verrouiller ou le proposer, répondre
             ├── Finances.tsx       # Dépenses + export CSV au prorata
             ├── Prizes.tsx         # Tableau des lots par événement (photo + description)
             ├── Tournaments.tsx    # Classements toutes rondes + interface de têtes de série

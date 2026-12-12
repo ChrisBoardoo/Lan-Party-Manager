@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { discordApi } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/apiError'
+import { useToast } from '../../contexts/ToastContext'
 import { isEmbeddedInDesktop, requestDiscordAuth } from '../../lib/desktopBridge'
 
 function DiscordMark({ size = 18 }: { size?: number }) {
@@ -27,6 +29,7 @@ export default function DiscordButton({
   withDivider?: boolean
 }) {
   const { t } = useTranslation()
+  const { push } = useToast()
   const [enabled, setEnabled] = useState(false)
   const [busy, setBusy] = useState(false)
   // `busy` (React state) isn't enough on its own to stop a second
@@ -63,6 +66,9 @@ export default function DiscordButton({
       } else {
         window.location.href = await discordApi.authorize(inviteCode)
       }
+    } catch (e) {
+      // Otherwise the button just comes back, as if nothing had been tried.
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       // A plain top-level redirect navigates this page away before this
       // ever runs. The desktop app's case doesn't (it hands off to the

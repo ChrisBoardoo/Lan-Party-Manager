@@ -5,6 +5,7 @@ import { cardsApi } from '../../lib/api'
 import { apiErrorMessage } from '../../lib/apiError'
 import { idsFor, keysForIds, tradeOptions, type TradeOption } from '../../lib/cardTrades'
 import { useLoad } from '../../hooks/useLoad'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import { useToast } from '../../contexts/ToastContext'
 import LoadError from '../ui/LoadError'
 import PlayerCard from './PlayerCard'
@@ -141,13 +142,9 @@ export default function TradeModal({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
-    const overflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = overflow
-    }
+    return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+  useBodyScrollLock()
 
   const send = async () => {
     setSending(true)

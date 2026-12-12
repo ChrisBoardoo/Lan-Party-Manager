@@ -3,10 +3,17 @@ from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func
+from sqlalchemy import func, select, text
 
 from database import get_db
-from models import LanEvent, EventRSVP, EventInvite, Expense, SettlementPayment, SettlementPlan, Transfer
+from models import (
+    AppSetting, LanEvent, EventRSVP, EventInvite, Expense, SettlementPayment, SettlementPlan, Transfer,
+    Announcement, CapturedMatch, Card, CardBooster, CardFace, CardListing, ChatMessage, ChatMessageMention,
+    ChatMessageReaction, ChatPollOption, ChatPollVote, EventChecklist, EventChecklistField, EventReminderSent,
+    GameServer, GameSession, GearItem,
+    EventTrophy, EventTrophyWinner, GroceryItem, LanCountdownSent, LolMatch, MediaItem, RecapShare,
+    SouvenirDeck, SouvenirWithdrawalRequest, Tournament,
+)
 from schemas import (
     EventCreate, EventUpdate, EventOut, EventRSVPIn, EventRSVPAdjust, EventInviteOut, EventInviteValidate,
 )
@@ -15,7 +22,8 @@ from activity import add_activity, add_audit
 from event_utils import has_started, local_today
 from limiter import limiter
 from discord_notify import send_event_announcement
-from uploads import rotate_image_file, save_image_upload
+from uploads import remove_upload, rotate_image_file, save_image_upload
+from router_chat import PIN_KEY as CHAT_PIN_KEY, UPLOAD_SUBDIR as CHAT_UPLOAD_SUBDIR, thread_event
 import models
 
 router = APIRouter()
@@ -270,19 +278,147 @@ def delete_event(
     event = db.query(LanEvent).filter(LanEvent.id == event_id).first()
     if not event:
         raise HTTPException(404, "Event not found")
+    # The treasury's writes take the same lock: a payment recorded while the
+    # event is being deleted is either seen by the check below, or written
+    # after the event is gone, where its foreign key refuses it.
+    if db.bind.dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    if _cards_handed_out(db, event.id):
+        raise HTTPException(
+            409,
+            "Cards were handed out at this event (boosters, cards or a locked Souvenir deck): "
+            "deleting it would take them out of the crew's collections.",
+        )
+    if _payments_recorded(db, event.id):
+        raise HTTPException(
+            409,
+            "Transfers were recorded for this event: deleting it would erase who already paid whom. "
+            "Delete its transfers in the treasury first.",
+        )
+    if _trophies_awarded(db, event.id):
+        raise HTTPException(
+            409,
+            "Trophies were revealed at this event: deleting it would take them, and their XP, away from "
+            "their winners. Undo their reveal first.",
+        )
     add_audit(db, current_user.id, "event_deleted", f"Event: {event.title}")
-    # Its expenses don't vanish with it: detached, they show up again in the
-    # treasury's "unassigned" banner for the treasurer to re-file. Its paid
-    # markers, transfers and frozen plan, on the other hand, mean nothing
-    # without the event.
-    db.query(Expense).filter(Expense.event_id == event.id).update(
-        {Expense.event_id: None}, synchronize_session=False
-    )
-    for model in (SettlementPayment, Transfer, SettlementPlan):
-        db.query(model).filter(model.event_id == event.id).delete(synchronize_session=False)
-    db.delete(event)
+    chat_images = _clear_event_children(db, event)
+    db.delete(event)  # the ORM cascades: RSVPs, sponsors, prizes, planning blocks, trophy editions
     db.commit()
+    for url in chat_images:  # after the commit: a failed delete keeps its files
+        remove_upload(url, CHAT_UPLOAD_SUBDIR)
+    from xp import invalidate_ledger  # lazy: xp imports router_settings
+
+    invalidate_ledger()  # its chat messages counted in the XP ledger
     return {"ok": True}
+
+
+# Every table pointing at lan_events, and what happens to its rows when the
+# event goes (foreign keys are enforced since 1.6.0, Q-3 of the 2026-10-20
+# review: a table missing here makes the delete fail instead of leaving
+# orphans; tests/test_foreign_keys.py walks the schema to keep this complete).
+# Kept but detached: the players' history outlives the event row. Expenses
+# show up again in the treasury's "unassigned" banner for the treasurer to
+# re-file; photos stay in the gallery.
+_DETACHED = (Expense, MediaItem, Tournament, LolMatch, GameSession, CapturedMatch)
+# Deleted with it: they mean nothing without the event. Transfers and paid
+# markers are listed for completeness only: delete_event refuses while any
+# exists (_payments_recorded), so each one goes through its own audited
+# deletion first. A frozen plan with no payment left is only a pairing of
+# who owes whom, recomputed from the expenses when they're filed again.
+# A game server set for this LAN only goes too (a permanent one has no event).
+_DELETED = (
+    SettlementPayment, Transfer, SettlementPlan, Announcement, EventInvite, EventReminderSent,
+    LanCountdownSent, GearItem, GroceryItem, RecapShare, EventChecklist, CardFace, SouvenirDeck,
+    GameServer,
+)
+
+
+def _cards_handed_out(db: Session, event_id: int) -> bool:
+    """Boosters, cards, listings or withdrawal requests for this event's faces,
+    or a locked Souvenir deck: what deleting the event would take away from
+    members. A draft deck and faces nobody holds go with the event."""
+    faces = select(CardFace.id).where(CardFace.event_id == event_id)
+    checks = (
+        db.query(CardBooster.id).filter(CardBooster.event_id == event_id),
+        db.query(Card.id).filter(Card.face_id.in_(faces)),
+        db.query(CardListing.id).filter(CardListing.face_id.in_(faces)),
+        db.query(SouvenirWithdrawalRequest.id).filter(SouvenirWithdrawalRequest.face_id.in_(faces)),
+        db.query(SouvenirDeck.id).filter(SouvenirDeck.event_id == event_id, SouvenirDeck.status == "locked"),
+    )
+    return any(q.first() is not None for q in checks)
+
+
+def _trophies_awarded(db: Session, event_id: int) -> bool:
+    """A revealed trophy with a winner: XP and a showcase entry its winners
+    keep. Undoing the reveal (audited) is how an admin takes one back."""
+    return (
+        db.query(EventTrophy.id)
+        .join(EventTrophyWinner, EventTrophyWinner.event_trophy_id == EventTrophy.id)
+        .filter(EventTrophy.event_id == event_id, EventTrophy.status == "revealed")
+        .first()
+        is not None
+    )
+
+
+def _payments_recorded(db: Session, event_id: int) -> bool:
+    """Transfers or "paid" markers for this event: who already paid whom.
+    Deleting them with the event would leave its detached expenses owed again
+    in full the day they're filed under another event."""
+    return any(
+        q.first() is not None
+        for q in (
+            db.query(Transfer.id).filter(Transfer.event_id == event_id),
+            db.query(SettlementPayment.id).filter(SettlementPayment.event_id == event_id),
+        )
+    )
+
+
+def _clear_event_children(db: Session, event: LanEvent) -> list[str]:
+    """Detach or delete what points at the event, children before parents.
+    Bulk statements: they run now, in this order, before the ORM's flush.
+    Returns the chat's images to delete once committed (the last LAN only)."""
+    for model in _DETACHED:
+        db.query(model).filter(model.event_id == event.id).update(
+            {model.event_id: None}, synchronize_session=False
+        )
+    # The chat: since 1.6.0 one thread for the crew (router_chat.py), so its
+    # messages stay — handed to the LAN a new message would go to. Only with
+    # no other LAN left do they go: the reply links and the pins first (they
+    # point at messages), then poll votes (they point at poll choices), poll
+    # choices, mentions and reactions, then the messages and their images.
+    db.query(LanEvent).filter(LanEvent.id == event.id).update(
+        {LanEvent.pinned_message_id: None}, synchronize_session=False
+    )
+    heir = thread_event(db, exclude_id=event.id)
+    chat_images: list[str] = []
+    if heir is not None:
+        db.query(ChatMessage).filter(ChatMessage.event_id == event.id).update(
+            {ChatMessage.event_id: heir.id}, synchronize_session=False
+        )
+    else:
+        messages = select(ChatMessage.id).where(ChatMessage.event_id == event.id)
+        db.query(ChatMessage).filter(ChatMessage.event_id == event.id).update(
+            {ChatMessage.reply_to_id: None}, synchronize_session=False
+        )
+        db.query(AppSetting).filter(AppSetting.key == CHAT_PIN_KEY).update(
+            {AppSetting.value: None}, synchronize_session=False
+        )
+        for model in (ChatPollVote, ChatPollOption, ChatMessageMention, ChatMessageReaction):
+            db.query(model).filter(model.message_id.in_(messages)).delete(synchronize_session=False)
+        chat_images = [
+            url for (url,) in db.query(ChatMessage.image_url).filter(
+                ChatMessage.event_id == event.id, ChatMessage.image_url.isnot(None),
+            ).all()
+        ]
+        db.query(ChatMessage).filter(ChatMessage.event_id == event.id).delete(synchronize_session=False)
+    checklists = select(EventChecklist.id).where(EventChecklist.event_id == event.id)
+    db.query(EventChecklistField).filter(EventChecklistField.checklist_id.in_(checklists)).delete(
+        synchronize_session=False
+    )
+    for model in _DELETED:
+        db.query(model).filter(model.event_id == event.id).delete(synchronize_session=False)
+    return chat_images
 
 
 # ── RSVP ──────────────────────────────────────────────────────────────────────

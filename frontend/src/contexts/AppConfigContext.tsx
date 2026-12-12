@@ -1,5 +1,4 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
-import { DEFAULT_CHAT_RULES, type ChatWindowRules } from '../lib/eventDates'
 import { settingsApi } from '../lib/api'
 import { useAuth } from './AuthContext'
 
@@ -24,7 +23,6 @@ interface AppConfigContextType {
   minigamesEnabled: boolean
   gamesEnabled: boolean
   cravingChatEnabled: boolean
-  chatRules: ChatWindowRules
   trophiesEnabled: boolean
   lolStatsEnabled: boolean
   /** Game time detected by the desktop app (Games > Game time). */
@@ -35,6 +33,21 @@ interface AppConfigContextType {
   cardsEnabled: boolean
   /** Card trades (needs cards on) — backend card_trades.py. */
   cardsTradingEnabled: boolean
+  /** Avatar frames bought with spendable XP (needs XP on) — backend cosmetics.py. */
+  avatarFramesEnabled: boolean
+  /** Web Push to members' devices (backend router_push.py, lib/push.ts). */
+  pushEnabled: boolean
+  /** The crew's game servers on a LAN's page and the kiosk (backend router_servers.py). */
+  serversEnabled: boolean
+  /** The crew's merch showcase (backend router_merch.py). */
+  merchEnabled: boolean
+  /** The showcase has at least one item: the footer's link waits for it. */
+  merchHasItems: boolean
+  /** Duels: chess between two members, in the mini-games page (backend duels.py). */
+  duelsEnabled: boolean
+  /** At least one tracked game (backend tracked_games.py) is switched on —
+   *  Games > Game tracking. False while the server's registry is empty. */
+  trackingEnabled: boolean
   /** False until the first /public-config response lands. Route guards for opt-in
    *  features must wait for this: their flags start false, so deciding before the
    *  config arrives bounces a legitimate deep link straight back to the hub. */
@@ -62,7 +75,6 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   const [minigamesEnabled, setMinigamesEnabled] = useState(false)
   const [gamesEnabled, setGamesEnabled] = useState(false)
   const [cravingChatEnabled, setCravingChatEnabled] = useState(true)
-  const [chatRules, setChatRules] = useState<ChatWindowRules>(DEFAULT_CHAT_RULES)
   const [trophiesEnabled, setTrophiesEnabled] = useState(false)
   const [lolStatsEnabled, setLolStatsEnabled] = useState(false)
   const [gametimeEnabled, setGametimeEnabled] = useState(false)
@@ -70,6 +82,13 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   const [questsEnabled, setQuestsEnabled] = useState(false)
   const [cardsEnabled, setCardsEnabled] = useState(false)
   const [cardsTradingEnabled, setCardsTradingEnabled] = useState(false)
+  const [avatarFramesEnabled, setAvatarFramesEnabled] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [serversEnabled, setServersEnabled] = useState(false)
+  const [merchEnabled, setMerchEnabled] = useState(false)
+  const [merchHasItems, setMerchHasItems] = useState(false)
+  const [duelsEnabled, setDuelsEnabled] = useState(false)
+  const [trackingEnabled, setTrackingEnabled] = useState(false)
   const [configLoaded, setConfigLoaded] = useState(false)
 
   const refreshConfig = useCallback(async () => {
@@ -90,11 +109,6 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setMinigamesEnabled(data.minigames_enabled)
       setGamesEnabled(data.games_enabled)
       setCravingChatEnabled(data.craving_chat_enabled)
-      setChatRules({
-        daysBefore: data.craving_chat_open_days_before ?? DEFAULT_CHAT_RULES.daysBefore,
-        daysAfter: data.craving_chat_close_days_after ?? DEFAULT_CHAT_RULES.daysAfter,
-        alwaysOpen: !!data.craving_chat_always_open,
-      })
       setTrophiesEnabled(data.trophies_enabled)
       setLolStatsEnabled(data.lol_stats_enabled)
       setGametimeEnabled(!!data.gametime_enabled)
@@ -102,6 +116,13 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setQuestsEnabled(!!data.quests_enabled)
       setCardsEnabled(data.cards_enabled)
       setCardsTradingEnabled(!!data.cards_trading_enabled)
+      setAvatarFramesEnabled(!!data.avatar_frames_enabled)
+      setPushEnabled(!!data.push_enabled)
+      setServersEnabled(!!data.servers_enabled)
+      setMerchEnabled(!!data.merch_enabled)
+      setMerchHasItems(!!data.merch_has_items)
+      setDuelsEnabled(!!data.duels_enabled)
+      setTrackingEnabled(!!data.tracking_enabled)
     } catch {
       setCurrency(DEFAULT_CURRENCY)
       setTreasuryEnabled(true)
@@ -125,6 +146,12 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setQuestsEnabled(false)
       setCardsEnabled(false)
       setCardsTradingEnabled(false)
+      setPushEnabled(false)
+      setServersEnabled(false)
+      setMerchEnabled(false)
+      setMerchHasItems(false)
+      setDuelsEnabled(false)
+      setTrackingEnabled(false)
     } finally {
       // Set even on failure: a guard that waits forever is worse than one that
       // falls back to defaults and lets the user move.
@@ -139,7 +166,7 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   }, [user, refreshConfig])
 
   return (
-    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, chatRules, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, configLoaded, refreshConfig }}>
+    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, avatarFramesEnabled, pushEnabled, serversEnabled, merchEnabled, merchHasItems, duelsEnabled, trackingEnabled, configLoaded, refreshConfig }}>
       {children}
     </AppConfigContext.Provider>
   )

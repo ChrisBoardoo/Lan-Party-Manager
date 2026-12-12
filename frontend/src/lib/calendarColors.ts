@@ -46,6 +46,13 @@ export const CALENDAR_PALETTE: CalendarColorSwatch[] = RAW_PALETTE.map(({ key, h
 
 const PALETTE_BY_KEY = new Map(CALENDAR_PALETTE.map((s) => [s.key, s]))
 
+/** '#rrggbb' at the given opacity, for tints and hatching drawn in a block's
+ *  own colour (a proposed slot is the outline of its colour, not a fill). */
+export function hexToRgba(hex: string, alpha: number): string {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`
+}
+
 // djb2 — deterministic and stable across sessions/devices for the same input,
 // which is the point: two proposers naming the same game both land on it.
 function hashString(value: string): number {

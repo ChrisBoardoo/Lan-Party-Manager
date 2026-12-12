@@ -156,3 +156,79 @@ def test_two_marks_at_once_record_the_payment_once(client):
     finally:
         s.close()
     assert _line(client, bob, event_id, bob_id, founder_id)["paid"] is True
+
+
+def _logs(model, action):
+    s = database.SessionLocal()
+    try:
+        return [
+            {c: getattr(row, c) for c in ("user_id", "admin_id", "recipient_user_id", "description", "details")
+             if hasattr(row, c)}
+            for row in s.query(model).filter_by(action=action).order_by(model.id).all()
+        ]
+    finally:
+        s.close()
+
+
+def _mark(client, token, event_id, to_id, method="POST"):
+    return client.request(
+        method, "/api/expenses/settlements/mark",
+        json={"event_id": event_id, "to_user_id": to_id}, headers=auth_header(token),
+    )
+
+
+def test_payment_sent_tells_the_creditor_and_is_audited(client):
+    """"Payment sent" is the debtor's word alone: the creditor hears about it
+    (and can say the money never came), and the audit log keeps it."""
+    founder_id = make_user("founder", role="admin")
+    bob_id = make_user("bob")
+    event_id = _seed_event_with_debt(founder_id, bob_id)
+    assert _mark(client, login(client, "bob"), event_id, founder_id).status_code == 200
+
+    [told] = _logs(models.ActivityLog, "transfer_recorded")
+    assert told["user_id"] == bob_id and told["recipient_user_id"] == founder_id
+    assert told["description"] == "says they sent you 50.00 € (Summer LAN)"
+    [audit] = _logs(models.AuditLog, "settlement_recorded")
+    assert audit["admin_id"] == bob_id
+    assert audit["details"].startswith("payment sent: 50.00 € bob → founder (Summer LAN), dated ")
+
+
+def test_reversing_payment_sent_is_audited_and_told_like_deleting_the_transfer(client):
+    founder_id = make_user("founder", role="admin")
+    bob_id = make_user("bob")
+    event_id = _seed_event_with_debt(founder_id, bob_id)
+    bob = login(client, "bob")
+    assert _mark(client, bob, event_id, founder_id).status_code == 200
+    assert _mark(client, bob, event_id, founder_id, method="DELETE").status_code == 200
+
+    [audit] = _logs(models.AuditLog, "transfer_deleted")
+    assert audit["admin_id"] == bob_id
+    assert audit["details"].startswith("50.00 € bob → founder (Summer LAN), dated ")
+    [told] = _logs(models.ActivityLog, "transfer_deleted")
+    assert told["user_id"] == bob_id and told["recipient_user_id"] == founder_id
+    # Nothing left to reverse: no second trace.
+    assert _mark(client, bob, event_id, founder_id, method="DELETE").status_code == 200
+    assert len(_logs(models.AuditLog, "transfer_deleted")) == 1
+    assert len(_logs(models.ActivityLog, "transfer_deleted")) == 1
+
+
+def test_reversing_an_old_paid_flag_is_audited_and_told(client):
+    founder_id = make_user("founder", role="admin")
+    bob_id = make_user("bob")
+    event_id = _seed_event_with_debt(founder_id, bob_id)
+    s = database.SessionLocal()
+    try:
+        # A "paid" flag from before 1.3.4: no amount, no transfer.
+        s.add(models.SettlementPayment(event_id=event_id, from_user_id=bob_id, to_user_id=founder_id))
+        s.commit()
+    finally:
+        s.close()
+    bob = login(client, "bob")
+    assert _line(client, bob, event_id, bob_id, founder_id)["paid"] is True
+
+    assert _mark(client, bob, event_id, founder_id, method="DELETE").status_code == 200
+    assert _line(client, bob, event_id, bob_id, founder_id)["paid"] is False
+    [audit] = _logs(models.AuditLog, "settlement_reversed")
+    assert audit["admin_id"] == bob_id and audit["details"] == "paid flag reversed: bob → founder (Summer LAN)"
+    [told] = _logs(models.ActivityLog, "transfer_deleted")
+    assert told["recipient_user_id"] == founder_id

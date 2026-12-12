@@ -11,3 +11,11 @@ Pillow==13.0.0
 httpx==0.27.2
 slowapi==0.1.9
 APScheduler==3.10.4
+# Web Push (push.py): VAPID signing + RFC 8291 payload encryption, sent with httpx.
+# Not pywebpush: its 2.x pulls aiohttp and requests (11 more packages) and its
+# sync path follows redirects.
+cryptography==50.0.2
+py-vapid==1.9.6
+http-ece==1.2.1
+# Duels (duels.py): the rules of chess, server-side. Pure Python, no dependency.
+chess==1.11.2

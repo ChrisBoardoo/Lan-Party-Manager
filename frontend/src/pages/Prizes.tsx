@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { prizesApi, eventsApi } from '../lib/api'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
 import { LanEvent, Prize } from '../types'
 import Button from '../components/ui/Button'
@@ -29,6 +30,7 @@ function PrizeAdminCard({
 }) {
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(prize.title)
   const [description, setDescription] = useState(prize.description ?? '')
@@ -61,7 +63,7 @@ function PrizeAdminCard({
   }
 
   const remove = async () => {
-    if (!confirm(t('prizes.deleteConfirm'))) return
+    if (!(await confirm({ message: t('prizes.deleteConfirm'), destructive: true }))) return
     try {
       await prizesApi.delete(prize.id)
     } catch (e) {

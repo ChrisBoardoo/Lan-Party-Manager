@@ -107,6 +107,10 @@ const SparkLayer = forwardRef<SparkLayerHandle, { dustColor?: string }>(function
 
     let raf = 0
     const frame = () => {
+      if (document.hidden) {
+        raf = 0
+        return
+      }
       g.clearRect(0, 0, canvas.width, canvas.height)
       g.globalCompositeOperation = 'lighter'
       for (const d of dust) {
@@ -140,9 +144,18 @@ const SparkLayer = forwardRef<SparkLayerHandle, { dustColor?: string }>(function
       g.globalAlpha = 1
       raf = requestAnimationFrame(frame)
     }
-    raf = requestAnimationFrame(frame)
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (raf) { cancelAnimationFrame(raf); raf = 0 }
+      } else if (!raf) {
+        raf = requestAnimationFrame(frame)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    if (!document.hidden) raf = requestAnimationFrame(frame)
     return () => {
-      cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (raf) cancelAnimationFrame(raf)
       window.removeEventListener('resize', resize)
     }
   }, [dustColor])

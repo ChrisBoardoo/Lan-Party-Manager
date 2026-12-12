@@ -16,9 +16,10 @@
 //! same channel every LoL companion app uses. With the feature off, or the
 //! member's settings saying no, it doesn't touch the League client at all.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use notify_rust::Notification as OsNotification;
@@ -37,12 +38,20 @@ const IDLE_POLL: Duration = Duration::from_secs(15);
 const GATE_RECHECK: Duration = Duration::from_secs(10 * 60);
 /// A gate check that failed (server unreachable) is retried sooner.
 const GATE_RETRY: Duration = Duration::from_secs(60);
-/// A send that failed on a network/server error is retried once per loop
-/// turn, this many times, before being given up on.
-const MAX_SEND_ATTEMPTS: u32 = 60;
+/// A send that failed on a network or server error, or a 401/408/429, waits
+/// RETRY_FIRST, then twice as long each time up to RETRY_MAX, and is given up
+/// GIVE_UP_AFTER its first failure (K-3 of the 2026-10-20 review: it used to
+/// be dropped after 60 tries five seconds apart, so a Pi restarted for ten
+/// minutes lost the games).
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+const GIVE_UP_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 /// Games waiting for a retry. More than a LAN night's worth would mean the
 /// server has been down for hours — the oldest are dropped first.
 const MAX_PENDING: usize = 10;
+/// Game ids already sent (or queued) this session, so the end screen, read
+/// every 5 s, sends each game once. The oldest are forgotten first.
+const MAX_HANDLED: usize = 64;
 
 /// Riot's own index of installed games, which knows where League lives.
 const RIOT_CLIENT_INSTALLS: &str = r"C:\ProgramData\Riot Games\RiotClientInstalls.json";
@@ -225,34 +234,77 @@ fn capture_mode(gate: Option<ServerGate>, outside_lan_allowed: bool) -> (bool, &
 
 // ── Sending to LPM ───────────────────────────────────────────────────────
 
+#[derive(Debug, PartialEq)]
 enum SendOutcome {
     Stored,
-    /// A 4xx: retrying the same request can't change the answer.
+    /// The server read the game and said no (a 4xx other than those below):
+    /// the same request would get the same answer.
     Rejected,
-    /// Network error or 5xx: worth another try.
+    /// Network error, 5xx, or 401/408/429 — K-2: a 401 is a session that just
+    /// expired or a password change, and the retry goes out with the token of
+    /// the next login (the queue outlives it). It used to count as a refusal,
+    /// and the game was lost.
     Retry,
 }
 
-async fn send_game(http: &reqwest::Client, base: &str, token: &str, eog: &Value, session: Option<&Value>) -> SendOutcome {
+fn classify(status: u16) -> SendOutcome {
+    match status {
+        200..=299 => SendOutcome::Stored,
+        401 | 408 | 429 => SendOutcome::Retry,
+        400..=499 => SendOutcome::Rejected,
+        _ => SendOutcome::Retry,
+    }
+}
+
+async fn send_game(
+    app: &AppHandle,
+    http: &reqwest::Client,
+    base: &str,
+    token: &str,
+    eog: &Value,
+    session: Option<&Value>,
+) -> SendOutcome {
     let body = json!({ "eog": eog, "session": session });
     match http.post(format!("{base}/api/lol/matches")).bearer_auth(token).json(&body).send().await {
         Err(e) => {
-            eprintln!("[lpm] lol: send failed: {e}");
+            log::warn!("lol: send failed: {e}");
             SendOutcome::Retry
         }
         Ok(resp) => {
             let status = resp.status();
-            if status.is_success() {
-                SendOutcome::Stored
-            } else if status.is_client_error() {
-                let detail = resp.text().await.unwrap_or_default();
-                eprintln!("[lpm] lol: server refused the game ({status}): {detail}");
-                SendOutcome::Rejected
-            } else {
-                eprintln!("[lpm] lol: server error ({status}), will retry");
-                SendOutcome::Retry
+            let outcome = classify(status.as_u16());
+            match outcome {
+                SendOutcome::Stored => {}
+                SendOutcome::Rejected => {
+                    let detail: String = resp.text().await.unwrap_or_default().chars().take(300).collect();
+                    log::warn!("lol: server refused the game ({status}): {detail}");
+                    notify_refused_once(app, status.as_u16());
+                }
+                SendOutcome::Retry => log::warn!("lol: send got {status}, will retry"),
             }
+            outcome
         }
+    }
+}
+
+/// K-5: a refused game used to leave a trace nobody read. Once per app
+/// session, the member is told, and where to find the details.
+fn notify_refused_once(app: &AppHandle, status: u16) {
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app_id = app.config().identifier.clone();
+    let mut notification = OsNotification::new();
+    notification
+        .summary("LAN Party Manager")
+        .body(&format!(
+            "Une partie League of Legends a été refusée par le serveur (HTTP {status}). \
+             Le détail est dans le journal : Settings › Open logs folder."
+        ))
+        .app_id(&app_id);
+    if let Err(e) = notification.show() {
+        log::warn!("lol: notification failed: {e}");
     }
 }
 
@@ -264,38 +316,91 @@ fn notify_saved(app: &AppHandle) {
         .body("Partie League of Legends enregistrée dans les stats de la LAN")
         .app_id(&app_id);
     if let Err(e) = notification.show() {
-        eprintln!("[lpm] lol: notification failed: {e}");
+        log::warn!("lol: notification failed: {e}");
     }
 }
 
 struct Pending {
     game_id: String,
+    /// The server the game was played for: switching servers doesn't send
+    /// it to the new one (it waits, then is given up on).
+    base: String,
     eog: Value,
     session: Option<Value>,
+    /// Sends so far, all failed.
     attempts: u32,
+    first_failed: Instant,
+    next_at: Instant,
 }
 
-/// Games already sent (or refused), and sends waiting for a retry — kept for
+impl Pending {
+    fn new(game_id: String, base: String, eog: Value, session: Option<Value>) -> Self {
+        let now = Instant::now();
+        Self { game_id, base, eog, session, attempts: 1, first_failed: now, next_at: now + retry_delay(1) }
+    }
+}
+
+/// Waits before the next send of a game that has failed `attempts` times.
+fn retry_delay(attempts: u32) -> Duration {
+    RETRY_FIRST.saturating_mul(1 << attempts.saturating_sub(1).min(16)).min(RETRY_MAX)
+}
+
+/// Games already sent (or queued), and sends waiting for a retry — kept for
 /// the whole process, not per loop: a new login or token (every full reload
 /// of the embedded app) restarts `watch`, and neither a game still on its end
 /// screen nor a pending retry should be lost or sent twice because of it. A
-/// retry then goes out with the new token.
-fn handled_games() -> &'static Mutex<HashSet<String>> {
-    static HANDLED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    HANDLED.get_or_init(|| Mutex::new(HashSet::new()))
-}
+/// retry then goes out with the new token. Both bounded.
+static HANDLED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+static PENDING: Mutex<VecDeque<Pending>> = Mutex::new(VecDeque::new());
 
-fn pending_sends() -> &'static Mutex<VecDeque<Pending>> {
-    static PENDING: OnceLock<Mutex<VecDeque<Pending>>> = OnceLock::new();
-    PENDING.get_or_init(|| Mutex::new(VecDeque::new()))
+/// False if the game was already handled this session.
+fn mark_handled(game_id: &str) -> bool {
+    let mut handled = HANDLED.lock().unwrap();
+    if handled.iter().any(|id| id == game_id) {
+        return false;
+    }
+    if handled.len() >= MAX_HANDLED {
+        handled.pop_front();
+    }
+    handled.push_back(game_id.to_string());
+    true
 }
 
 fn queue_retry(p: Pending) {
-    let mut pending = pending_sends().lock().unwrap();
+    let mut pending = PENDING.lock().unwrap();
     if pending.len() >= MAX_PENDING {
-        pending.pop_front();
+        if let Some(dropped) = pending.pop_front() {
+            log::warn!("lol: retry queue full, dropping game {}", dropped.game_id);
+        }
     }
     pending.push_back(p);
+}
+
+/// The retries that are due for this server, taken out of the shared queue.
+/// Those past GIVE_UP_AFTER are dropped, whatever their server.
+fn take_due(base: &str, now: Instant) -> Vec<Pending> {
+    let mut pending = PENDING.lock().unwrap();
+    let mut due = Vec::new();
+    let mut i = 0;
+    while i < pending.len() {
+        if now.duration_since(pending[i].first_failed) >= GIVE_UP_AFTER {
+            if let Some(p) = pending.remove(i) {
+                log::warn!("lol: giving up on game {} after {} sends", p.game_id, p.attempts);
+            }
+        } else if pending[i].base == base && pending[i].next_at <= now {
+            due.extend(pending.remove(i));
+        } else {
+            i += 1;
+        }
+    }
+    due
+}
+
+/// What becomes of a send that failed: queued again with a longer wait.
+fn requeue(mut p: Pending) {
+    p.attempts += 1;
+    p.next_at = Instant::now() + retry_delay(p.attempts);
+    queue_retry(p);
 }
 
 /// Sleeps in 1 s steps so a logout/token change stops the loop promptly.
@@ -348,7 +453,7 @@ pub async fn watch(
 
         if !capture_enabled_locally(&app) {
             if lcu.take().is_some() {
-                eprintln!("[lpm] lol: capture turned off in settings");
+                log::info!("lol: capture turned off in settings");
             }
             last_mode = None; // so ticking it again traces the state afresh
             phase = None;
@@ -371,29 +476,21 @@ pub async fn watch(
         // right away, without waiting for the next server check.
         let (active, why) = capture_mode(gate, capture_outside_lan_locally(&app));
         if last_mode != Some(why) {
-            eprintln!("[lpm] lol: capture {why}");
+            log::info!("lol: capture {why}");
             last_mode = Some(why);
         }
 
         // Retries first — they still go out after a LAN ends (the server
         // answers "already have it" or refuses; either way it's settled).
         // Taken out of the shared queue, never awaited while it's locked.
-        let due_retries: Vec<Pending> = pending_sends().lock().unwrap().drain(..).collect();
-        for mut p in due_retries {
-            match send_game(&http, &base, &token, &p.eog, p.session.as_ref()).await {
+        for p in take_due(&base, Instant::now()) {
+            match send_game(&app, &http, &base, &token, &p.eog, p.session.as_ref()).await {
                 SendOutcome::Stored => {
-                    eprintln!("[lpm] lol: game {} sent (retry {})", p.game_id, p.attempts);
+                    log::info!("lol: game {} sent (send {})", p.game_id, p.attempts + 1);
                     notify_saved(&app);
                 }
                 SendOutcome::Rejected => {}
-                SendOutcome::Retry => {
-                    p.attempts += 1;
-                    if p.attempts < MAX_SEND_ATTEMPTS {
-                        queue_retry(p);
-                    } else {
-                        eprintln!("[lpm] lol: giving up on game {}", p.game_id);
-                    }
-                }
+                SendOutcome::Retry => requeue(p),
             }
         }
 
@@ -407,13 +504,13 @@ pub async fn watch(
             if lcu.is_none() {
                 lcu = find_client();
                 if let Some(found) = &lcu {
-                    eprintln!("[lpm] lol: League client found (port {})", found.port);
+                    log::info!("lol: League client found (port {})", found.port);
                 }
             }
             if let Some(client) = lcu.clone() {
                 match lcu_get(&lcu_http, &client, "/lol-gameflow/v1/gameflow-phase").await {
                     LcuReply::Gone => {
-                        eprintln!("[lpm] lol: League client closed");
+                        log::info!("lol: League client closed");
                         lcu = None;
                         phase = None;
                         session = None;
@@ -422,7 +519,7 @@ pub async fn watch(
                     LcuReply::Json(v) => {
                         let now = v.as_str().unwrap_or_default().to_string();
                         if phase.as_deref() != Some(now.as_str()) {
-                            eprintln!("[lpm] lol: phase {} -> {now}", phase.as_deref().unwrap_or("-"));
+                            log::info!("lol: phase {} -> {now}", phase.as_deref().unwrap_or("-"));
                             if !IN_GAME_PHASES.contains(&now.as_str()) {
                                 session = None;
                             }
@@ -440,17 +537,16 @@ pub async fn watch(
                                 if let Some(id) = game_id(&eog) {
                                     // `insert` is false for a game already sent (or refused) —
                                     // the end screen stays up for a while, polled every 5 s.
-                                    let first_time = handled_games().lock().unwrap().insert(id.clone());
-                                    if first_time {
+                                    if mark_handled(&id) {
                                         let game_session = session.clone().filter(|s| session_belongs_to(s, &id));
-                                        match send_game(&http, &base, &token, &eog, game_session.as_ref()).await {
+                                        match send_game(&app, &http, &base, &token, &eog, game_session.as_ref()).await {
                                             SendOutcome::Stored => {
-                                                eprintln!("[lpm] lol: game {id} sent");
+                                                log::info!("lol: game {id} sent");
                                                 notify_saved(&app);
                                             }
                                             SendOutcome::Rejected => {}
                                             SendOutcome::Retry => {
-                                                queue_retry(Pending { game_id: id, eog, session: game_session, attempts: 1 });
+                                                queue_retry(Pending::new(id, base.clone(), eog, game_session));
                                             }
                                         }
                                     }
@@ -472,6 +568,53 @@ pub async fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_expired_session_or_a_busy_server_is_retried_not_refused() {
+        // K-2: a 401 lost the game; it waits for the next login now.
+        for status in [401, 408, 429, 500, 502, 503] {
+            assert_eq!(classify(status), SendOutcome::Retry, "{status}");
+        }
+        for status in [400, 403, 404, 409, 422] {
+            assert_eq!(classify(status), SendOutcome::Rejected, "{status}");
+        }
+        assert_eq!(classify(200), SendOutcome::Stored);
+        assert_eq!(classify(201), SendOutcome::Stored);
+    }
+
+    #[test]
+    fn retries_back_off_up_to_five_minutes() {
+        // K-3: 5 s, 10 s, 20 s … then every 5 min, for 24 h.
+        assert_eq!(retry_delay(1), Duration::from_secs(5));
+        assert_eq!(retry_delay(2), Duration::from_secs(10));
+        assert_eq!(retry_delay(3), Duration::from_secs(20));
+        assert_eq!(retry_delay(7), Duration::from_secs(5 * 60));
+        assert_eq!(retry_delay(10_000), Duration::from_secs(5 * 60));
+        let sends_in_a_day = (GIVE_UP_AFTER.as_secs() / RETRY_MAX.as_secs()) as usize;
+        assert!(sends_in_a_day > 250, "a ten-minute restart of the Pi must not lose a game");
+    }
+
+    #[test]
+    fn a_retry_only_goes_to_the_server_it_was_played_for() {
+        let mut p = Pending::new("test-switch".into(), "https://old.example".into(), json!({}), None);
+        let now = Instant::now();
+        p.next_at = now;
+        queue_retry(p);
+        // After "Switch server": due, but not handed to the new one.
+        assert!(take_due("https://new.example", now).is_empty());
+        let due = take_due("https://old.example", now);
+        assert_eq!(due.iter().map(|p| p.game_id.as_str()).collect::<Vec<_>>(), ["test-switch"]);
+    }
+
+    #[test]
+    fn a_game_is_handled_once_and_the_list_stays_bounded() {
+        assert!(mark_handled("test-game-a"));
+        assert!(!mark_handled("test-game-a"));
+        for i in 0..MAX_HANDLED + 5 {
+            mark_handled(&format!("test-game-{i}"));
+        }
+        assert!(HANDLED.lock().unwrap().len() <= MAX_HANDLED);
+    }
 
     #[test]
     fn reads_the_lockfile() {

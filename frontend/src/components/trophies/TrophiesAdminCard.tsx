@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Archive, ArchiveRestore, ImagePlus, Pencil, Plus, Trash2, X, Check } from 'lucide-react'
 import { trophiesApi } from '../../lib/api'
 import { useToast } from '../../contexts/ToastContext'
+import { useConfirm } from '../../contexts/ConfirmContext'
 import type { Trophy } from '../../types'
 import Button from '../ui/Button'
 import TrophyIcon from './TrophyIcon'
@@ -87,6 +88,7 @@ function TrophyForm({
 function TrophyRow({ trophy, onChange }: { trophy: Trophy; onChange: () => void }) {
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [editing, setEditing] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const archived = !!trophy.archived_at
@@ -157,7 +159,11 @@ function TrophyRow({ trophy, onChange }: { trophy: Trophy; onChange: () => void 
         </button>
         {trophy.awarded_count === 0 && (
           <button
-            onClick={() => confirm(t('trophies.deleteConfirm', { name: trophy.name })) && act(() => trophiesApi.remove(trophy.id))}
+            onClick={async () => {
+              if (await confirm({ message: t('trophies.deleteConfirm', { name: trophy.name }), destructive: true })) {
+                void act(() => trophiesApi.remove(trophy.id))
+              }
+            }}
             title={t('common.delete')}
             className="text-muted-foreground hover:text-red-400"
           >

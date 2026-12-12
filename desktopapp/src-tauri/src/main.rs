@@ -5,7 +5,10 @@
 
 mod gametime;
 mod lol;
+mod tracking;
+mod wows;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -60,9 +63,16 @@ fn open_external(url: String) -> Result<(), String> {
     open::that(&url).map_err(|e| e.to_string())
 }
 
+///
+/// Answers the server's address **after redirects** (None = unreachable), K-4
+/// of the 2026-10-20 review: a member typing `http://lan.crew…` behind a proxy
+/// that answers 301 → `https://` used to have the typed URL stored, the iframe
+/// then landed on the https origin, and every `postMessage` from it was
+/// dropped as coming from the wrong origin — no token, no notifications, no
+/// capture, dead Discord/Steam buttons, and no message anywhere.
 #[tauri::command]
-async fn check_server(url: String) -> Result<bool, String> {
-    let probe_url = format!("{}/api/auth/invite-required", url.trim_end_matches('/'));
+async fn check_server(url: String) -> Result<Option<String>, String> {
+    let probe_url = format!("{}{PROBE_PATH}", url.trim_end_matches('/'));
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -71,9 +81,39 @@ async fn check_server(url: String) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
 
     match client.get(&probe_url).send().await {
-        Ok(response) => Ok(response.status().is_success()),
-        Err(_) => Ok(false),
+        Ok(response) if response.status().is_success() => {
+            let base = server_base(response.url());
+            log::info!("check_server: {url} answers as {base}");
+            Ok(Some(base))
+        }
+        Ok(response) => {
+            log::warn!("check_server: {probe_url} -> {}", response.status());
+            Ok(None)
+        }
+        Err(e) => {
+            log::warn!("check_server: {probe_url} unreachable: {e}");
+            Ok(None)
+        }
     }
+}
+
+const PROBE_PATH: &str = "/api/auth/invite-required";
+
+/// The server's base URL from the probe's final URL: the origin, plus the
+/// path LPM is served under when it isn't the root (the probe path stripped).
+/// A redirect elsewhere entirely keeps the origin only.
+fn server_base(final_url: &reqwest::Url) -> String {
+    let prefix = final_url.path().strip_suffix(PROBE_PATH).unwrap_or("");
+    format!("{}{}", final_url.origin().ascii_serialization(), prefix.trim_end_matches('/'))
+}
+
+/// Where the log file lives (K-5): a member opens it from the shell's settings
+/// and sends it along with a bug report.
+#[tauri::command]
+fn open_log_dir(app: AppHandle) -> Result<(), String> {
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    open::that(&dir).map_err(|e| e.to_string())
 }
 
 // ── Tray icon, minimize-to-tray, unseen-activity indicator (M2) ──────────
@@ -99,6 +139,7 @@ fn show_and_focus(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+    let _ = app.emit("lpm-window-shown", ());
     reset_unseen(app);
 }
 
@@ -155,6 +196,7 @@ fn setup_tray_and_window(app: &tauri::App) -> tauri::Result<()> {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = hide_target.hide();
+            let _ = hide_target.app_handle().emit("lpm-window-hidden", ());
         }
         WindowEvent::Focused(true) => {
             reset_unseen(hide_target.app_handle());
@@ -217,6 +259,7 @@ fn setup_tray_and_window(app: &tauri::App) -> tauri::Result<()> {
 
     if launch_minimized(&app.handle().clone()) {
         let _ = window.hide();
+        let _ = app.emit("lpm-window-hidden", ());
     }
 
     Ok(())
@@ -230,12 +273,12 @@ fn setup_tray_and_window(app: &tauri::App) -> tauri::Result<()> {
 // ui/src/main.js and frontend/src/lib/desktopBridge.ts for the two ends of
 // that bridge, and desktopplan_windows.md's M1 notes for why.
 //
-// `generation` is a poor-man's cancellation token: every call to
-// `set_auth_token`/`clear_auth_token` bumps it, and the currently-running
-// poll loop (if any) checks it after every sleep tick and exits the moment
-// it no longer matches the generation it was spawned with. This avoids
-// pulling in a cancellation-token crate for what's otherwise a single
-// background loop.
+// `generation` is a poor-man's cancellation token: `clear_auth_token` and
+// every `set_auth_token` that brings a new session bump it, and the
+// currently-running poll loop (if any) checks it after every sleep tick and
+// exits the moment it no longer matches the generation it was spawned with.
+// This avoids pulling in a cancellation-token crate for what's otherwise a
+// single background loop.
 struct PollState {
     generation: Arc<Mutex<u64>>,
     // The current session's JWT, mirrored here from `set_auth_token` so
@@ -245,7 +288,25 @@ struct PollState {
     // direct Tauri IPC access (see the module-level doc comment), so this is
     // the only place in the desktop app that ever sees the token outside of
     // `poll_activity`'s own copy.
-    auth_token: Arc<Mutex<Option<String>>>,
+    //
+    // With the server it belongs to: together they say what the running
+    // loops were started for (see `same_session`). Locked before
+    // `generation`, never the other way round.
+    session: Arc<Mutex<Option<Session>>>,
+}
+
+/// A login as the loops see it: this token, on this server.
+struct Session {
+    token: String,
+    base_url: String,
+}
+
+/// Whether the loops already run for exactly this token on this server:
+/// restarting them re-baselines the notification poll, and whatever was
+/// posted in the meantime (up to POLL_INTERVAL) never gets its toast. A full
+/// page load sends a refreshed token, a different one, and still restarts.
+fn same_session(running: Option<&Session>, token: &str, base_url: &str) -> bool {
+    running.is_some_and(|s| s.token == token && s.base_url == base_url)
 }
 
 #[derive(Deserialize)]
@@ -318,15 +379,23 @@ const POLL_INTERVAL: Duration = Duration::from_secs(30);
 /// doc comment for why Discord's completion also lands here rather than
 /// calling this directly).
 ///
-/// Also starts the League of Legends capture loop (lol.rs) and the game time
-/// loop (gametime.rs) under the same generation, so a logout or token change
-/// stops them all together.
+/// Also starts the League of Legends capture loop (lol.rs), the game time
+/// loop (gametime.rs) and the World of Warships capture loop (wows.rs, through
+/// tracking.rs) under the same generation, so a logout or token change stops
+/// them all together.
 fn start_polling(app: tauri::AppHandle, token: String, base_url: String, generation: Arc<Mutex<u64>>) {
     let my_generation = {
         let mut g = generation.lock().unwrap();
         *g += 1;
         *g
     };
+    tauri::async_runtime::spawn(wows::watch(
+        app.clone(),
+        token.clone(),
+        base_url.clone(),
+        my_generation,
+        generation.clone(),
+    ));
     tauri::async_runtime::spawn(gametime::watch(
         app.clone(),
         token.clone(),
@@ -351,20 +420,29 @@ async fn set_auth_token(
     app: tauri::AppHandle,
     state: tauri::State<'_, PollState>,
 ) -> Result<(), String> {
-    eprintln!("[lpm] set_auth_token: base_url={base_url} token_len={}", token.len());
-    *state.auth_token.lock().unwrap() = Some(token.clone());
+    // Held until the loops are started, so two calls can't both decide.
+    let mut session = state.session.lock().unwrap();
+    if same_session(session.as_ref(), &token, &base_url) {
+        log::info!("set_auth_token: same token and server, loops kept");
+        return Ok(());
+    }
+    log::info!("set_auth_token: base_url={base_url} token_len={}", token.len());
+    *session = Some(Session { token: token.clone(), base_url: base_url.clone() });
     start_polling(app, token, base_url, state.generation.clone());
     Ok(())
 }
 
 #[tauri::command]
 fn clear_auth_token(state: tauri::State<'_, PollState>) {
+    // Forgotten first: the same token sent again after a logout or a server
+    // switch must start the loops again, not count as already running.
+    let mut session = state.session.lock().unwrap();
+    *session = None;
     // Bumping the generation is enough — the running loop (if any) sees the
     // mismatch on its next tick and exits. Nothing else to tear down.
     let mut g = state.generation.lock().unwrap();
     *g += 1;
-    *state.auth_token.lock().unwrap() = None;
-    eprintln!("[lpm] clear_auth_token (generation now {g})");
+    log::info!("clear_auth_token (generation now {g})");
 }
 
 // ── Start-on-boot (M2) ────────────────────────────────────────────────────
@@ -446,11 +524,11 @@ async fn start_oauth_auth(
     // "authorize" which is anonymous. This Rust-side request needs the
     // session JWT as a Bearer token for that reason — without it, the link
     // endpoint 401s and the click silently does nothing (no error surfaces
-    // past this function's own `eprintln!`/the JS `.catch()` in
+    // past this function's own log line/the JS `.catch()` in
     // ui/src/main.js), which looks identical to a dead button. Checked before
     // binding the loopback listener below since there's no OAuth flow to
     // receive a callback for if this is going to fail anyway.
-    let auth_token = state.auth_token.lock().unwrap().clone();
+    let auth_token = state.session.lock().unwrap().as_ref().map(|s| s.token.clone());
     if endpoint == "link" && auth_token.is_none() {
         return Err("Not signed in".into());
     }
@@ -459,7 +537,7 @@ async fn start_oauth_auth(
         .await
         .map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    eprintln!("[lpm] start_oauth_auth: provider={provider} kind={kind} loopback port={port}");
+    log::info!("start_oauth_auth: provider={provider} kind={kind} loopback port={port}");
 
     // A fresh secret per attempt: the server signs it into the OAuth state and
     // hands it back on the callback — see wait_for_oauth_callback.
@@ -467,6 +545,10 @@ async fn start_oauth_auth(
     let mut query: Vec<(&str, String)> = vec![
         ("desktop_port", port.to_string()),
         ("desktop_nonce", nonce.clone()),
+        // A sign-in comes back with a one-time code, not the session token
+        // (K-1): the browser keeps this redirect in its history. A server
+        // older than 1.6.0 ignores the parameter and still sends the token.
+        ("desktop_exchange", "true".to_string()),
     ];
     if let Some(code) = &invite_code {
         query.push(("code", code.clone()));
@@ -488,7 +570,7 @@ async fn start_oauth_auth(
     let resp = req.send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         let status = resp.status();
-        eprintln!("[lpm] start_oauth_auth: {authorize_endpoint} -> {status}");
+        log::info!("start_oauth_auth: {authorize_endpoint} -> {status}");
         return Err(format!("{provider} authorize request failed ({status})"));
     }
 
@@ -499,23 +581,36 @@ async fn start_oauth_auth(
     let body: AuthorizeResponse = resp.json().await.map_err(|e| e.to_string())?;
 
     if !is_expected_authorize_url(&provider, &body.authorize_url) {
-        eprintln!("[lpm] start_oauth_auth: refusing unexpected {provider} authorize URL");
+        log::warn!("start_oauth_auth: refusing unexpected {provider} authorize URL");
         return Err(format!("{provider} returned an unexpected sign-in URL"));
     }
 
-    eprintln!("[lpm] start_oauth_auth: opening system browser");
+    log::info!("start_oauth_auth: opening system browser");
     open::that(&body.authorize_url).map_err(|e| e.to_string())?;
 
     tauri::async_runtime::spawn(async move {
-        match tokio::time::timeout(Duration::from_secs(300), wait_for_oauth_callback(listener, nonce)).await {
-            Ok(Ok(Some(target))) => {
-                eprintln!("[lpm] start_oauth_auth: got callback, forwarding to shell");
+        let wait = wait_for_oauth_callback(listener, nonce.clone());
+        match tokio::time::timeout(Duration::from_secs(300), wait).await {
+            Ok(Ok(Callback { target: Some(target), code })) => {
+                let target = match code {
+                    None => target,
+                    Some(code) => match exchange_sign_in_code(&client, &base_url, &code, &nonce).await {
+                        Ok(token) => format!("{target}#token={token}"),
+                        Err(e) => {
+                            log::warn!("start_oauth_auth: sign-in code exchange failed: {e}");
+                            "/login?discord=error".to_string()
+                        }
+                    },
+                };
+                log::info!("start_oauth_auth: got callback, forwarding to shell");
                 show_and_focus(&app);
                 let _ = app.emit("oauth-auth-complete", target);
             }
-            Ok(Ok(None)) => eprintln!("[lpm] start_oauth_auth: callback had no target in its query string"),
-            Ok(Err(e)) => eprintln!("[lpm] start_oauth_auth: loopback error: {e}"),
-            Err(_) => eprintln!("[lpm] start_oauth_auth: timed out waiting for the browser sign-in"),
+            Ok(Ok(Callback { target: None, .. })) => {
+                log::warn!("start_oauth_auth: callback had no target in its query string")
+            }
+            Ok(Err(e)) => log::warn!("start_oauth_auth: loopback error: {e}"),
+            Err(_) => log::warn!("start_oauth_auth: timed out waiting for the browser sign-in"),
         }
     });
 
@@ -568,7 +663,7 @@ fn new_nonce() -> Result<String, String> {
 async fn wait_for_oauth_callback(
     listener: tokio::net::TcpListener,
     nonce: String,
-) -> std::io::Result<Option<String>> {
+) -> std::io::Result<Callback> {
     use tokio::io::AsyncReadExt;
 
     loop {
@@ -578,11 +673,10 @@ async fn wait_for_oauth_callback(
             Ok(Ok(n)) => n,
             _ => continue,
         };
-        let (target, got_nonce) = parse_callback_request(&String::from_utf8_lossy(&buf[..n]));
+        let (callback, got_nonce) = parse_callback_request(&String::from_utf8_lossy(&buf[..n]));
 
         if !got_nonce.as_deref().is_some_and(|got| nonce_matches(got, &nonce)) {
-            eprintln!(
-                "[lpm] start_oauth_auth: ignored a loopback request without this attempt's nonce{}",
+            log::warn!("start_oauth_auth: ignored a loopback request without this attempt's nonce{}",
                 if got_nonce.is_none() { " (none at all — server older than 1.3.2?)" } else { "" }
             );
             respond_html(
@@ -600,13 +694,22 @@ async fn wait_for_oauth_callback(
             "Signed in \u{2014} you can close this tab and return to LAN Party Manager.",
         )
         .await;
-        return Ok(target);
+        return Ok(callback);
     }
 }
 
-/// `(target, nonce)` off the request line of a loopback callback
-/// (`GET /callback?target=...&nonce=... HTTP/1.1`), percent-decoded.
-fn parse_callback_request(request: &str) -> (Option<String>, Option<String>) {
+/// What a loopback callback carries besides its nonce: where to send the main
+/// iframe, and — for a sign-in from a 1.6.0+ server — the one-time code that
+/// stands for the session token (see `exchange_sign_in_code`).
+#[derive(Debug, Default, PartialEq)]
+struct Callback {
+    target: Option<String>,
+    code: Option<String>,
+}
+
+/// `(callback, nonce)` off the request line of a loopback callback
+/// (`GET /callback?target=...&nonce=...[&code=...] HTTP/1.1`), percent-decoded.
+fn parse_callback_request(request: &str) -> (Callback, Option<String>) {
     let query = request
         .lines()
         .next()
@@ -620,7 +723,47 @@ fn parse_callback_request(request: &str) -> (Option<String>, Option<String>) {
             .find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='))
             .map(urlencoding_decode)
     };
-    (param("target"), param("nonce"))
+    (Callback { target: param("target"), code: param("code") }, param("nonce"))
+}
+
+/// Trades the sign-in code for the session token (K-1 of the 2026-10-20
+/// review), with this attempt's nonce: `POST /api/auth/desktop/exchange`. The
+/// token never travels through the browser, and isn't logged here either.
+async fn exchange_sign_in_code(
+    client: &reqwest::Client,
+    base_url: &str,
+    code: &str,
+    nonce: &str,
+) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Exchanged {
+        token: String,
+    }
+    let url = format!("{}/api/auth/desktop/exchange", base_url.trim_end_matches('/'));
+    let resp = client
+        .post(&url)
+        .json(&serde_json::json!({ "code": code, "nonce": nonce }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("{url} -> {}", resp.status()));
+    }
+    let body: Exchanged = resp.json().await.map_err(|e| e.to_string())?;
+    if !is_plausible_jwt(&body.token) {
+        return Err("the server answered something that isn't a session token".into());
+    }
+    Ok(body.token)
+}
+
+/// Three non-empty base64url parts: anything else isn't pasted into the
+/// iframe's URL fragment.
+fn is_plausible_jwt(token: &str) -> bool {
+    let parts: Vec<&str> = token.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
 }
 
 /// Compares every byte whatever the first mismatch, so response timing
@@ -683,6 +826,10 @@ fn urlencoding_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Toasts whose thread is waiting for a click (see show_activity_notification).
+static WAITING_TOASTS: AtomicUsize = AtomicUsize::new(0);
+const MAX_WAITING_TOASTS: usize = 8;
+
 fn still_current(generation: &Mutex<u64>, my_generation: u64) -> bool {
     *generation.lock().unwrap() == my_generation
 }
@@ -718,6 +865,16 @@ fn show_activity_notification(app: &AppHandle, item: &ActivityItem) {
     match notification.show() {
         Ok(handle) => {
             bump_unseen(app);
+            // `wait_for_response` only returns on a click or a dismissal: a
+            // toast hidden by Do Not Disturb or Focus Assist (in game, so most
+            // of a LAN) keeps its thread until the app closes. Past
+            // MAX_WAITING_TOASTS the toast still shows, it just can't be
+            // clicked through to its page.
+            if WAITING_TOASTS.fetch_add(1, Ordering::SeqCst) >= MAX_WAITING_TOASTS {
+                WAITING_TOASTS.fetch_sub(1, Ordering::SeqCst);
+                log::info!("notification shown without click-through: {MAX_WAITING_TOASTS} toasts already waiting");
+                return;
+            }
             let click_app = app.clone();
             let payload = DeepLinkPayload {
                 entity_type: item.entity_type.clone(),
@@ -730,10 +887,18 @@ fn show_activity_notification(app: &AppHandle, item: &ActivityItem) {
                         let _ = click_app.emit("lpm-notification-clicked", payload);
                     }
                 });
+                WAITING_TOASTS.fetch_sub(1, Ordering::SeqCst);
             });
         }
-        Err(e) => eprintln!("[lpm] notification show failed: {e}"),
+        Err(e) => log::warn!("notification show failed: {e}"),
     }
+}
+
+/// Whether a poll's answer gets its log line: the first one, any change, and
+/// every error. A healthy server answers the same thing every POLL_INTERVAL,
+/// and that line alone filled the log file in about a week.
+fn poll_worth_logging(previous: Option<reqwest::StatusCode>, status: reqwest::StatusCode) -> bool {
+    !status.is_success() || previous != Some(status)
 }
 
 async fn poll_activity(
@@ -765,6 +930,8 @@ async fn poll_activity(
     // the current newest id as a baseline and fires no notifications, so
     // logging in doesn't dump every pre-existing activity item as "new."
     let mut last_seen_id: Option<i64> = None;
+    // None after a failed request too, so the recovery gets its line.
+    let mut last_status: Option<reqwest::StatusCode> = None;
 
     loop {
         if !still_current(&generation, my_generation) {
@@ -774,7 +941,10 @@ async fn poll_activity(
         match client.get(&activity_url).bearer_auth(&token).send().await {
             Ok(resp) => {
                 let status = resp.status();
-                eprintln!("[lpm] poll {activity_url} -> {status}");
+                if poll_worth_logging(last_status, status) {
+                    log::info!("poll {activity_url} -> {status}");
+                }
+                last_status = Some(status);
                 if status.is_success() {
                     match resp.json::<Vec<ActivityItem>>().await {
                         Ok(items) => {
@@ -789,25 +959,31 @@ async fn poll_activity(
                                     let mut new_items: Vec<&ActivityItem> =
                                         items.iter().filter(|i| i.id > last).collect();
                                     new_items.reverse(); // oldest-of-the-new-batch first
-                                    eprintln!("[lpm] {} new activity item(s)", new_items.len());
+                                    // Not "0 new" every 30 s: same reason as the poll line.
+                                    if !new_items.is_empty() {
+                                        log::info!("{} new activity item(s)", new_items.len());
+                                    }
                                     for item in new_items {
                                         if !category_enabled(&app, &item.action) {
                                             continue;
                                         }
-                                        eprintln!("[lpm] notifying: {} ({})", item.description, item.action);
+                                        log::info!("notifying: {} ({})", item.description, item.action);
                                         show_activity_notification(&app, item);
                                     }
                                 } else {
-                                    eprintln!("[lpm] baseline set at id={}", newest.id);
+                                    log::info!("baseline set at id={}", newest.id);
                                 }
                                 last_seen_id = Some(newest.id);
                             }
                         }
-                        Err(e) => eprintln!("[lpm] poll: bad JSON: {e}"),
+                        Err(e) => log::warn!("poll: bad JSON: {e}"),
                     }
                 }
             }
-            Err(e) => eprintln!("[lpm] poll: request failed: {e}"),
+            Err(e) => {
+                last_status = None;
+                log::warn!("poll: request failed: {e}");
+            }
         }
         // A network error, a 401 (revoked token), or a decode failure just
         // means this cycle contributes nothing — try again next tick rather
@@ -825,6 +1001,15 @@ async fn poll_activity(
     }
 }
 
+/// The log file's size cap: a LAN weekend of tracing is well under it.
+const LOG_MAX_BYTES: u128 = 2 * 1024 * 1024;
+/// Full log files kept next to the one being written, the oldest deleted
+/// first: the folder never holds more than (LOG_KEPT_FILES + 1) × LOG_MAX_BYTES.
+const LOG_KEPT_FILES: usize = 3;
+// Checked at build time: KeepSome(0) underflows inside the plugin at the
+// first rotation, and the folder is meant to stay small.
+const _: () = assert!(LOG_KEPT_FILES >= 1 && (LOG_KEPT_FILES as u128 + 1) * LOG_MAX_BYTES <= 8 * 1024 * 1024);
+
 fn main() {
     tauri::Builder::default()
         // Must be the first plugin registered (Tauri's own recommendation,
@@ -839,17 +1024,40 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_and_focus(app);
         }))
+        // K-5: a file in the app's log folder (%LOCALAPPDATA%\<identifier>\logs),
+        // opened from the shell's settings. This app's own lines at info, the
+        // libraries' at warn. Bounded: lpm.log up to LOG_MAX_BYTES, then it is
+        // set aside under a dated name and LOG_KEPT_FILES of those are kept.
+        // Never a token in it: nothing logs one.
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                    file_name: Some("lpm".into()),
+                }))
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout))
+                .level(log::LevelFilter::Warn)
+                .level_for("lpm_desktop", log::LevelFilter::Info)
+                .max_file_size(LOG_MAX_BYTES)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(LOG_KEPT_FILES))
+                .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                .build(),
+        )
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(PollState {
             generation: Arc::new(Mutex::new(0)),
-            auth_token: Arc::new(Mutex::new(None)),
+            session: Arc::new(Mutex::new(None)),
         })
-        .setup(|app| Ok(setup_tray_and_window(app)?))
+        .setup(|app| {
+            log::info!("LPM Desktop {} starting", app.package_info().version);
+            Ok(setup_tray_and_window(app)?)
+        })
         .invoke_handler(tauri::generate_handler![
             check_server,
+            open_log_dir,
             set_auth_token,
             clear_auth_token,
             start_oauth_auth,
@@ -903,21 +1111,71 @@ mod tests {
 
     #[test]
     fn reads_target_and_nonce_off_the_callback() {
-        let (target, nonce) = parse_callback_request(
+        let (cb, nonce) = parse_callback_request(
             "GET /callback?target=%2Fauth%2Fdiscord%2Fcomplete%23token%3Dabc&nonce=f00d HTTP/1.1\r\nHost: x\r\n\r\n",
         );
-        assert_eq!(target.as_deref(), Some("/auth/discord/complete#token=abc"));
+        assert_eq!(cb.target.as_deref(), Some("/auth/discord/complete#token=abc"));
+        assert_eq!(cb.code, None);
+        assert_eq!(nonce.as_deref(), Some("f00d"));
+
+        // A 1.6.0+ server: a one-time code instead of the token (K-1).
+        let (cb, nonce) = parse_callback_request(
+            "GET /callback?target=%2Fauth%2Fdiscord%2Fcomplete&nonce=f00d&code=Ab-_9 HTTP/1.1\r\n",
+        );
+        assert_eq!(cb.target.as_deref(), Some("/auth/discord/complete"));
+        assert_eq!(cb.code.as_deref(), Some("Ab-_9"));
         assert_eq!(nonce.as_deref(), Some("f00d"));
 
         // An older server sends no nonce at all.
-        let (target, nonce) = parse_callback_request("GET /callback?target=%2Fprofile HTTP/1.1\r\n");
-        assert_eq!(target.as_deref(), Some("/profile"));
+        let (cb, nonce) = parse_callback_request("GET /callback?target=%2Fprofile HTTP/1.1\r\n");
+        assert_eq!(cb.target.as_deref(), Some("/profile"));
         assert_eq!(nonce, None);
 
         // A lookalike parameter name isn't the real one.
-        let (target, nonce) = parse_callback_request("GET /callback?targetx=%2Fa&noncex=1 HTTP/1.1\r\n");
-        assert_eq!((target, nonce), (None, None));
-        assert_eq!(parse_callback_request(""), (None, None));
+        let (cb, nonce) = parse_callback_request("GET /callback?targetx=%2Fa&noncex=1&codex=2 HTTP/1.1\r\n");
+        assert_eq!((cb, nonce), (Callback::default(), None));
+        assert_eq!(parse_callback_request(""), (Callback::default(), None));
+    }
+
+    #[test]
+    fn only_a_jwt_shaped_token_is_kept() {
+        assert!(is_plausible_jwt("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln-_"));
+        for bad in ["", "a.b", "a.b.c.d", "a..c", "a.b.c#x", "a.b.c&nonce=1", "a.b.c d", "a.b.%23"] {
+            assert!(!is_plausible_jwt(bad), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_server_address_is_the_one_after_redirects() {
+        let base = |u: &str| server_base(&reqwest::Url::parse(u).unwrap());
+        // http:// typed, the proxy answered 301 → https://: the https origin is kept (K-4).
+        assert_eq!(base("https://lan.example/api/auth/invite-required"), "https://lan.example");
+        assert_eq!(base("https://lan.example:8443/api/auth/invite-required"), "https://lan.example:8443");
+        // LPM served under a path.
+        assert_eq!(base("https://example.org/lpm/api/auth/invite-required"), "https://example.org/lpm");
+        // Redirected somewhere else entirely: the origin only.
+        assert_eq!(base("https://example.org/login?next=x"), "https://example.org");
+    }
+
+    #[test]
+    fn the_loops_are_kept_only_for_the_same_token_on_the_same_server() {
+        let running = Session { token: "tok-a".into(), base_url: "https://lan.example".into() };
+        assert!(same_session(Some(&running), "tok-a", "https://lan.example"));
+        // A new login, another server, or nothing running (first login, or after a logout).
+        assert!(!same_session(Some(&running), "tok-b", "https://lan.example"));
+        assert!(!same_session(Some(&running), "tok-a", "https://other.example"));
+        assert!(!same_session(None, "tok-a", "https://lan.example"));
+    }
+
+    #[test]
+    fn a_poll_is_logged_when_its_answer_changes_and_on_every_error() {
+        use reqwest::StatusCode as S;
+        // The first poll, or the one after a failed request.
+        assert!(poll_worth_logging(None, S::OK));
+        assert!(!poll_worth_logging(Some(S::OK), S::OK));
+        assert!(poll_worth_logging(Some(S::OK), S::UNAUTHORIZED));
+        assert!(poll_worth_logging(Some(S::UNAUTHORIZED), S::UNAUTHORIZED));
+        assert!(poll_worth_logging(Some(S::BAD_GATEWAY), S::OK));
     }
 
     #[test]
@@ -963,8 +1221,8 @@ mod tests {
 
             // The real one still gets through afterwards.
             assert!(hit(port, "/callback?target=%2Fprofile%3Fsteam%3Dlinked&nonce=good").await.starts_with("HTTP/1.1 200"));
-            let target = waiting.await.unwrap().unwrap();
-            assert_eq!(target.as_deref(), Some("/profile?steam=linked"));
+            let callback = waiting.await.unwrap().unwrap();
+            assert_eq!(callback.target.as_deref(), Some("/profile?steam=linked"));
         });
     }
 }

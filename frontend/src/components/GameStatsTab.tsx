@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { tournamentsApi, eventsApi } from '../lib/api'
+import { apiErrorMessage } from '../lib/apiError'
+import { useToast } from '../contexts/ToastContext'
 import type {
   GameStatsDetail, GameStatsSummary, LanEvent, TournamentGame, UnlinkedTournament,
 } from '../types'
@@ -158,6 +160,7 @@ export default function GameStatsTab() {
 // catalog when the column was added. Until attached they're left out of stats.
 function UnlinkedTournaments({ onLinked }: { onLinked: () => void }) {
   const { t } = useTranslation()
+  const { push } = useToast()
   const [rows, setRows] = useState<UnlinkedTournament[]>([])
   const [catalog, setCatalog] = useState<TournamentGame[]>([])
   const [busy, setBusy] = useState<number | null>(null)
@@ -177,6 +180,8 @@ function UnlinkedTournaments({ onLinked }: { onLinked: () => void }) {
       await tournamentsApi.update(tid, { game_id: gameId })
       await load()
       onLinked()
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setBusy(null)
     }

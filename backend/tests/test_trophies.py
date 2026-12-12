@@ -368,8 +368,34 @@ def test_kiosk_carries_revealed_trophies(client, crew):
     assert [w["username"] for w in kt["winners"]] == ["bob"]
 
 
-def test_deleting_the_event_removes_its_editions(client, crew):
+def test_a_revealed_edition_stays_until_its_reveal_is_undone(client, crew):
+    # What was won stays won: removing a revealed edition used to take bob's
+    # trophy and its XP away in one click.
+    _, e = _awarded(client, crew)
+    resp = client.delete(f"/api/trophies/editions/{e['id']}", headers=_h(crew, "founder"))
+    assert resp.status_code == 409 and "undo the reveal" in resp.json()["detail"]
+    assert len(client.get(f"/api/trophies/users/{crew['ids']['bob']}", headers=_h(crew, "alice")).json()) == 1
+
+    _status(client, crew, e["id"], "draft").raise_for_status()  # the audited way back
+    assert client.delete(f"/api/trophies/editions/{e['id']}", headers=_h(crew, "founder")).status_code == 200
+    assert client.get(f"/api/trophies/users/{crew['ids']['bob']}", headers=_h(crew, "alice")).json() == []
+
+
+def test_an_event_with_a_revealed_trophy_is_not_deleted(client, crew):
     _awarded(client, crew)
+    resp = client.delete(f"/api/events/{crew['event_id']}", headers=_h(crew, "founder"))
+    assert resp.status_code == 409 and "Undo their reveal" in resp.json()["detail"]
+    s = database.SessionLocal()
+    try:
+        assert s.get(models.LanEvent, crew["event_id"]) is not None
+        assert s.query(models.EventTrophyWinner).count() == 1
+    finally:
+        s.close()
+
+
+def test_deleting_the_event_removes_its_editions(client, crew):
+    _, e = _awarded(client, crew)
+    _status(client, crew, e["id"], "draft").raise_for_status()  # its winner kept, no longer revealed
     client.delete(f"/api/events/{crew['event_id']}", headers=_h(crew, "founder")).raise_for_status()
     s = database.SessionLocal()
     try:

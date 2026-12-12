@@ -1,5 +1,6 @@
 """League of Legends stats — /api/lol, plus its hooks elsewhere (the Riot
 ID back-fill in PUT /users/{id}, Arena's per-game overview, event deletion)."""
+from contextlib import contextmanager
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import database
 import models
 import router_lol
 from conftest import register, login, auth_header, make_user
+from limiter import limiter
 from lol_payloads import capture, player
 
 
@@ -408,3 +410,28 @@ def test_every_sender_is_recorded_even_when_the_game_is_already_kept(client, cre
         assert s.query(models.LolMatchSubmitter).filter_by(match_id=mid).count() == 0
     finally:
         s.close()
+
+
+# ── Rate limit ───────────────────────────────────────────────────────────────
+
+@contextmanager
+def _rate_limited():
+    """The limiter is off for the suite (conftest); on here, from empty buckets."""
+    limiter.reset()
+    limiter.enabled = True
+    try:
+        yield
+    finally:
+        limiter.enabled = False
+        limiter.reset()
+
+
+def test_captures_are_limited_per_member_not_per_ip(client, crew):
+    """Every test request comes from the same client address, like a LAN
+    behind one public IP: one member over the limit leaves the others alone."""
+    with _rate_limited():
+        for _ in range(30):
+            assert _post(client, crew.tokens["cross"], _custom_5v5()).status_code in (200, 201)
+        assert _post(client, crew.tokens["cross"], _custom_5v5()).status_code == 429
+        r = _post(client, crew.tokens["bob"], _custom_5v5())
+        assert r.status_code == 200 and r.json()["created"] is False

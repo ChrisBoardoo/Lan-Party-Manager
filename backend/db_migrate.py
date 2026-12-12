@@ -91,3 +91,23 @@ def run_migrations() -> None:
 
     command.upgrade(cfg, "head")
     logger.info("Database is up to date (head).")
+    report_orphans()
+
+
+def report_orphans() -> None:
+    """Foreign keys are enforced since 1.6.0 (database.py), but SQLite doesn't
+    check rows that already exist: an instance that deleted events before
+    then may hold rows pointing at nothing (Q-3 of the 2026-10-20 review).
+    Said once at startup, per table, so an admin knows; nothing is changed.
+    A full scan, cheap at a LAN crew's size (a few MB)."""
+    try:
+        with engine.connect() as conn:
+            counts: dict[tuple[str, str], int] = {}
+            for child, _rowid, parent, _fk in conn.exec_driver_sql("PRAGMA foreign_key_check"):
+                counts[(child, parent)] = counts.get((child, parent), 0) + 1
+    except Exception:
+        logger.exception("Foreign key check failed")
+        return
+    if counts:
+        detail = ", ".join(f"{child} -> {parent}: {n}" for (child, parent), n in sorted(counts.items()))
+        logger.warning("Rows pointing at deleted rows (left by a version before 1.6.0): %s", detail)

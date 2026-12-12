@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { mediaApi, eventsApi } from '../lib/api'
@@ -6,10 +6,12 @@ import { useLoad } from '../hooks/useLoad'
 import LoadError from '../components/ui/LoadError'
 import { apiErrorMessage } from '../lib/apiError'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { MediaItem, LanEvent } from '../types'
-import { Upload, X, Trash2, Play, ImageIcon, Video, Loader2, Filter, CheckSquare, Square } from 'lucide-react'
+import { Trash2, Play, ImageIcon, Video, Filter, CheckSquare, Square } from 'lucide-react'
 import Button from '../components/ui/Button'
 import Lightbox, { formatBytes } from '../components/ui/Lightbox'
+import MediaUploadZone from '../components/MediaUploadZone'
 
 // ── Media Card ────────────────────────────────────────────────────────────────
 
@@ -35,55 +37,57 @@ function MediaCard({
 
   return (
     <div
-      className={`group relative border overflow-hidden cursor-pointer aspect-square transition-all ${
+      className={`group relative border overflow-hidden aspect-square transition-all ${
         selected ? 'border-accent' : 'border-border bg-card'
       }`}
     >
-      {item.file_type === 'image' ? (
-        <img
-          src={item.thumbnail_url ?? item.url}
-          alt={item.original_name}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-          onClick={bulkMode ? onToggleSelect : onClick}
-        />
-      ) : thumb ? (
-        <img
-          src={thumb}
-          alt={item.original_name}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-          onClick={bulkMode ? onToggleSelect : onClick}
-        />
-      ) : (
-        <div className="w-full h-full bg-muted flex items-center justify-center" onClick={bulkMode ? onToggleSelect : onClick}>
-          <Video size={32} strokeWidth={1} className="text-muted-foreground" />
-        </div>
-      )}
-
-      {item.file_type === 'video' && !bulkMode && (
-        <div className="absolute inset-0 flex items-center justify-center" onClick={onClick}>
-          <div className="w-12 h-12 border border-foreground/40 flex items-center justify-center bg-background/60 group-hover:border-accent group-hover:text-accent transition-colors duration-150">
-            <Play size={18} strokeWidth={1.5} className="ml-0.5" />
+      <button
+        type="button"
+        onClick={bulkMode ? onToggleSelect : onClick}
+        aria-label={item.caption || item.original_name}
+        className="block w-full h-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        {item.file_type === 'image' ? (
+          <img
+            src={item.thumbnail_url ?? item.url}
+            alt={item.original_name}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          />
+        ) : thumb ? (
+          <img
+            src={thumb}
+            alt={item.original_name}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          />
+        ) : (
+          <div className="w-full h-full bg-muted flex items-center justify-center">
+            <Video size={32} strokeWidth={1} className="text-muted-foreground" />
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Bulk select overlay */}
-      {bulkMode && (
-        <div
-          className="absolute inset-0 flex items-center justify-center bg-background/40"
-          onClick={onToggleSelect}
-        >
-          {selected ? (
-            <CheckSquare size={28} className="text-accent" />
-          ) : (
-            <Square size={28} className="text-foreground/60" />
-          )}
-        </div>
-      )}
+        {item.file_type === 'video' && !bulkMode && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="w-12 h-12 border border-foreground/40 flex items-center justify-center bg-background/60 group-hover:border-accent group-hover:text-accent transition-colors duration-150">
+              <Play size={18} strokeWidth={1.5} className="ml-0.5" />
+            </div>
+          </div>
+        )}
+
+        {/* Bulk select overlay */}
+        {bulkMode && (
+          <div className="absolute inset-0 flex items-center justify-center bg-background/40 pointer-events-none">
+            {selected ? (
+              <CheckSquare size={28} className="text-accent" />
+            ) : (
+              <Square size={28} className="text-foreground/60" />
+            )}
+          </div>
+        )}
+      </button>
 
       {/* Hover info overlay — pointer-events-none so it never swallows the
           click that should open the lightbox (it holds no interactive elements). */}
@@ -114,52 +118,15 @@ function MediaCard({
       {/* Delete button */}
       {canDelete && !bulkMode && (
         <button
+          type="button"
           onClick={(e) => { e.stopPropagation(); onDelete() }}
-          className="absolute top-2 right-2 p-1.5 bg-background/80 border border-border text-muted-foreground hover:text-red-400 hover:border-red-400 opacity-0 group-hover:opacity-100 transition-all duration-150"
+          className="absolute top-2 right-2 p-2 bg-background/80 border border-border text-muted-foreground hover:text-red-400 hover:border-red-400 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-all duration-150"
           title={t('common.delete')}
+          aria-label={t('common.delete')}
         >
-          <Trash2 size={12} strokeWidth={1.5} />
+          <Trash2 size={14} strokeWidth={1.5} />
         </button>
       )}
-    </div>
-  )
-}
-
-// ── Upload zone ───────────────────────────────────────────────────────────────
-
-const ACCEPTED = 'image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,video/x-msvideo'
-const MAX_BYTES = 100 * 1024 * 1024
-
-function UploadButton({ onUploaded, selectedEventId }: { onUploaded: () => void; selectedEventId?: number }) {
-  const { t } = useTranslation()
-  const fileRef = useRef<HTMLInputElement>(null)
-  const [uploading, setUploading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    if (file.size > MAX_BYTES) { setError(t('media.fileTooLarge')); return }
-    setError(null)
-    setUploading(true)
-    try {
-      await mediaApi.upload(file, undefined, selectedEventId)
-      onUploaded()
-    } catch (err) {
-      setError(apiErrorMessage(err, t))
-    } finally {
-      setUploading(false)
-      if (fileRef.current) fileRef.current.value = ''
-    }
-  }
-
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <Button onClick={() => fileRef.current?.click()} disabled={uploading}>
-        {uploading ? <><Loader2 size={14} className="animate-spin" /> {t('media.uploading')}</> : <><Upload size={14} /> {t('media.upload')}</>}
-      </Button>
-      {error && <p className="font-mono-label text-red-400 text-[10px]">{error}</p>}
-      <input ref={fileRef} type="file" accept={ACCEPTED} className="hidden" onChange={handleFile} />
     </div>
   )
 }
@@ -170,6 +137,7 @@ export default function Media() {
   const { user, isAdmin } = useAuth()
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [items, setItems] = useState<MediaItem[]>([])
   const [events, setEvents] = useState<LanEvent[]>([])
   const [viewer, setViewer] = useState<{ items: MediaItem[]; index: number } | null>(null)
@@ -198,7 +166,7 @@ export default function Media() {
   }
 
   const handleDelete = async (item: MediaItem) => {
-    if (!confirm(t('media.deleteConfirm', { name: item.original_name }))) return
+    if (!(await confirm({ message: t('media.deleteConfirm', { name: item.original_name }), destructive: true }))) return
     try {
       await mediaApi.delete(item.id)
     } catch (e) {
@@ -206,12 +174,18 @@ export default function Media() {
       return
     }
     setItems((prev) => prev.filter((i) => i.id !== item.id))
+    setViewer((v) => {
+      if (!v) return null
+      const remaining = v.items.filter((i) => i.id !== item.id)
+      if (remaining.length === 0) return null
+      return { items: remaining, index: Math.min(v.index, remaining.length - 1) }
+    })
     push(t('media.mediaDeleted'))
   }
 
   const handleBulkDelete = async () => {
     if (selected.size === 0) return
-    if (!confirm(t('media.deleteSelectedConfirm', { count: selected.size }))) return
+    if (!(await confirm({ message: t('media.deleteSelectedConfirm', { count: selected.size }), destructive: true }))) return
     setBulkDeleting(true)
     try {
       await mediaApi.bulkDelete([...selected])
@@ -254,9 +228,9 @@ export default function Media() {
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
-          <UploadButton onUploaded={load} selectedEventId={filterEventId} />
           {isAdmin && items.length > 0 && (
             <button
+              type="button"
               onClick={() => { setBulkMode((b) => !b); setSelected(new Set()) }}
               className={`font-mono-label text-xs flex items-center gap-1 transition-colors ${
                 bulkMode ? 'text-accent' : 'text-muted-foreground hover:text-foreground'
@@ -267,6 +241,8 @@ export default function Media() {
           )}
         </div>
       </div>
+
+      <MediaUploadZone selectedEventId={filterEventId} onUploaded={load} />
 
       {/* Toolbar */}
       <div className="flex items-center gap-3 mb-8 flex-wrap">
@@ -369,6 +345,8 @@ export default function Media() {
           index={viewer.index}
           onClose={() => setViewer(null)}
           onItemUpdated={handleItemUpdated}
+          onDelete={handleDelete}
+          canDelete={(item) => isAdmin || item.uploaded_by === user?.id}
           events={events}
         />
       )}

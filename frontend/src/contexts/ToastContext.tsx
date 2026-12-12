@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { CheckCircle2, XCircle, Info, X } from 'lucide-react'
 
 type ToastVariant = 'success' | 'error' | 'info'
@@ -28,6 +29,7 @@ const AUTO_DISMISS_MS = 5000
 // the need here is small: a stacked, auto-dismissing notice matching the
 // existing dark/mono-label/one-accent design system.
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
   const [toasts, setToasts] = useState<Toast[]>([])
   const nextId = useRef(0)
 
@@ -45,7 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={{ push }}>
       {children}
       <div
-        className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 w-[min(360px,calc(100vw-2rem))]"
+        className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] sm:bottom-4 right-4 z-[100] flex flex-col gap-2 w-[min(360px,calc(100vw-2rem))]"
         aria-live="polite"
       >
         {toasts.map((toast) => (
@@ -59,8 +61,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => dismiss(toast.id)}
-              className="text-muted-foreground hover:text-foreground flex-shrink-0"
-              aria-label="Dismiss"
+              className="p-1.5 -m-1 text-muted-foreground hover:text-foreground flex-shrink-0"
+              aria-label={t('common.dismiss')}
             >
               <X size={14} />
             </button>

@@ -2,8 +2,8 @@
 
 Never tested until 1.4.1 (Q-12 of the 2026-10-20 review). Pinned here: the
 archive holds a consistent database snapshot (the rows still in the -wal file
-included — Q-4) and the uploads tree, it's written atomically, and only
-KEEP_COUNT archives are kept.
+included — Q-4) and the uploads tree, without the cloud copy's remote and
+password, it's written atomically, and only KEEP_COUNT archives are kept.
 """
 import io
 import os
@@ -62,6 +62,81 @@ def test_the_nightly_archive_holds_a_consistent_snapshot_and_the_uploads(tmp_pat
         keeper.close()
 
 
+PASSWORD = "correct horse battery staple"
+
+
+def _cloud_settings(conn):
+    """app_settings as cloud_backup leaves them, plus an earlier remote in the
+    page's free space: written by an SQLite without secure_delete (Debian's
+    has it on, not every build), then rewritten longer, as a token refresh
+    can. Clearing the current values alone leaves that one where it lies (the
+    free space next to it isn't touched): only rebuilding the copy drops it."""
+    conn.execute("PRAGMA secure_delete = OFF")
+    conn.execute(
+        "CREATE TABLE app_settings(id INTEGER PRIMARY KEY, key VARCHAR UNIQUE NOT NULL, value TEXT, updated_at DATETIME)"
+    )
+    conn.executemany("INSERT INTO app_settings(key, value) VALUES (?, ?)", [
+        ("cloud_backup_remote", "[lpm]\ntype = drive\nscope = drive.file\ntoken = OLD-REFRESH-TOKEN" + "." * 300),
+        ("site_name", "LAN"),
+        ("cloud_backup_password", PASSWORD),
+        ("cloud_backup_enabled", "true"),
+        ("cloud_backup_path", "Backups/LPM"),
+    ])
+    conn.commit()
+    conn.execute(
+        "UPDATE app_settings SET value = ? WHERE key = 'cloud_backup_remote'",
+        ("[lpm]\ntype = drive\nscope = drive.file\ntoken = NEW-REFRESH-TOKEN" + "." * 400,),
+    )
+    conn.commit()
+
+
+def test_the_nightly_archive_leaves_the_cloud_copy_secrets_behind(tmp_path, monkeypatch):
+    keeper, backups = _env(tmp_path, monkeypatch)
+    _cloud_settings(keeper)
+    backup_scheduler.run_scheduled_backup()
+    (name,) = _archives(backups)
+    assert not [f for f in os.listdir(backups) if f.startswith("lanparty_snapshot_")]
+    with tarfile.open(os.path.join(backups, name), mode="r:gz") as tar:
+        raw = tar.extractfile("lanparty.db").read()
+    for secret in (b"OLD-REFRESH-TOKEN", b"NEW-REFRESH-TOKEN", PASSWORD.encode()):
+        assert secret not in raw  # not even in the file's free space
+
+    restored = tmp_path / "restored.db"
+    restored.write_bytes(raw)
+    conn = sqlite3.connect(str(restored))
+    try:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert dict(conn.execute("SELECT key, value FROM app_settings")) == {
+            "cloud_backup_remote": None,
+            "site_name": "LAN",
+            "cloud_backup_password": None,
+            "cloud_backup_enabled": "false",
+            "cloud_backup_path": "Backups/LPM",
+        }
+        assert conn.execute("SELECT count(*) FROM rows").fetchone()[0] == 300  # the rest as it was
+    finally:
+        conn.close()
+    live = dict(keeper.execute("SELECT key, value FROM app_settings"))
+    assert live["cloud_backup_password"] == PASSWORD and live["cloud_backup_enabled"] == "true"
+    assert "NEW-REFRESH-TOKEN" in live["cloud_backup_remote"]
+    keeper.close()
+
+
+def test_a_copy_that_cannot_be_cleared_is_not_archived(tmp_path, monkeypatch, caplog):
+    keeper, backups = _env(tmp_path, monkeypatch)
+    _cloud_settings(keeper)
+    # Stands in for whatever stops the UPDATE on the copy (a full disk…).
+    keeper.execute(
+        "CREATE TRIGGER app_settings_frozen BEFORE UPDATE ON app_settings BEGIN SELECT RAISE(ABORT, 'frozen'); END"
+    )
+    keeper.commit()
+    backup_scheduler.run_scheduled_backup()
+    assert _archives(backups) == []
+    assert not [f for f in os.listdir(backups) if f.startswith("lanparty_snapshot_")]
+    assert any("Scheduled backup failed" in r.message for r in caplog.records)
+    keeper.close()
+
+
 def test_only_keep_count_archives_survive(tmp_path, monkeypatch):
     keeper, backups = _env(tmp_path, monkeypatch, keep=2)
     backups.mkdir(parents=True)
@@ -84,3 +159,45 @@ def test_a_failure_is_logged_not_raised(tmp_path, monkeypatch, caplog):
     backup_scheduler.run_scheduled_backup()  # must not raise
     assert any("Scheduled backup failed" in r.message for r in caplog.records)
     keeper.close()
+
+
+def test_a_failed_archive_leaves_no_half_written_file(tmp_path, monkeypatch):
+    """A .tmp is as big as an archive and nothing prunes it: on a full disk it
+    would make every next night fail too."""
+    keeper, backups = _env(tmp_path, monkeypatch)
+
+    def no_room(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(backup_scheduler, "_snapshot_db", no_room)
+    backup_scheduler.run_scheduled_backup()
+    assert os.listdir(backups) == []
+    keeper.close()
+
+
+def test_a_run_clears_what_a_killed_one_left(tmp_path, monkeypatch):
+    keeper, backups = _env(tmp_path, monkeypatch)
+    backups.mkdir()
+    (backups / "lanparty_backup_20260101_030000.tar.gz.tmp").write_bytes(b"half")
+    (backups / "notes.txt").write_text("not ours")
+    backup_scheduler.run_scheduled_backup()
+    assert sorted(f for f in os.listdir(backups) if not f.endswith(".tar.gz")) == ["notes.txt"]
+    assert len(_archives(backups)) == 1
+    keeper.close()
+
+
+def test_a_late_job_still_runs():
+    """APScheduler skips a job more than a second late unless told otherwise:
+    the 03:00 archive and the 10:00 reminders must survive a busy Pi."""
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from apscheduler.triggers.cron import CronTrigger
+
+    import main
+
+    scheduler = BackgroundScheduler(job_defaults=main.SCHEDULER_JOB_DEFAULTS)
+    scheduler.start(paused=True)
+    try:
+        job = scheduler.add_job(lambda: None, CronTrigger(hour=3, minute=0))
+        assert job.misfire_grace_time == 3600 and job.coalesce is True
+    finally:
+        scheduler.shutdown(wait=False)

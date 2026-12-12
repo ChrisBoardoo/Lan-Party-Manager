@@ -109,8 +109,15 @@ def _lan(crew, start_in_days, length=4):
     return eid
 
 
-def _block(crew, event_id):
+def _block(crew, event_id, placed=True):
+    """A proposal up for a vote: on a slot of the LAN's first evening (one
+    without a time, from before 1.6.0, can't be answered)."""
+    start = None
+    if placed:
+        lan = _db(lambda s: s.get(models.LanEvent, event_id))
+        start = datetime.combine(lan.start_date, datetime.min.time()) + timedelta(hours=20)
     (bid,) = _add(models.ScheduleBlock(event_id=event_id, game="CS2", status="proposed",
+                                       proposed_start=start, proposed_end=start and start + timedelta(hours=2),
                                        created_by=crew["ids"]["founder"]))
     return bid
 
@@ -186,6 +193,19 @@ def test_last_months_objectives_come_back_only_to_fill_up(client, crew, monkeypa
     assert body["objectives"][0]["event_title"] == "LAN #3" and body["required"] == 2
 
 
+def test_planning_vote_needs_a_proposal_placed_on_the_calendar(client, crew, monkeypatch):
+    monkeypatch.setattr(quests, "_rng", _InOrder())
+    _set(client, crew["tok"]["founder"], "planning_enabled", "true")
+    lan = _lan(crew, 10)
+    _contract({"code": "rsvp_next", "target": 1, "event_id": lan}, month=_last_month(), required=1)
+    today = _today()
+    _block(crew, lan, placed=False)  # a game name without a time: nothing to answer yet
+    assert _db(lambda s: quests._offer_planning_vote(s, today)) is None
+    _block(crew, lan)
+    assert _db(lambda s: quests._offer_planning_vote(s, today)) == {}
+    assert [o["code"] for o in _current(client, crew, "alice")["objectives"]] == ["planning_vote"]
+
+
 def test_the_next_lans_rsvp_is_asked_once(client, crew, monkeypatch):
     monkeypatch.setattr(quests, "_rng", _InOrder())
     lan = _lan(crew, 10)
@@ -193,15 +213,14 @@ def test_the_next_lans_rsvp_is_asked_once(client, crew, monkeypatch):
     assert _current(client, crew, "alice")["objectives"] == []
 
 
-def test_chat_is_asked_only_with_a_room_open_long_enough(client, crew, monkeypatch):
+def test_chat_is_asked_once_the_crew_has_a_lan(client, crew, monkeypatch):
     monkeypatch.setattr(quests, "_rng", _InOrder())
     # Drawn on the 1st: the offer counts the month's remaining days, and a
     # month's last four leave fewer than TARGETS["chat_days"].
     first = _today().replace(day=1)
     monkeypatch.setattr(quests, "local_today", lambda db: first)
     _set(client, crew["tok"]["founder"], "craving_chat_enabled", "true")
-    _set(client, crew["tok"]["founder"], "craving_chat_always_open", "true")
-    _lan(crew, 10)  # always open: its room is open from now on
+    _lan(crew, 10)  # the thread is open all year once a LAN exists (1.6.0)
     assert "chat_days" in [o["code"] for o in _current(client, crew, "alice")["objectives"]]
 
 
@@ -361,3 +380,101 @@ def test_no_announcement_while_off(client, crew, monkeypatch):
     _set(client, crew["tok"]["founder"], "quests_enabled", "false")
     quests.announce_monthly_contract()
     assert sent == [] and _db(lambda s: s.query(models.MonthlyContract).count()) == 0
+
+
+# ── Closed months: frozen (1.6.0, roadmap 1.6 C) ──────────────────────────────
+
+def _view(month, uid):
+    return _db(lambda s: quests.contract_view(s, s.get(models.MonthlyContract, month), uid))
+
+
+def test_a_closed_month_is_frozen_and_never_computed_again(client, crew):
+    """Last month's outcome is stored once it's over. A fact deleted since, or
+    one that turns up in its window after the fact (a Riot ID linked later
+    does that to LoL games), no longer moves it — nor the XP spent since."""
+    import xp
+
+    alice, bob = crew["ids"]["alice"], crew["ids"]["bob"]
+    start = _start()
+    _contract({"code": "minigame", "target": 2}, month=_last_month(), required=1)
+    a1, a2, _ = _add(_score(alice, start - timedelta(days=3)), _score(alice, start - timedelta(days=2)),
+                     _score(bob, start - timedelta(days=2)))
+    assert quests.freeze_closed_months() == 1
+    assert quests.freeze_closed_months() == 0  # once
+
+    _db(lambda s: (s.query(models.MiniGameScore).filter(models.MiniGameScore.id.in_([a1, a2]))
+                   .delete(synchronize_session=False), s.commit()))
+    _add(_score(bob, start - timedelta(days=1)))  # bob's second run, in last month's window
+    xp.invalidate_ledger()
+
+    assert _quest_xp(alice) == (1, QUEST_XP) and _quest_xp(bob) == (0, 0)
+    assert (_view(_last_month(), alice)["done"], _view(_last_month(), alice)["objectives"][0]["progress"]) == (True, 2)
+    assert (_view(_last_month(), bob)["done"], _view(_last_month(), bob)["objectives"][0]["progress"]) == (False, 1)
+
+
+def test_a_rule_changed_later_doesnt_touch_a_frozen_month(client, crew, monkeypatch):
+    """What 1.4.1's sender rule did to October, before this: a closed month
+    keeps the outcome it had under the rules of its time."""
+    import xp
+
+    alice = crew["ids"]["alice"]
+    _contract({"code": "minigame", "target": 1}, month=_last_month(), required=1)
+    _add(_score(alice, _start() - timedelta(days=1)))
+    quests.freeze_closed_months()
+    monkeypatch.setitem(quests.CATALOGUE, "minigame", (quests._offer_minigame, lambda db, window, o: {}))
+    xp.invalidate_ledger()
+    assert _quest_xp(alice) == (1, QUEST_XP)
+
+
+def test_the_month_under_way_is_never_frozen(client, crew):
+    alice = crew["ids"]["alice"]
+    _contract({"code": "minigame", "target": 1}, required=1)
+    _add(_score(alice, _start() + timedelta(hours=1)))
+    assert quests.freeze_closed_months() == 0
+    assert _db(lambda s: s.get(models.MonthlyContract, _month()).results) is None
+    assert _quest_xp(alice) == (1, QUEST_XP)  # met as soon as it's met, as before
+
+
+# ── Mini-game: a minimum score, drawn with the contract (D-4) ─────────────────
+
+def _run(uid, score, at, game="neon-survivor"):
+    return models.MiniGameScore(user_id=uid, game=game, mode="solo", score=score, created_at=at)
+
+
+def test_a_minigame_run_counts_from_the_minimum_drawn_with_the_contract(client, crew):
+    """Three runs at 0 s sent in a second no longer fill the objective: a
+    contract drawn now carries each game's minimum (a minute survived for
+    Neon Survivor). A contract drawn before keeps counting every run."""
+    alice, bob = crew["ids"]["alice"], crew["ids"]["bob"]
+    _set(client, crew["tok"]["founder"], "minigames_enabled", "true")
+    params = _db(lambda s: quests._offer_minigame(s, _today()))
+    assert params == {"min_score": {"neon-survivor": 60}}
+
+    start = _start()
+    _contract({"code": "minigame", "target": 2, **params}, required=1)
+    _contract({"code": "minigame", "target": 2}, month=_last_month(), required=1)  # drawn before 1.6.0
+    _add(
+        *[_run(alice, 0, start + timedelta(minutes=m)) for m in (1, 2, 3)],  # 0 s: don't count
+        _run(alice, 60, start + timedelta(minutes=4)),  # a minute: counts
+        _run(bob, 59, start + timedelta(minutes=5)), _run(bob, 61, start + timedelta(minutes=6)),
+        _run(bob, 0, start + timedelta(minutes=7), game="another-game"),  # no minimum: counts
+        *[_run(alice, 0, start - timedelta(days=1, minutes=m)) for m in (1, 2)],  # last month, old rule
+    )
+
+    me = _current(client, crew, "alice")["objectives"][0]
+    assert (me["progress"], me["done"]) == (1, False)
+    assert me["min_runs"] == [{"game": "Neon Survivor", "score": "1:00"}]
+    assert _current(client, crew, "bob")["objectives"][0]["done"] is True
+    assert _view(_last_month(), alice)["done"] is True
+    assert _view(_last_month(), alice)["objectives"][0]["min_runs"] == []
+
+
+def test_the_announcement_lists_every_objective(client, crew, monkeypatch):
+    """A trade objective used to raise KeyError (no Discord line for it), after
+    the month was already marked as announced: the post was lost."""
+    sent = []
+    monkeypatch.setattr(quests, "send_discord_message", lambda db, content: sent.append(content) or True)
+    _contract({"code": "trade", "target": 1}, {"code": "minigame", "target": 3, "min_score": {"neon-survivor": 60}})
+    quests.announce_monthly_contract()
+    assert len(sent) == 1
+    assert "échange" in sent[0] and "à partir de 1:00 (Neon Survivor)" in sent[0]

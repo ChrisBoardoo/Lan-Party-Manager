@@ -83,12 +83,18 @@ def _team(tid, *uids):
     return NS(id=tid, team_name=f"T{tid}", color=None, seed=None, members=[NS(user_id=u) for u in uids])
 
 
+def _four_teams():
+    """Four teams with an account (the final is team 1 against team 2): enough
+    for the title, xp.TOURNAMENT_WIN_MIN_TEAMS."""
+    return [_team(1, 7), _team(2, 8), _team(3, 10), _team(4, 11)]
+
+
 def test_a_fake_tournament_between_lans_pays_nothing():
     ledger = _Ledger()
-    add_tournament_xp(ledger, [_t(None, datetime(2026, 11, 10, 20), [_team(1, 7), _team(2, 8)])], WINDOWS)
+    add_tournament_xp(ledger, [_t(None, datetime(2026, 11, 10, 20), _four_teams())], WINDOWS)
     assert ledger.rows == {}
-    add_tournament_xp(ledger, [_t(None, datetime(2026, 10, 16, 20), [_team(1, 7), _team(2, 8)])], WINDOWS)
-    assert {code: v[1] for code, v in ledger.rows[7].items()} == {"match_final": 100, "tournament_win": 50}
+    add_tournament_xp(ledger, [_t(None, datetime(2026, 10, 16, 20), _four_teams())], WINDOWS)
+    assert {code: v[1] for code, v in ledger.rows[7].items()} == {"match_final": 100, "tournament_win": 250}
 
 
 def test_an_account_on_both_sides_wins_nothing_from_that_match():
@@ -139,7 +145,8 @@ def test_confirming_a_reported_score_records_when_too(client):
     s = database.SessionLocal()
     try:
         m = s.get(models.Match, mid)
-        m.reported_score_a, m.reported_score_b, m.reported_at = 3, 1, datetime.utcnow()
+        m.reported_score_a, m.reported_score_b, m.reported_at = 1, 0, datetime.utcnow()
+        m.reported_games = '[{"winner": "a", "points_a": 3, "points_b": 1}]'
         s.commit()
     finally:
         s.close()
@@ -156,13 +163,17 @@ def test_a_match_decided_now_counts_only_if_a_lan_is_on(client):
     tid, a, b, mid = _tournament(admin)
     _add(models.TeamMember(team_id=a, player_name="farmer", user_id=player))
     _add(models.TeamMember(team_id=b, player_name="rival", user_id=rival))  # a real opponent (D-2)
+    # Two more teams with an account, out by then: enough for the title (TOURNAMENT_WIN_MIN_TEAMS).
+    for name in ("third", "fourth"):
+        (team,) = _add(models.Team(tournament_id=tid, team_name=name))
+        _add(models.TeamMember(team_id=team, player_name=name, user_id=make_user(name)))
     client.put(f"/api/tournaments/{tid}/matches/{mid}", json={"status": "completed", "winner_id": a},
                headers=auth_header(tok))
     assert _xp(player) == {}  # no LAN at all: a fake tournament
     today = date.today()
     _add(models.LanEvent(title="LAN", start_date=today - timedelta(days=1), end_date=today + timedelta(days=1),
                          created_by=admin))
-    assert _xp(player) == {"match_final": 100, "tournament_win": 50}  # the final closed the tournament
+    assert _xp(player) == {"match_final": 100, "tournament_win": 250}  # the final closed the tournament
 
 
 # ── One team per player ───────────────────────────────────────────────────────
@@ -289,14 +300,24 @@ def test_a_win_over_a_team_without_accounts_pays_nothing_even_at_a_lan():
     ledger = _Ledger()
     add_tournament_xp(ledger, [_t(None, datetime(2026, 10, 16, 20), [_team(1, 7), _team(2)])], WINDOWS)
     assert ledger.rows == {}
-    # With a real opponent on record, the same win pays as before.
-    add_tournament_xp(ledger, [_t(None, datetime(2026, 10, 16, 20), [_team(1, 7), _team(2, 8)])], WINDOWS)
-    assert {code: v[1] for code, v in ledger.rows[7].items()} == {"match_final": 100, "tournament_win": 50}
+    # With real opponents on record, the win pays.
+    add_tournament_xp(ledger, [_t(None, datetime(2026, 10, 16, 20), _four_teams())], WINDOWS)
+    assert {code: v[1] for code, v in ledger.rows[7].items()} == {"match_final": 100, "tournament_win": 250}
     assert 8 not in ledger.rows
 
 
-def test_the_title_needs_two_teams_with_an_account():
-    ledger = _Ledger()
-    # A tournament whose only other team is guests: no champion bonus either.
-    add_tournament_xp(ledger, [_t(1, datetime(2026, 10, 16, 20), [_team(1, 7), _team(2)])], WINDOWS)
-    assert "tournament_win" not in ledger.rows.get(7, {})
+def test_the_title_needs_four_teams_with_an_account():
+    """Decided by CrossWax on 2026-11-25, with the title raised to 250 XP: a
+    two-team "tournament" during a LAN pays its match, not a title."""
+    def xp_of_7(teams):
+        ledger = _Ledger()
+        add_tournament_xp(ledger, [_t(1, datetime(2026, 10, 16, 20), teams)], WINDOWS)
+        return {code: v[1] for code, v in ledger.rows.get(7, {}).items()}
+
+    # A tournament whose only other team is guests: nothing at all.
+    assert xp_of_7([_team(1, 7), _team(2)]) == {}
+    # Two friends: the final pays, the title doesn't.
+    assert xp_of_7([_team(1, 7), _team(2, 8)]) == {"match_final": 100}
+    # Four teams, but one of made-up names: still three with an account.
+    assert xp_of_7([_team(1, 7), _team(2, 8), _team(3, 10), _team(4)]) == {"match_final": 100}
+    assert xp_of_7(_four_teams()) == {"match_final": 100, "tournament_win": 250}

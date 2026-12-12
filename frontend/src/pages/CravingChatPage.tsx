@@ -1,34 +1,85 @@
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, MessageCircle } from 'lucide-react'
 import { useUpcomingEvent } from '../contexts/UpcomingEventContext'
+import { useAppConfig } from '../contexts/AppConfigContext'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import CravingChatSection from '../components/CravingChatSection'
 import EventCountdown from '../components/ui/EventCountdown'
 import { formatDate } from '../lib/formatDate'
 
-// A real standalone page (not just an anchor scroll on the Hub) so the
-// Navbar's temporary chat icon has an actual destination reachable from any
-// page in the app, with its own back button — crew feedback found the
-// scroll-to-anchor version unsatisfying. The Hub keeps its own inline copy
-// of the chat right under the roster for zero-click access while already
-// there; this page is for the "I'm three pages deep and want to check the
-// chat" case the Navbar icon exists for.
+/**
+ * Standalone Craving Chat page.
+ * - On phones (< sm): runs as a true full-screen native-style messenger overlay
+ *   tracking `window.visualViewport` so the header stays pinned and the composer
+ *   sits flush above the iOS/Android soft keyboard without double-scrolling.
+ * - On desktop (sm+): renders inside the regular Layout with generous width.
+ */
 export default function CravingChatPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { chatEvent } = useUpcomingEvent()
+  const { nextEvent } = useUpcomingEvent()
+  const { cravingChatEnabled, minigamesEnabled, duelsEnabled, serversEnabled } = useAppConfig()
+  const isDesktop = useMediaQuery('(min-width: 640px)')
+  const mobileFullScreen = !isDesktop && cravingChatEnabled
+  const [viewportStyle, setViewportStyle] = useState<{ top: number; height: number } | null>(null)
+
+  useBodyScrollLock(mobileFullScreen)
+
+  // Keep the mobile messenger frame locked to the visual viewport when the
+  // virtual keyboard opens/closes on iOS Safari and Android Chrome.
+  useEffect(() => {
+    if (!mobileFullScreen || typeof window === 'undefined' || !window.visualViewport) {
+      setViewportStyle(null)
+      return
+    }
+    const vv = window.visualViewport
+    const sync = () => setViewportStyle({ top: vv.offsetTop, height: vv.height })
+    sync()
+    vv.addEventListener('resize', sync)
+    vv.addEventListener('scroll', sync)
+    return () => {
+      vv.removeEventListener('resize', sync)
+      vv.removeEventListener('scroll', sync)
+    }
+  }, [mobileFullScreen])
+
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1)
+    else navigate('/')
+  }
+
+  const keyboardOpen = !!viewportStyle && typeof window !== 'undefined' && viewportStyle.height < window.innerHeight - 100
+
+  if (mobileFullScreen) {
+    return (
+      <div
+        className={`fixed inset-x-0 top-0 z-50 bg-background flex flex-col pt-[env(safe-area-inset-top)] ${
+          keyboardOpen ? 'pb-0' : 'pb-[env(safe-area-inset-bottom)]'
+        } overflow-hidden`}
+        style={viewportStyle ? { top: `${viewportStyle.top}px`, height: `${viewportStyle.height}px` } : { bottom: 0 }}
+      >
+        <CravingChatSection
+          mode="page"
+          onBack={goBack}
+          subtitle={nextEvent ? <EventCountdown startDate={nextEvent.start_date} format="compact" /> : undefined}
+          heightClassName="flex-1 min-h-0"
+          activeEventId={nextEvent?.id ?? null}
+          duelsEnabled={minigamesEnabled && duelsEnabled}
+          serversEnabled={serversEnabled}
+        />
+      </div>
+    )
+  }
 
   return (
-    // No max-w-6xl cap here on purpose — the chat is meant to fill most of the
-    // screen on web/desktop now, bounded only by a 10% side margin (crew
-    // feedback: "carrément grossir le chat"). Mobile keeps a plain px-6
-    // instead of 10% (which would pinch a narrow screen) — sm: and up is
-    // "web & desktop", matching how the rest of the ask was scoped.
-    // Capped at 1600px all the same (the widest other pages go): past ~2000px
-    // a reply on the left sat a whole screen away from a message on the right.
-    <main className="px-6 sm:px-[10%] pt-12 pb-12 sm:pb-[10vh]">
+    // Desktop / tablet (sm+): fills most of the screen, capped at 1600px.
+    <main className="px-4 sm:px-[10%] pt-6 sm:pt-12 pb-6 sm:pb-[10vh]">
       <div className="max-w-[1600px] mx-auto">
         <button
+          type="button"
           onClick={() => navigate('/')}
           className="flex items-center gap-2 font-mono-label text-muted-foreground hover:text-foreground transition-colors mb-8"
         >
@@ -40,16 +91,26 @@ export default function CravingChatPage() {
           <h1 className="text-2xl font-black tracking-tight text-foreground">{t('cravingChat.blockTitle')}</h1>
         </div>
 
-        {chatEvent ? (
+        {cravingChatEnabled ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
-              <p className="text-sm text-muted-foreground">
-                {chatEvent.title} · {formatDate(chatEvent.start_date)}
-                {chatEvent.start_date !== chatEvent.end_date && <> → {formatDate(chatEvent.end_date)}</>}
-              </p>
-              <EventCountdown startDate={chatEvent.start_date} format="full" />
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-6 min-h-[1.25rem]">
+              {nextEvent && (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    {nextEvent.title} · {formatDate(nextEvent.start_date)}
+                    {nextEvent.start_date !== nextEvent.end_date && <> → {formatDate(nextEvent.end_date)}</>}
+                  </p>
+                  <EventCountdown startDate={nextEvent.start_date} format="full" />
+                </>
+              )}
             </div>
-            <CravingChatSection eventId={chatEvent.id} attendees={chatEvent.attendees} heightClassName="h-[460px] sm:h-[70vh]" />
+            <CravingChatSection
+              mode="page"
+              heightClassName="h-[70vh]"
+              activeEventId={nextEvent?.id ?? null}
+              duelsEnabled={minigamesEnabled && duelsEnabled}
+              serversEnabled={serversEnabled}
+            />
           </>
         ) : (
           <div className="border border-border bg-card p-6 text-center mt-6">

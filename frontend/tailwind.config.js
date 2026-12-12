@@ -79,10 +79,33 @@ export default {
           '0%': { opacity: '0', transform: 'translateY(0.5rem)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
+        // A piece taken on the duel board (ChessBoard.tsx): a ring that opens
+        // and a few sparks thrown out along --x/--y. Not drawn at all when
+        // the device asks for reduced motion.
+        'chess-burst': {
+          to: { transform: 'scale(1.7)', opacity: '0' },
+        },
+        // Games › What do we play? › Pick randomly (GameDraw.tsx): the reel's
+        // window flares once when it stops on the game drawn.
+        'draw-land': {
+          '0%': { boxShadow: '0 0 0 0 rgba(255, 61, 0, 0.65)' },
+          '100%': { boxShadow: '0 0 0 18px rgba(255, 61, 0, 0)' },
+        },
+        'draw-fade': {
+          from: { opacity: '0' },
+          to: { opacity: '1' },
+        },
+        'chess-spark': {
+          to: { transform: 'translate(var(--x), var(--y))', opacity: '0' },
+        },
       },
       animation: {
         'online-pulse': 'online-pulse 2.4s ease-in-out infinite',
         'toast-in': 'toast-in 0.2s ease-out',
+        'chess-burst': 'chess-burst 0.45s ease-out forwards',
+        'chess-spark': 'chess-spark 0.45s ease-out forwards',
+        'draw-land': 'draw-land 0.7s ease-out',
+        'draw-fade': 'draw-fade 0.4s ease-out both',
       },
     },
   },

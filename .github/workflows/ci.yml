@@ -1,13 +1,43 @@
 name: CI
 
+# Minutes budget. A private repo on GitHub Free gets 2,000 Actions minutes a
+# month, and every job is billed rounded UP to the whole minute. The quota ran
+# out on 2026-10-21 and left the repo without CI for 8 days. Since 2026-11-02 a
+# push runs two jobs instead of eight (each installs its dependencies once and
+# runs every check even when an earlier one fails), and the slow or
+# slow-moving checks — dependency audit, the arm64 Alembic chain — run on
+# release tags, on a schedule and on demand. Every check here is also run
+# locally before a commit (md/5.commands/build.md): this is the safety net.
+
 on:
   push:
     branches: [main, master]
-    tags: ["v*"]
+    # Final release tags only (v1.6.0, not pre-releases like v1.6.0-rc13):
+    # path filters are not evaluated for tag pushes, so excluding RC tags
+    # avoids burning duplicate CI + arm64 minutes on every release candidate.
+    tags:
+      - "v*"
+      - "!v*-*"
+    # Website, docs and notes only: nothing here builds or tests them.
+    paths-ignore:
+      - "Websites/**"
+      - "docs/**"
+      - "update/**"
+      - "Mobile/**"
+      - "assets/**"
+      - "**/*.md"
   pull_request:
+    paths-ignore:
+      - "Websites/**"
+      - "docs/**"
+      - "update/**"
+      - "Mobile/**"
+      - "assets/**"
+      - "**/*.md"
   schedule:
-    - cron: "17 4 * * 1"   # Mondays 04:17 UTC: the weekly arm64 smoke (see that job)
-  workflow_dispatch:
+    - cron: "17 4 * * 1"   # Mondays 04:17 UTC: dependency audit
+    - cron: "47 4 1 * *"   # the 1st of the month 04:47 UTC: arm64 Alembic chain
+  workflow_dispatch:       # Actions tab -> Run workflow: everything, audit and arm64 included
 
 # A newer push to the same branch cancels the run in progress (a scheduled run
 # has its own group, so it never cancels a push's run).
@@ -16,8 +46,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-tests:
-    name: Backend tests (pytest)
+  backend:
+    name: Backend (pytest, ruff), i18n parity, version sync
+    # Skip on schedule (audit/arm64 only) and on tag pushes (main already tested this SHA).
+    if: github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -28,40 +60,69 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install dependencies
+      - name: Install dependencies (requirements.lock + dev, ruff included)
+        id: deps
         working-directory: backend
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.lock -r requirements-dev.txt
-      - name: Run pytest
+      - name: pytest
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         working-directory: backend
         # xdist: ~20 s instead of 13 min (the fixture no longer rebuilds the
         # schema per test, bcrypt runs at 4 rounds under test — Q-5).
         run: python -m pytest -n auto
-
-  backend-lint:
-    name: Backend lint (ruff)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Install ruff
-        run: pip install ruff==0.14.5
       - name: ruff check
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         working-directory: backend
         run: ruff check .
+      # Standard library only: these two run even if the install failed.
+      - name: i18n EN/FR parity
+        if: ${{ !cancelled() }}
+        run: python scripts/check_i18n_parity.py
+      - name: Version sync across files
+        if: ${{ !cancelled() }}
+        run: python scripts/check_version_sync.py
+
+  frontend:
+    name: Frontend (eslint, vitest, typecheck + build)
+    if: github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        id: deps
+        working-directory: frontend
+        run: npm ci
+      # Rules of hooks as errors, accessibility and unused code as warnings
+      # (frontend/eslint.config.js) — tsc stays the typing gate in the build.
+      - name: Lint
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        working-directory: frontend
+        run: npm run lint
+      - name: Tests (vitest)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        working-directory: frontend
+        run: npm run test
+      - name: Typecheck + build
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        working-directory: frontend
+        run: npm run build  # runs `tsc && vite build`
 
   dependency-audit:
-    name: Dependency audit (pip-audit, npm audit)
+    name: Dependency audit (pip-audit, npm audit, cargo audit)
+    # Weekly, on release tags and on demand — not on every push. Blocking since
+    # 2026-11-01: the backlog was cleared for 1.5.0 (Pillow 13, react-router 7),
+    # so a red run now means a new advisory (O-3 of the 2026-10-20 review).
+    if: (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || github.event_name == 'workflow_dispatch' || github.event.schedule == '17 4 * * 1'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Advisory for the first month (O-3 of the 2026-10-20 review): the report
-    # shows in the job log and the summary; make it blocking once the
-    # backlog is cleared.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,75 +138,33 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: npm audit (runtime dependencies)
+        if: ${{ !cancelled() }}
         working-directory: frontend
         run: npm audit --omit=dev
-
-  frontend-build:
-    name: Frontend typecheck + build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Moved here from desktop-ci.yml (Windows minutes count double, and it was
+      # compiled with `cargo install` on every run). It only reads Cargo.lock,
+      # so Linux sees the same advisories. Prebuilt binary: seconds, not minutes.
+      - uses: taiki-e/install-action@v2
+        if: ${{ !cancelled() }}
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-      - name: Typecheck + build
-        working-directory: frontend
-        run: npm run build  # runs `tsc && vite build`
-
-  frontend-tests:
-    name: Frontend tests (vitest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-      - name: Run tests
-        working-directory: frontend
-        run: npm run test
-
-  frontend-lint:
-    name: Frontend lint (eslint)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Rules of hooks as errors, accessibility and unused code as warnings
-    # (frontend/eslint.config.js) — tsc stays the typing gate in frontend-build.
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci
-      - name: Lint
-        working-directory: frontend
-        run: npm run lint
+          tool: cargo-audit
+      # Advisory while tauri-plugin-updater drags rustls/zip advisories along
+      # (cargo update closes the rustls ones): reported, not blocking, for now.
+      - name: cargo audit (desktop app)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: desktopapp/src-tauri
+        run: cargo audit
 
   arm64-migration-smoke-test:
     name: Alembic migrations on arm64 (Raspberry Pi parity)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # 15-20 emulated minutes per run, about 90 % of what a push used to bill:
-    # the private repo ran out of Actions minutes on 2026-10-21. Migrations
-    # ship with a release, so this runs on release tags (v*), once a week and
-    # on demand (Actions tab -> Run workflow), not on every push.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    # Backend-tests above never actually runs a migration file (conftest.py
+    # 15-20 emulated minutes per run. Migrations ship with a release, so this
+    # runs on release tags (v*), once a month and on demand — and locally
+    # through buildx before every release (md/15.build/build-X.Y.Z.md).
+    if: (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || github.event_name == 'workflow_dispatch' || github.event.schedule == '47 4 1 * *'
+    # The backend job never actually runs a migration file (conftest.py
     # builds the schema straight from Base.metadata), and even a native
     # ubuntu-latest run of Alembic wouldn't reproduce this: a 2026-09-14
     # production incident had a migration's `op.add_column(..., server_
@@ -173,25 +192,3 @@ jobs:
               python -c 'from db_migrate import run_migrations; run_migrations()'
               python -c 'from db_migrate import run_migrations; run_migrations()'
             "
-
-  i18n-parity:
-    name: i18n EN/FR parity
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Check translation parity
-        run: python scripts/check_i18n_parity.py
-
-  version-sync:
-    name: Version sync across files
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Check version consistency
-        run: python scripts/check_version_sync.py

@@ -1,0 +1,249 @@
+/* FullCalendar v6 themed to LPM: dark, square corners, mono uppercase labels,
+   orange accent. Colours mirror tailwind.config.js (background #0A0A0A, card
+   #0F0F0F, muted #1A1A1A, border #262626, muted-foreground #909090, accent
+   #FF3D00).
+
+   How it wins over FullCalendar's own CSS: v6 injects its stylesheet as a
+   <style> placed *before* every other style/link in <head>, so a rule here
+   with the same specificity already wins; every selector is still prefixed
+   with `.lpm-cal .fc` so it also wins on specificity alone and never leaks
+   to anything outside this component. Per-event colours are inline styles
+   set by FullCalendar (backgroundColor/borderColor/textColor), not CSS. */
+
+.lpm-cal {
+  --fc-page-bg-color: #0F0F0F;
+  --fc-neutral-bg-color: #1A1A1A;
+  --fc-neutral-text-color: #909090;
+  --fc-border-color: #262626;
+  /* Real blocks always carry their own colours; these defaults only reach
+     the mirror of a selection being drawn: an accent outline over a tint. */
+  --fc-event-bg-color: rgba(255, 61, 0, 0.1);
+  --fc-event-border-color: #FF3D00;
+  --fc-event-text-color: #FAFAFA;
+  --fc-event-selected-overlay-color: rgba(250, 250, 250, 0.08);
+  --fc-event-resizer-thickness: 10px;
+  --fc-event-resizer-dot-total-width: 10px;
+  --fc-event-resizer-dot-border-width: 2px;
+  /* With selectMirror, FullCalendar draws the selection twice: the mirror
+     block and, under it, a full-width highlight. The mirror is the visual;
+     a tinted highlight would double the tint and stick out on the right. */
+  --fc-highlight-color: transparent;
+  /* No tint on today's column: even at 3.5% the orange turns the whole
+     column brown on #0F0F0F. The header underline marks today instead. */
+  --fc-today-bg-color: transparent;
+  --fc-now-indicator-color: #FF3D00;
+  --fc-small-font-size: 0.6875rem;
+  /* 30-min row height: a touch target on a phone, denser with a mouse. */
+  --lpm-slot-h: 24px;
+  /* The Navbar is sticky (h-14 + its 1px border): the sticky day headers
+     must stop under it, not slide behind it. */
+  --lpm-sticky-top: 57px;
+}
+
+@media (min-width: 768px) {
+  .lpm-cal { --lpm-slot-h: 20px; }
+}
+
+.lpm-cal .fc {
+  font-family: inherit;
+  font-size: 0.8125rem;
+  color: #FAFAFA;
+}
+
+/* The wrapper card already draws the outer border. */
+.lpm-cal .fc.fc-theme-standard .fc-scrollgrid { border: 0; }
+
+.lpm-cal .fc.fc-theme-standard td,
+.lpm-cal .fc.fc-theme-standard th { border-color: #262626; }
+
+/* ── Slots ─────────────────────────────────────────────────────────────── */
+
+.lpm-cal .fc .fc-timegrid-slot { height: var(--lpm-slot-h); }
+
+/* Half-hour lines: present but quieter than the hour lines. */
+.lpm-cal .fc .fc-timegrid-slot-minor {
+  border-top-style: solid;
+  border-top-color: #1A1A1A;
+}
+
+.lpm-cal .fc .fc-timegrid-slot-lane.lpm-night { background: #0A0A0A; }
+.lpm-cal .fc .fc-timegrid-slot.lpm-midnight { border-top-color: #404040; }
+
+/* Hour labels sit on their line (Google Calendar style) rather than in the
+   middle of the first half hour, which read as "xx:15". */
+.lpm-cal .fc .fc-timegrid-slot-label { vertical-align: top; }
+.lpm-cal .fc .fc-timegrid-slot-label-cushion {
+  position: relative;
+  top: -0.6em;
+  padding: 0 6px 0 4px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  color: #909090;
+}
+/* …except the first one, which would be clipped by the header. */
+.lpm-cal .fc .fc-timegrid-slots tr:first-child .fc-timegrid-slot-label-cushion { top: 0; }
+.lpm-cal .fc .fc-timegrid-slot-label.lpm-midnight .fc-timegrid-slot-label-cushion { color: #FAFAFA; }
+
+/* ── Day headers ───────────────────────────────────────────────────────── */
+
+.lpm-cal .fc .fc-col-header-cell {
+  padding: 8px 0 7px;
+  vertical-align: middle;
+  background: #0F0F0F;
+}
+.lpm-cal .fc .fc-col-header-cell-cushion { display: block; padding: 0; }
+/* Today: the same 2px accent underline as the page tabs. */
+.lpm-cal .fc .fc-col-header-cell.lpm-today { box-shadow: inset 0 -2px 0 #FF3D00; }
+.lpm-cal .fc .fc-scrollgrid-section-header.fc-scrollgrid-section-sticky > * { top: var(--lpm-sticky-top); }
+
+.lpm-dayhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+}
+.lpm-dayhead-wd {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #909090;
+}
+.lpm-dayhead-num {
+  font-size: 1.25rem;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: #FAFAFA;
+}
+.lpm-dayhead.is-today .lpm-dayhead-wd,
+.lpm-dayhead.is-today .lpm-dayhead-num { color: #FF3D00; }
+
+/* ── Blocks ────────────────────────────────────────────────────────────── */
+
+.lpm-cal .fc .fc-timegrid-col-events { margin: 0 6px 0 2px; }
+
+.lpm-cal .fc .fc-timegrid-event,
+.lpm-cal .fc .fc-timegrid-more-link { border-radius: 0; }
+.lpm-cal .fc .fc-timegrid-event { margin-bottom: 1px; }
+/* Side-by-side and mirror blocks get a 1px gap in the page colour. */
+.lpm-cal .fc .fc-timegrid-event-harness-inset .fc-timegrid-event,
+.lpm-cal .fc .fc-timegrid-event.fc-event-mirror { box-shadow: 0 0 0 1px #0F0F0F; }
+.lpm-cal .fc .fc-timegrid-event .fc-event-main { height: 100%; padding: 0; }
+
+.lpm-cal .fc .lpm-ev--proposed { border-style: dashed; }
+
+.lpm-ev-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  height: 100%;
+  padding: 3px 6px;
+  overflow: hidden;
+}
+/* Title and time never shrink: on a short block the tag below is what gets
+   cut, not the game's name (overflow: hidden would let it shrink first). */
+.lpm-ev-title {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lpm-ev-time {
+  flex-shrink: 0;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+/* "EN VOTE · 3 ✓": a dark chip, readable on every palette colour. */
+.lpm-ev-tag {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 4px;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #FAFAFA;
+  background: rgba(10, 10, 10, 0.8);
+}
+/* A proposal of an hour or less: time and count on one line. */
+.lpm-ev-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.lpm-ev-tag--inline {
+  margin-top: 0;
+  padding: 0 4px;
+  letter-spacing: 0.05em;
+}
+/* I said "I'm in": the chip in the accent, the way the answer button is. */
+.lpm-ev-tag--mine {
+  color: #0A0A0A;
+  background: #FF3D00;
+}
+
+/* Drag handles: square, like everything else. */
+.lpm-cal .fc .fc-event-selected .fc-event-resizer {
+  border-radius: 0;
+  background: #0A0A0A;
+  border-color: #FAFAFA;
+}
+/* A visible grip on hover, where a mouse can resize. */
+.lpm-cal .fc .fc-v-event:not(.fc-event-selected) .fc-event-resizer-end::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 2px;
+  margin: -1px 0 0 -7px;
+  background: rgba(250, 250, 250, 0.75);
+  box-shadow: 0 0 0 1px rgba(10, 10, 10, 0.5);
+}
+
+/* ── Selection and "now" ───────────────────────────────────────────────── */
+
+.lpm-cal .fc .fc-timegrid-event.fc-event-mirror { border-width: 2px; }
+.lpm-ev-title--new { color: #FF3D00; }
+
+.lpm-cal .fc .fc-timegrid-now-indicator-line { border-top-width: 2px; }
+/* FullCalendar's arrow sits in the hour gutter, right on top of the hour
+   label it passes ("▶21:00"). The line and its marker already say "now". */
+.lpm-cal .fc .fc-timegrid-now-indicator-arrow { display: none; }
+/* A square marker where Google Calendar has a round one. */
+.lpm-cal .fc .fc-timegrid-now-indicator-line::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -5px;
+  width: 8px;
+  height: 8px;
+  background: #FF3D00;
+}
+
+/* ── Legend ────────────────────────────────────────────────────────────── */
+
+.lpm-legend {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+}
+.lpm-legend--locked { background: #909090; }
+.lpm-legend--proposed {
+  border: 1px dashed #909090;
+  background-image: repeating-linear-gradient(135deg, rgba(144, 144, 144, 0.5) 0 2px, transparent 2px 5px);
+}

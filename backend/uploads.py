@@ -20,8 +20,10 @@ needs it for video.
 import io
 import os
 import shutil
+import threading
 import uuid
-from typing import Optional, Tuple
+from contextlib import contextmanager
+from typing import BinaryIO, Callable, Iterator, Optional, Tuple
 
 from fastapi import HTTPException, UploadFile
 from PIL import Image
@@ -40,12 +42,77 @@ MAX_IMAGE_BYTES = 12 * 1024 * 1024
 # 30 MP ≈ 90 MB resident — survivable on a Pi with one uvicorn worker.
 MAX_IMAGE_PIXELS = 30_000_000
 
+# A *progressive* JPEG is the exception to "a JPEG is cheap to decode small":
+# libjpeg keeps every DCT coefficient of the whole picture in memory to refine
+# it scan after scan, `draft` or not — 2 bytes a coefficient, up to 6 bytes a
+# pixel (4:4:4). Measured 2026-11-10: a 60 MP progressive JPEG of 688 KB cost
+# +357 MB to thumbnail, where the same picture as a baseline JPEG cost +11 MB.
+# 15 MP keeps the worst case near the 90 MB budget above. Phone cameras write
+# baseline JPEGs; progressive ones come from web exports, rarely that large.
+MAX_PROGRESSIVE_JPEG_PIXELS = 15_000_000
+
+# How many images are decoded or encoded at once, process-wide: thumbnails,
+# metadata strips, avatars and covers, rotations, card images, video remuxes.
+# Each one can cost ~100-250 MB at its peak; on a Pi that also runs other
+# containers, a handful of uploads at once used to be enough for the kernel's
+# OOM killer. A request waits IMAGE_WORK_WAIT seconds at most for its turn.
+IMAGE_WORK_SLOTS = 1
+IMAGE_WORK_WAIT = 60
+
 # Deliberately narrower than "whatever Pillow can open": four well-fuzzed
 # decoders instead of the long tail (BMP, TIFF, ICO, PPM, ...).
 ALLOWED_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 # Belt to the explicit check's braces — see the note in _decode().
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
+_image_work = threading.BoundedSemaphore(IMAGE_WORK_SLOTS)
+
+
+class ImageWorkBusy(Exception):
+    """No image slot came free in time."""
+
+
+@contextmanager
+def image_work(wait: Optional[float] = IMAGE_WORK_WAIT) -> Iterator[None]:
+    """Hold one of the IMAGE_WORK_SLOTS while decoding or encoding an image.
+    `wait=None` waits as long as it takes (the background passes); a request
+    gives up after `wait` seconds with ImageWorkBusy. Blocking: call it from a
+    worker thread, never on the event loop."""
+    if not _image_work.acquire(timeout=wait if wait is not None else -1):
+        raise ImageWorkBusy()
+    try:
+        yield
+    finally:
+        _image_work.release()
+
+
+@contextmanager
+def image_work_or_503() -> Iterator[None]:
+    """image_work() for a request that can't go on without its image."""
+    try:
+        with image_work(IMAGE_WORK_WAIT):
+            yield
+    except ImageWorkBusy:
+        raise HTTPException(503, "The server is busy with other images. Try again in a minute.")
+
+
+def is_progressive_jpeg(im: Image.Image) -> bool:
+    return bool(im.info.get("progressive") or im.info.get("progression"))
+
+
+def too_costly_to_decode(im: Image.Image, *, drafted: bool = False) -> bool:
+    """True when decoding this (opened, not yet loaded) image would cost more
+    memory than the budget above. `drafted`: the caller decodes a JPEG through
+    `draft` at a size of its choosing, which bounds a *baseline* JPEG's cost
+    whatever its size (Pillow still refuses one above twice MAX_IMAGE_PIXELS
+    at open) — never a progressive one's."""
+    w, h = im.size
+    if is_progressive_jpeg(im):
+        return w * h > MAX_PROGRESSIVE_JPEG_PIXELS
+    if drafted and im.format in ("JPEG", "MPO"):
+        return False
+    return w * h > MAX_IMAGE_PIXELS
 
 
 async def read_capped(file: UploadFile, max_size: int) -> bytes:
@@ -62,6 +129,37 @@ async def read_capped(file: UploadFile, max_size: int) -> bytes:
     return bytes(chunks)
 
 
+_COPY_CHUNK = 1024 * 1024
+_HEAD = 64  # what the type check reads (file_validation.detect_mimes: 16 bytes)
+
+
+def copy_capped(src: BinaryIO, path: str, max_size: int, accept_head: Callable[[bytes], bool]) -> None:
+    """Copy an upload into the file at `path` 1 MB at a time: one chunk in
+    memory, never the whole file (read_capped held a 100 MB video twice over,
+    ~200 MB, until it was written). `accept_head` sees the first chunk before
+    anything is written — the type check — and False is a 400. Past `max_size`,
+    or on any error, the partial file is deleted. Blocking: run it in a worker
+    thread, on the UploadFile's `.file`."""
+    try:
+        with open(path, "wb") as out:
+            head = src.read(max(_COPY_CHUNK, _HEAD))  # whole, or the file is shorter
+            if not accept_head(head):
+                raise HTTPException(400, "File content does not match its declared type.")
+            chunk, size = head, 0
+            while chunk:
+                size += len(chunk)
+                if size > max_size:
+                    raise HTTPException(400, f"File exceeds {max_size // (1024 * 1024)} MB limit.")
+                out.write(chunk)
+                chunk = src.read(_COPY_CHUNK)
+    except BaseException:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise
+
+
 def _public_url(subdir: Optional[str], filename: str) -> str:
     return f"/uploads/{subdir}/{filename}" if subdir else f"/uploads/{filename}"
 
@@ -70,15 +168,17 @@ def _disk_path(subdir: Optional[str], filename: str) -> str:
     return os.path.join(UPLOAD_DIR, subdir, filename) if subdir else os.path.join(UPLOAD_DIR, filename)
 
 
-def _decode(content: bytes) -> Image.Image:
-    """Bytes -> a decoded RGB image, or a 400.
+def _decode(content: bytes, box: Optional[Tuple[int, int]] = None) -> Image.Image:
+    """Bytes -> a decoded RGB image, or a 400. With `box`, a JPEG is decoded
+    straight at the smallest of 1/1, 1/2, 1/4 or 1/8 that still covers it.
 
     The explicit pixel check here is the real bomb guard. Setting
     `Image.MAX_IMAGE_PIXELS` is NOT sufficient on its own: Pillow only emits a
     *warning* between 1x and 2x the limit and raises DecompressionBombError
     above 2x, so relying on the global silently admits up to 60 MP. Checking
     `w * h` straight after `open()` — which parses the header and nothing else —
-    bounds it before `convert()` allocates anything.
+    bounds it before `convert()` allocates anything. A progressive JPEG has a
+    lower ceiling (MAX_PROGRESSIVE_JPEG_PIXELS).
     """
     if not detect_mimes(content) & ALLOWED_IMAGE_MIMES:
         raise HTTPException(400, "Unsupported image type. Allowed: JPEG, PNG, WebP, GIF.")
@@ -86,10 +186,13 @@ def _decode(content: bytes) -> Image.Image:
     try:
         img = Image.open(io.BytesIO(content))
         width, height = img.size
-        if width * height > MAX_IMAGE_PIXELS:
+        if too_costly_to_decode(img):
+            limit = MAX_PROGRESSIVE_JPEG_PIXELS if is_progressive_jpeg(img) else MAX_IMAGE_PIXELS
             raise HTTPException(
-                400, f"Image is too large to process ({width}x{height}). Max {MAX_IMAGE_PIXELS // 1_000_000} megapixels."
+                400, f"Image is too large to process ({width}x{height}). Max {limit // 1_000_000} megapixels."
             )
+        if box and img.format in ("JPEG", "MPO"):
+            img.draft("RGB", box)
         return img.convert("RGB")
     except HTTPException:
         raise
@@ -132,13 +235,44 @@ def copy_upload(url: Optional[str], *, src_subdir: Optional[str], dst_subdir: st
 
 def _encode_and_store(content: bytes, subdir: Optional[str], prefix: str, box: Tuple[int, int], quality: int) -> str:
     """The blocking part of save_image_upload — decode, resize, WebP, write —
-    run in a worker thread."""
-    img = _decode(content)
-    img.thumbnail(box)
-    filename = f"{prefix}_{uuid.uuid4().hex}.webp"
-    target_dir = os.path.join(UPLOAD_DIR, subdir) if subdir else UPLOAD_DIR
-    os.makedirs(target_dir, exist_ok=True)
-    img.save(os.path.join(target_dir, filename), "WEBP", quality=quality)
+    run in a worker thread, one image at a time (image_work)."""
+    with image_work_or_503():
+        img = _decode(content, box)
+        img.thumbnail(box)
+        filename = f"{prefix}_{uuid.uuid4().hex}.webp"
+        target_dir = os.path.join(UPLOAD_DIR, subdir) if subdir else UPLOAD_DIR
+        os.makedirs(target_dir, exist_ok=True)
+        img.save(os.path.join(target_dir, filename), "WEBP", quality=quality)
+    return _public_url(subdir, filename)
+
+
+# A GIF kept as sent (store_image_or_gif): the browsers decode every frame of
+# it, so its screen is smaller than a photo's. Reaction GIFs are under 1 MP.
+MAX_GIF_PIXELS = 4_000_000
+
+
+def store_image_or_gif(content: bytes, *, subdir: str, prefix: str, box: Tuple[int, int], quality: int = 80) -> str:
+    """Blocking: run it in a worker thread. For the chat (lot 3 of 1.6.0): a
+    GIF is stored as sent — re-encoding an animation costs every frame, and a
+    GIF carries no EXIF (media_photos.strip_metadata keeps them as sent too) —
+    once its header says it's a real GIF of at most MAX_GIF_PIXELS; reading
+    the header decodes nothing. Anything else goes through _encode_and_store:
+    WebP, no metadata, one image at a time."""
+    if "image/gif" not in detect_mimes(content):
+        return _encode_and_store(content, subdir, prefix, box, quality)
+    try:
+        with Image.open(io.BytesIO(content)) as im:
+            fmt, (width, height) = im.format, im.size
+    except Exception as e:
+        raise HTTPException(400, f"Invalid image: {e}")
+    if fmt != "GIF":
+        raise HTTPException(400, "File content does not match its declared type.")
+    if width * height > MAX_GIF_PIXELS:
+        raise HTTPException(400, f"GIF is too large ({width}x{height}). Max {MAX_GIF_PIXELS // 1_000_000} megapixels.")
+    filename = f"{prefix}_{uuid.uuid4().hex}.gif"
+    os.makedirs(os.path.join(UPLOAD_DIR, subdir), exist_ok=True)
+    with open(_disk_path(subdir, filename), "wb") as out:
+        out.write(content)
     return _public_url(subdir, filename)
 
 
@@ -190,13 +324,17 @@ def rotate_image_file(
     if not os.path.exists(src):
         raise HTTPException(404, "Image file not found")
 
-    try:
-        with Image.open(src) as im:
-            img = im.convert("RGB").transpose(Image.Transpose.ROTATE_270)
-    except Exception as e:
-        raise HTTPException(400, f"Could not rotate image: {e}")
-
     filename = f"{prefix}_{uuid.uuid4().hex}.webp"
-    img.save(_disk_path(subdir, filename), "WEBP", quality=quality)
+    with image_work_or_503():
+        try:
+            with Image.open(src) as im:
+                if too_costly_to_decode(im):  # only ever our own WebP output, but cheap to check
+                    raise HTTPException(400, "Image is too large to process.")
+                img = im.convert("RGB").transpose(Image.Transpose.ROTATE_270)
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(400, f"Could not rotate image: {e}")
+        img.save(_disk_path(subdir, filename), "WEBP", quality=quality)
     remove_upload(url, subdir)
     return _public_url(subdir, filename)

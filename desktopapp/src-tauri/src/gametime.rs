@@ -443,7 +443,7 @@ pub async fn watch(
 
         if !counting_enabled(&app) {
             if system.take().is_some() {
-                eprintln!("[lpm] gametime: counting turned off in settings");
+                log::info!("gametime: counting turned off in settings");
             }
             index = None;
             last_mode = None;
@@ -463,7 +463,7 @@ pub async fn watch(
         }
         let (active, why) = counting_mode(server_gate, outside_lan_allowed(&app));
         if last_mode != Some(why) {
-            eprintln!("[lpm] gametime: counting {why}");
+            log::info!("gametime: counting {why}");
             last_mode = Some(why);
         }
 
@@ -481,8 +481,7 @@ pub async fn watch(
             match served_list(&http, &base, &token).await {
                 Some(list) => {
                     let built = build_index(&list);
-                    eprintln!(
-                        "[lpm] gametime: {} known executables, {} installed games found",
+                    log::info!("gametime: {} known executables, {} installed games found",
                         built.by_exe.len(),
                         built.folders.len()
                     );
@@ -504,7 +503,7 @@ pub async fn watch(
         let keys: Vec<String> = games.iter().map(|g| g.key.clone()).collect();
         if keys != last_sent {
             let names: Vec<&str> = games.iter().map(|g| g.name.as_str()).collect();
-            eprintln!("[lpm] gametime: playing {names:?}");
+            log::info!("gametime: playing {names:?}");
         }
         if !games.is_empty() {
             let body = json!({
@@ -512,7 +511,7 @@ pub async fn watch(
                 "visible": visible(&app),
             });
             match http.post(format!("{base}/api/gametime/heartbeat")).bearer_auth(&token).json(&body).send().await {
-                Err(e) => eprintln!("[lpm] gametime: heartbeat failed: {e}"),
+                Err(e) => log::warn!("gametime: heartbeat failed: {e}"),
                 Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => {
                     // The feature was switched off since the last check.
                     gate_checked = None;
@@ -520,7 +519,7 @@ pub async fn watch(
                 Ok(resp) if !resp.status().is_success() => {
                     let status = resp.status();
                     let detail = resp.text().await.unwrap_or_default();
-                    eprintln!("[lpm] gametime: heartbeat refused ({status}): {detail}");
+                    log::warn!("gametime: heartbeat refused ({status}): {detail}");
                 }
                 Ok(_) => {}
             }

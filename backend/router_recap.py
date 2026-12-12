@@ -19,13 +19,14 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 import badges as badges_mod
 from auth import require_admin
 from database import get_db
 from event_utils import event_prorata_inputs
-from models import EventRSVP, LanEvent, MediaItem, RecapShare, Team, Tournament, User
+from models import EventRSVP, LanEvent, MediaItem, RecapShare, Tournament, User
 from prorata import calculate_prorata
 from router_media import best_media_query, hydrate_reactions
 from router_settings import (
@@ -43,6 +44,7 @@ from schemas import (
     RecapMedia,
     RecapMoney,
     RecapOut,
+    RecapPerson,
     RecapPlayer,
     RecapShareOut,
     RecapTournament,
@@ -50,8 +52,9 @@ from schemas import (
     RecapTrophyWinner,
     TrophyBrief,
 )
+from router_merch import owners_among
 from router_trophies import revealed_editions
-from tournament_stats import tournaments_for_event, winning_team_id, winning_user_ids
+from tournament_stats import stats_load_options, tournaments_for_event, winning_team_id, winning_user_ids
 
 router = APIRouter()
 
@@ -103,14 +106,7 @@ def require_recap_token(
 
 
 def _tournaments_with_relations(db: Session, event_id: int) -> List[Tournament]:
-    return tournaments_for_event(
-        db,
-        event_id,
-        options=(
-            selectinload(Tournament.teams).selectinload(Team.members),
-            selectinload(Tournament.matches),
-        ),
-    )
+    return tournaments_for_event(db, event_id, options=stats_load_options())
 
 
 def _attendance(db: Session, event: LanEvent) -> RecapAttendance:
@@ -238,6 +234,14 @@ def _trophies(db: Session, event: LanEvent) -> List[RecapTrophy]:
     ]
 
 
+def _merch_owners(db: Session, event: LanEvent) -> List[RecapPerson]:
+    """The LAN's attendees who said they have an item of the crew's merch."""
+    if not is_feature_enabled(db, "merch"):
+        return []
+    attending = select(EventRSVP.user_id).where(EventRSVP.event_id == event.id, EventRSVP.status == "in")
+    return [RecapPerson(user_id=u.id, username=u.username, avatar_url=u.avatar_url) for u in owners_among(db, attending)]
+
+
 def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shared: bool) -> RecapOut:
     include_financial = not shared
     return RecapOut(
@@ -265,6 +269,7 @@ def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shar
             for a in badges_mod.event_badges(db, event, include_financial=include_financial)
         ],
         trophies=_trophies(db, event),
+        merch_owners=_merch_owners(db, event),
         generated_at=datetime.utcnow(),
         shared=shared,
     )

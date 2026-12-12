@@ -23,6 +23,23 @@ export function maxTeams(playerCount: number, size: number): number {
   return size > 0 ? Math.floor(playerCount / size) : 0
 }
 
+/** One color per drawn team, in order; the organizer can still change them after. */
+export const DRAW_COLORS = [
+  '#FF3D00', '#2979FF', '#00C853', '#FFD600', '#AA00FF',
+  '#00B8D4', '#FF4081', '#FF9100', '#76FF03', '#8D6E63',
+]
+
+/** Every player into `teamCount` teams, at random, dealt like cards: sizes
+ *  differ by one at most and nobody is left out. The quick tournament and its
+ *  redraw use it, where there's no screen to place leftovers by hand. */
+export function dealTeams<T>(players: readonly T[], teamCount: number, rand: () => number = Math.random): T[][] {
+  const count = Math.max(0, Math.min(teamCount, players.length))
+  if (count === 0) return []
+  const teams: T[][] = Array.from({ length: count }, () => [])
+  shuffle(players, rand).forEach((p, i) => teams[i % count].push(p))
+  return teams
+}
+
 /** `teamCount` teams of exactly `size` players, at random; whoever is left over
  * goes to `leftovers` (also at random, so it's never the same person by default). */
 export function drawTeams<T>(

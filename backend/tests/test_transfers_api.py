@@ -130,6 +130,8 @@ def test_paying_your_line_only_removes_your_line(client, lan):
     assert _to_pay(client, lan) == expected
     assert _prorata(client, lan)["plan"]["frozen"] is True
     assert _notified("settlement_plan_changed") == []
+    # Only Marsha says so: Chakiboule hears about it.
+    assert _notified("transfer_recorded") == ["Chakiboule"]
 
 
 def test_everyone_paying_their_line_in_any_order_settles_everything(client, lan):
@@ -342,14 +344,37 @@ def test_recalculate_starts_again_from_what_is_owed(client, lan):
     assert round(sum(_to_pay(client, lan).values()), 2) == round(sum(SCREEN.values()) - 50, 2)
 
 
-def test_deleting_the_event_takes_its_transfers_and_plan(client, lan):
-    _mark(client, lan, "Marsha", "Chakiboule")
-    assert client.delete(f"/api/events/{lan['event_id']}",
-                         headers=auth_header(login(client, "CrossWax"))).status_code == 200
+def test_an_event_keeps_its_transfers_until_each_one_is_deleted(client, lan):
+    """Deleting the event would erase who already paid whom: its expenses,
+    detached, would be owed again in full once filed under another event. So
+    it's refused while a transfer exists; each one goes first, audited."""
+    _mark(client, lan, "Marsha", "Chakiboule")  # freezes the plan
+    admin = auth_header(login(client, "CrossWax"))
+    r = client.delete(f"/api/events/{lan['event_id']}", headers=admin)
+    assert r.status_code == 409 and "Delete its transfers" in r.json()["detail"]
     s = database.SessionLocal()
     try:
-        assert s.query(models.Transfer).count() == 0
+        assert s.get(models.LanEvent, lan["event_id"]) is not None
+        ids = [t.id for t in s.query(models.Transfer).all()]
+        assert len(ids) == 4
+    finally:
+        s.close()
+
+    for tid in ids:
+        assert client.delete(f"/api/expenses/transfers/{tid}", headers=admin).status_code == 200
+    s = database.SessionLocal()
+    try:
+        assert s.query(models.SettlementPlan).count() == 1  # still frozen, with no payment left
+        assert s.query(models.AuditLog).filter_by(action="transfer_deleted").count() == 4
+    finally:
+        s.close()
+    # A plan without any payment is only a pairing of who owes whom: it goes
+    # with the event.
+    assert client.delete(f"/api/events/{lan['event_id']}", headers=admin).status_code == 200
+    s = database.SessionLocal()
+    try:
         assert s.query(models.SettlementPlan).count() == 0
+        assert s.get(models.LanEvent, lan["event_id"]) is None
     finally:
         s.close()
 

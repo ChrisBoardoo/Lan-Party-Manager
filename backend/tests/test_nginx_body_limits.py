@@ -60,7 +60,7 @@ def test_every_upload_route_is_let_through():
 
 def test_json_routes_stay_capped():
     location = _upload_location()
-    for path in ("/api/auth/login", "/api/users/1/avatar/rotate", "/api/lol/matches", "/api/chat/1/messages"):
+    for path in ("/api/auth/login", "/api/users/1/avatar/rotate", "/api/lol/matches", "/api/chat/messages"):
         assert not location.fullmatch(path), path
 
 

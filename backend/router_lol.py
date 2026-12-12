@@ -19,8 +19,8 @@ Capture rules (POST /matches):
 - a remake (early surrender vote) is refused — nobody played that game;
 - the block is bounded (lol_capture: kills/deaths/assists ≤ 200, damage ≤ 10M,
   duration ≤ 6 h, ≤ 10 players, names cut) and a member may send 30 games an
-  hour at most: a forged block stays a forged block (the capture is
-  declarative, see below), but it can't break anything;
+  hour at most (CAPTURE_RATE): a forged block stays a forged block (the
+  capture is declarative, see below), but it can't break anything;
 - every app that sends a game is recorded (lol_match_submitters), even when the
   game is already kept: the monthly contract counts a game for a member only if
   their own app sent it (quests._lol_squad), so nobody fills someone else's
@@ -43,7 +43,7 @@ from auth import get_current_user, require_admin
 from database import get_db
 from event_utils import lan_in_progress
 from games_catalog import resolve_game
-from limiter import limiter
+from limiter import account_key, limiter
 from lol_capture import CaptureError, parse_end_of_game
 from lol_stats import (
     LOL_CATALOG_NAME, all_lines, captured_matches, category_of, game_records,
@@ -57,6 +57,14 @@ from schemas import (
 )
 
 router = APIRouter()
+
+# Per member, keyed by account: at a LAN the whole crew shares one public IP
+# and every player's app sends every game. A member's app sends each of their
+# games once (again only after a network error or a 5xx); the shortest games,
+# remakes and 1v1 customs, take a few minutes, so no player finishes a dozen
+# in an hour. 30 leaves room for retries and still bounds what one account
+# can send.
+CAPTURE_RATE = "30/hour"
 
 
 def link_captured_players(db: Session, user: User) -> None:
@@ -87,7 +95,7 @@ def _note_submitter(db: Session, match_id: int, user_id: int) -> None:
 
 
 @router.post("/matches", response_model=LolCaptureResultOut, status_code=201)
-@limiter.limit("30/hour")
+@limiter.limit(CAPTURE_RATE, key_func=account_key)
 def submit_match(
     request: Request,
     data: LolCaptureIn,

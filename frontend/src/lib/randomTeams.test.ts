@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { drawTeams, maxTeams, shuffle } from './randomTeams'
+import { dealTeams, drawTeams, maxTeams, shuffle } from './randomTeams'
 
 // Deterministic [0, 1) sequence (mulberry32), so a draw can be replayed.
 function seeded(seed: number) {
@@ -56,5 +56,26 @@ describe('drawTeams', () => {
     const first = drawTeams(players, 2, 5, rand)
     const second = drawTeams(players, 2, 5, rand)
     expect(second.teams).not.toEqual(first.teams)
+  })
+})
+
+describe('dealTeams', () => {
+  it('places everyone once, team sizes one apart at most', () => {
+    const teams = dealTeams(players, 4, seeded(6))
+    expect(teams).toHaveLength(4)
+    expect(teams.map((t) => t.length).sort()).toEqual([2, 3, 3, 3])
+    expect(teams.flat().sort((a, b) => a - b)).toEqual(players)
+  })
+
+  it('one team per player for a solo tournament', () => {
+    const teams = dealTeams(players, players.length, seeded(7))
+    expect(teams.every((t) => t.length === 1)).toBe(true)
+    expect(teams.flat().sort((a, b) => a - b)).toEqual(players)
+  })
+
+  it('never makes more teams than players, nor any without one', () => {
+    expect(dealTeams([1, 2], 5, seeded(8))).toHaveLength(2)
+    expect(dealTeams([1, 2], 0, seeded(8))).toEqual([])
+    expect(dealTeams([], 3, seeded(8))).toEqual([])
   })
 })

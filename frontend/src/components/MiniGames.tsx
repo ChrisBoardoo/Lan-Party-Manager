@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
-import { Gamepad2, Trash2, Trophy } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Gamepad2, Swords, Trash2, Trophy } from 'lucide-react'
 
+import { useAppConfig } from '../contexts/AppConfigContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
+import DuelsBlock from './duels/DuelsBlock'
 import { miniGamesApi } from '../lib/api'
 import { formatDate } from '../lib/formatDate'
 import { apiErrorMessage } from '../lib/apiError'
@@ -39,10 +42,93 @@ export function formatDetail(field: string, value: number | undefined): string {
  *  plus one folder here. */
 const gameUrl = (slug: string) => `/games/${slug}/index.html`
 
+/** The mini-games: two cleanly separated tabs when chess duels are enabled
+ *  (Chess first, then Arcade Solo) so the two universes never blend together
+ *  and the arcade iframe only mounts when selected. */
 export default function MiniGames() {
+  const { t } = useTranslation()
+  const { duelsEnabled } = useAppConfig()
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  const rawMode = searchParams.get('mode')
+  const mode: 'chess' | 'arcade' = duelsEnabled
+    ? (rawMode === 'arcade' ? 'arcade' : 'chess')
+    : 'arcade'
+
+  const setMode = (next: 'chess' | 'arcade') => {
+    const params = new URLSearchParams(searchParams)
+    if (next === 'chess') params.delete('mode')
+    else params.set('mode', 'arcade')
+    setSearchParams(params, { replace: true })
+  }
+
+  if (!duelsEnabled) {
+    return <SoloGames />
+  }
+
+  return (
+    <div className="space-y-8">
+      <div
+        className="grid grid-cols-2 gap-px bg-border border border-border"
+        role="tablist"
+        aria-label={t('minigames.modesLabel')}
+      >
+        {([
+          {
+            key: 'chess' as const,
+            icon: Swords,
+            title: t('minigames.tabChess'),
+            sub: t('minigames.tabChessDesc'),
+          },
+          {
+            key: 'arcade' as const,
+            icon: Gamepad2,
+            title: t('minigames.tabArcade'),
+            sub: t('minigames.tabArcadeDesc'),
+          },
+        ]).map(({ key, icon: Icon, title, sub }) => {
+          const active = mode === key
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setMode(key)}
+              className={`px-4 sm:px-6 py-4 text-left transition-colors flex items-center gap-3.5 ${
+                active
+                  ? 'bg-accent text-accent-foreground'
+                  : 'bg-card text-muted-foreground hover:text-foreground hover:bg-muted/40'
+              }`}
+            >
+              <Icon size={20} strokeWidth={1.6} className="flex-shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="font-black text-sm sm:text-base tracking-tight leading-tight truncate">
+                  {title}
+                </div>
+                <div
+                  className={`font-mono-label text-[10px] mt-0.5 truncate ${
+                    active ? 'text-accent-foreground/80' : 'text-muted-foreground'
+                  }`}
+                >
+                  {sub}
+                </div>
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      {mode === 'chess' ? <DuelsBlock /> : <SoloGames />}
+    </div>
+  )
+}
+
+function SoloGames() {
   const { t } = useTranslation()
   const { user } = useAuth()
   const { push } = useToast()
+  const { confirm } = useConfirm()
 
   const [games, setGames] = useState<MiniGameInfo[]>([])
   const [active, setActive] = useState<MiniGameInfo | null>(null)
@@ -155,9 +241,13 @@ export default function MiniGames() {
 
   const handleDelete = async (score: MiniGameScore) => {
     if (!active) return
-    if (!confirm(t('minigames.deleteConfirm', { username: score.user.username }))) return
-    await miniGamesApi.deleteScore(score.id)
-    await refreshBoard(active.slug)
+    if (!(await confirm({ message: t('minigames.deleteConfirm', { username: score.user.username }), destructive: true }))) return
+    try {
+      await miniGamesApi.deleteScore(score.id)
+      await refreshBoard(active.slug)
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
+    }
   }
 
   const gameName = (slug: string) => t(`minigames.game.${slug}.name`, slug)

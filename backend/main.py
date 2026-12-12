@@ -17,9 +17,12 @@ from limiter import limiter
 from router_settings import get_setting
 from discord_notify import send_event_reminders
 from backup_scheduler import run_scheduled_backup
+from cloud_backup import run_scheduled_cloud_backup
 from media_photos import backfill_photos
+from media_videos import backfill_videos
+from souvenirs import lighten_card_images
 from lan_reminders import send_lan_countdown_reminders
-from quests import announce_monthly_contract
+from quests import announce_monthly_contract, freeze_closed_months
 from router_auth import router as auth_router
 from router_users import router as users_router
 from router_expenses import router as expenses_router
@@ -44,6 +47,7 @@ from router_settings import router as settings_router
 from router_activity import router as activity_router
 from router_audit import router as audit_router
 from router_backup import router as backup_router
+from router_cloud_backup import router as cloud_backup_router
 from router_chat import router as chat_router
 from router_trophies import router as trophies_router
 from router_lol import router as lol_router
@@ -51,6 +55,17 @@ from router_gametime import router as gametime_router
 from router_xp import router as xp_router
 from router_cards import router as cards_router
 from router_quests import router as quests_router
+from router_tracking import router as tracking_router
+from router_push import router as push_router
+from router_servers import router as servers_router
+from router_merch import router as merch_router
+from router_duel_bot import router as duel_bot_router
+from router_duels import router as duels_router
+from router_cosmetics import router as cosmetics_router
+import duels
+import push
+import tracked_wows
+import wargaming
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +78,38 @@ os.makedirs(os.path.join(upload_base, "media"), exist_ok=True)
 # Bring the database schema up to date via Alembic (safely adopts pre-Alembic
 # databases at the baseline revision — see db_migrate.py).
 run_migrations()
+
+# The tracked games beyond LoL (tracked_games.py), in the "Game tracking"
+# tab's order. Each one's flag (tracking_<key>_enabled) is off by default.
+tracked_wows.register()
+
+
+def _startup_catch_up() -> None:
+    """The closed months' contracts (instant), then gallery photos, gallery
+    videos and Souvenir cards. None raises."""
+    freeze_closed_months()
+    backfill_photos()
+    backfill_videos()
+    lighten_card_images()
+
+
+def run_duel_deadlines() -> None:
+    """Every hour: games of chess left two weeks without a move are closed
+    (duels.sweep; reading a game closes it too, this is for the ones nobody
+    opens), then the players whose time for a move is running out are
+    reminded (duels.send_reminders). Each costs one indexed read when there's
+    nothing to do."""
+    db = SessionLocal()
+    try:
+        duels.sweep(db)
+        duels.send_reminders(db)
+    except Exception:
+        logger.exception("Duel deadlines failed")
+    finally:
+        db.close()
+
+
+SCHEDULER_JOB_DEFAULTS = {"misfire_grace_time": 3600, "coalesce": True}
 
 
 @asynccontextmanager
@@ -80,20 +127,40 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
-    scheduler = BackgroundScheduler()
+    # Web Push's key pair, generated into data/ at the first start (push.py).
+    push.prepare()
+    # World of Warships' ship names, fetched behind if a Wargaming key is set
+    # (in memory only: Wargaming's terms forbid a permanent copy).
+    wargaming.prepare()
+
+    # APScheduler drops a job that starts more than a second late (its default
+    # grace time), without catching up: a busy Pi at 03:00 and the night has no
+    # archive. An hour of grace, and several missed runs count as one.
+    scheduler = BackgroundScheduler(job_defaults=SCHEDULER_JOB_DEFAULTS)
     scheduler.add_job(send_event_reminders, CronTrigger(hour=10, minute=0, timezone=tz))
     # J-10 / J-7 / J-1 before a LAN: check your dates before they lock.
     scheduler.add_job(send_lan_countdown_reminders, CronTrigger(hour=10, minute=0, timezone=tz))
     # The 1st of the month: the month's contract, on Discord.
     scheduler.add_job(announce_monthly_contract, CronTrigger(day=1, hour=10, minute=0, timezone=tz))
+    # Just after midnight: the month that just ended gets its contract's outcome
+    # frozen. Daily rather than on the 1st only, so a day the server was down
+    # is caught up the next night (the startup catch-up below does it too).
+    scheduler.add_job(freeze_closed_months, CronTrigger(hour=0, minute=5, timezone=tz))
+    scheduler.add_job(run_duel_deadlines, CronTrigger(minute=10, timezone=tz))
     if os.getenv("BACKUP_ENABLED", "true").lower() not in ("0", "false", "no"):
         # Off-hours by default (03:00) — the daily reminder job above runs at 10:00,
         # and neither should land during a LAN party's peak activity window.
         scheduler.add_job(run_scheduled_backup, CronTrigger(hour=3, minute=0, timezone=tz))
+    # The off-site copy (cloud_backup.py), after the local archive; a no-op
+    # unless an admin connected a storage and switched it on.
+    scheduler.add_job(run_scheduled_cloud_backup, CronTrigger(hour=3, minute=30, timezone=tz))
     # Once, now, in the background: photos stored before 1.5.1 (or brought back
     # by restoring an older backup — the restore restarts the process) get their
-    # metadata stripped and a thumbnail. A no-op once they all have one.
-    scheduler.add_job(backfill_photos)
+    # metadata stripped and a thumbnail; then a locked Souvenir card still on
+    # its original photo (a restart during the pass that follows a lock) gets
+    # its lighter image. One job, so never two photos decoded at once. A no-op
+    # once everything is done.
+    scheduler.add_job(_startup_catch_up)
     scheduler.start()
     app.state.scheduler = scheduler
 
@@ -102,7 +169,7 @@ async def lifespan(app: FastAPI):
     scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="LAN Party Manager API", version="1.5.3", lifespan=lifespan)
+app = FastAPI(title="LAN Party Manager API", version="1.6.0", lifespan=lifespan)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -147,7 +214,16 @@ app.include_router(gametime_router,    prefix="/api/gametime",    tags=["Game ti
 app.include_router(xp_router,          prefix="/api/xp",          tags=["XP"])
 app.include_router(cards_router,       prefix="/api/cards",       tags=["Cards"])
 app.include_router(quests_router,      prefix="/api/quests",      tags=["Quests"])
+app.include_router(tracking_router,    prefix="/api/tracking",    tags=["Tracking"])
+app.include_router(push_router,        prefix="/api/push",        tags=["Push"])
+app.include_router(servers_router,     prefix="/api/servers",     tags=["Servers"])
+app.include_router(merch_router,       prefix="/api/merch",       tags=["Merch"])
+# Before the duels: /api/duels/bot/... must never be read as a duel id.
+app.include_router(duel_bot_router,    prefix="/api/duels/bot",   tags=["Duels"])
+app.include_router(duels_router,       prefix="/api/duels",       tags=["Duels"])
+app.include_router(cosmetics_router,   prefix="/api/cosmetics",   tags=["Cosmetics"])
 app.include_router(audit_router,       prefix="/api/audit",       tags=["Audit"])
+app.include_router(cloud_backup_router, prefix="/api/backup/cloud", tags=["Backup"])
 app.include_router(backup_router,      prefix="/api/backup",      tags=["Backup"])
 
 

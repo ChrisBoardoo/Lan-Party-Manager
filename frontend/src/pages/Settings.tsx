@@ -1,22 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig, CURRENCIES } from '../contexts/AppConfigContext'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
 import AnnouncementsManager from '../components/AnnouncementsManager'
 import KioskManager from '../components/KioskManager'
 import DeletedUsersHistory from '../components/DeletedUsersHistory'
 import TrophiesAdminCard from '../components/trophies/TrophiesAdminCard'
+import ServersAdminCard from '../components/servers/ServersAdminCard'
+import MerchAdminCard from '../components/merch/MerchAdminCard'
 import BackupModal, { RestoreModal } from '../components/BackupModal'
-import { settingsApi, backupApi } from '../lib/api'
+import CloudBackup from '../components/CloudBackup'
+import WargamingApiKey from '../components/WargamingApiKey'
+import { settingsApi, backupApi, trackingApi } from '../lib/api'
 import { useLoad } from '../hooks/useLoad'
 import LoadError from '../components/ui/LoadError'
 import { AppSetting } from '../types'
 import Button from '../components/ui/Button'
 import { formatBytes } from '../components/ui/Lightbox'
 import ExternalLinkButton from '../components/ui/ExternalLink'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import QRCode from 'react-qr-code'
 import { wifiQrPayload } from '../lib/wifiQr'
 import { Save, Download, Upload, Eye, EyeOff, Copy, Check, ExternalLink, Send, CheckCircle2, AlertCircle, AlertTriangle, HardDrive } from 'lucide-react'
@@ -282,89 +287,53 @@ function FeatureToggleRow({
   )
 }
 
-/** The Craving Chat window: days before/after a LAN, and "always open". Shown
- *  under the chat's own toggle while the chat is on (router_chat._window_open). */
-function ChatWindowRows({
+/** One switch per tracked game (backend tracked_games.py — Games › Game
+ *  tracking), in the registry's order. The flag is `tracking_<key>_enabled`:
+ *  router_settings.settable_keys() adds one per registered game. Nothing while
+ *  the registry is empty, which it is until a game ships. */
+function TrackedGameToggles({
   settings,
-  onSave,
+  onToggle,
 }: {
   settings: AppSetting[]
-  onSave: (key: string, value: string) => Promise<void>
+  onToggle: (key: string, value: string) => Promise<void>
 }) {
   const { t } = useTranslation()
-  const { refreshConfig } = useAppConfig()
-  const stored = (key: string) => settings.find((s) => s.key === key)?.value ?? ''
-  const [days, setDays] = useState({
-    craving_chat_open_days_before: stored('craving_chat_open_days_before'),
-    craving_chat_close_days_after: stored('craving_chat_close_days_after'),
-  })
-  const [status, setStatus] = useState<{ key: string; ok: boolean } | null>(null)
-  const always = stored('craving_chat_always_open') === 'true'
-  const storedBefore = stored('craving_chat_open_days_before')
-  const storedAfter = stored('craving_chat_close_days_after')
-  // The settings may arrive after the first render: show what's stored.
-  useEffect(() => {
-    setDays({ craving_chat_open_days_before: storedBefore, craving_chat_close_days_after: storedAfter })
-  }, [storedBefore, storedAfter])
-
-  const save = async (key: keyof typeof days) => {
-    const value = days[key].trim()
-    if (value === stored(key)) return
-    if (value !== '' && (!/^\d+$/.test(value) || Number(value) > 365)) {
-      setStatus({ key, ok: false })
-      return
-    }
-    await onSave(key, value)
-    await refreshConfig()
-    setStatus({ key, ok: true })
+  const games = useLoad(() => trackingApi.games(), [])
+  if (games.error) {
+    return (
+      <div className="px-4 py-4 border-b border-border last:border-0">
+        <LoadError message={games.error} onRetry={games.retry} />
+      </div>
+    )
   }
-
-  const field = (key: keyof typeof days, label: string, placeholder: string, disabled = false) => (
-    <label className={`flex flex-col gap-1.5 ${disabled ? 'opacity-40' : ''}`}>
-      <span className="font-mono-label text-[10px] text-muted-foreground">{label}</span>
-      <input
-        type="number"
-        min={0}
-        max={365}
-        inputMode="numeric"
-        value={days[key]}
-        placeholder={placeholder}
-        disabled={disabled}
-        onChange={(e) => setDays({ ...days, [key]: e.target.value })}
-        onBlur={() => save(key)}
-        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-        className="w-28 h-9 px-3 bg-input border border-border text-foreground text-sm focus:border-accent outline-none"
-      />
-      {status?.key === key && (
-        <span className={`font-mono-label text-[10px] ${status.ok ? 'text-green-400' : 'text-red-400'}`}>
-          {status.ok ? t('settings.chatDaysSaved') : t('settings.chatDaysInvalid')}
-        </span>
-      )}
-    </label>
-  )
-
   return (
-    <div className="border-b border-border bg-muted/30">
-      <div className="px-4 py-4 pl-8 space-y-3">
-        <p className="font-mono-label text-foreground">{t('settings.chatWindowTitle')}</p>
-        <div className="flex flex-wrap gap-6">
-          {/* "Always open" has no "before": a room opens as soon as its LAN exists. */}
-          {field('craving_chat_open_days_before', t('settings.chatDaysBeforeLabel'), '30', always)}
-          {field('craving_chat_close_days_after', t('settings.chatDaysAfterLabel'), '15')}
-        </div>
-        <p className="text-xs text-muted-foreground">{t('settings.chatDaysHint')}</p>
-      </div>
-      <div className="pl-4">
-        <FeatureToggleRow
-          settingKey="craving_chat_always_open"
-          label={t('settings.chatAlwaysOpenLabel')}
-          description={t('settings.chatAlwaysOpenDesc')}
-          value={stored('craving_chat_always_open') || null}
-          onToggle={onSave}
-          defaultOff
-        />
-      </div>
-    </div>
+    <>
+      {(games.data ?? []).map((g) => {
+        const key = `tracking_${g.key}_enabled`
+        return (
+          <Fragment key={key}>
+            <FeatureToggleRow
+              settingKey={key}
+              label={t('settings.trackingToggleLabel', { game: g.name })}
+              description={t('settings.trackingToggleDesc', {
+                game: g.name,
+                identity: t(g.identity === 'steam' ? 'settings.trackingIdentitySteam' : 'settings.trackingIdentityAccount'),
+              })}
+              value={settings.find((s) => s.key === key)?.value ?? null}
+              onToggle={onToggle}
+              defaultOff
+            />
+            {/* World of Warships' ship names come from the Wargaming API, with the admin's own key. */}
+            {g.key === 'wows' && (
+              <div className="px-4 py-4 sm:pl-8 border-b border-border last:border-0 bg-muted/20">
+                <WargamingApiKey />
+              </div>
+            )}
+          </Fragment>
+        )
+      })}
+    </>
   )
 }
 
@@ -472,10 +441,11 @@ function DiscordTest({ hasWebhook }: { hasWebhook: boolean }) {
         {hasWebhook ? t('settings.discordTestDesc') : t('settings.discordTestNoWebhook')}
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <Button size="sm" variant="outline" disabled={!hasWebhook || busy !== null} onClick={() => run('announcement')}>
+        {/* Wrapping allowed: the French labels are wider than a 390 px phone. */}
+        <Button size="sm" variant="outline" className="max-w-full !whitespace-normal" disabled={!hasWebhook || busy !== null} onClick={() => run('announcement')}>
           <Send size={12} /> {busy === 'announcement' ? t('settings.discordTesting') : t('settings.discordTestAnnouncement')}
         </Button>
-        <Button size="sm" variant="outline" disabled={!hasWebhook || busy !== null} onClick={() => run('reminder')}>
+        <Button size="sm" variant="outline" className="max-w-full !whitespace-normal" disabled={!hasWebhook || busy !== null} onClick={() => run('reminder')}>
           <Send size={12} /> {busy === 'reminder' ? t('settings.discordTesting') : t('settings.discordTestReminder')}
         </Button>
         {result && (
@@ -494,6 +464,7 @@ function RestoreBackup() {
   const fileRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [status, setStatus] = useState<'idle' | 'restoring' | 'done' | 'error'>('idle')
+  const { confirm } = useConfirm()
 
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]
@@ -502,9 +473,9 @@ function RestoreBackup() {
 
   // The upload, the server's restore and its restart all play out in the
   // RestoreModal, which reloads the page once the server is back.
-  const run = () => {
+  const run = async () => {
     if (!file) return
-    if (!confirm(t('settings.restoreConfirm'))) return
+    if (!(await confirm({ message: t('settings.restoreConfirm'), destructive: true }))) return
     setStatus('restoring')
   }
 
@@ -626,12 +597,115 @@ function StorageStatus() {
   )
 }
 
+type SettingsTab = 'general' | 'features' | 'lan' | 'integrations' | 'system'
+
+const SETTINGS_TABS: readonly SettingsTab[] = ['general', 'features', 'lan', 'integrations', 'system']
+
+const FEATURE_PRESETS: Record<'essential' | 'friends' | 'all', Record<string, 'true' | 'false'>> = {
+  essential: {
+    treasury_enabled: 'true',
+    prizes_enabled: 'false',
+    sponsors_enabled: 'false',
+    planning_enabled: 'true',
+    gear_enabled: 'false',
+    groceries_enabled: 'true',
+    checklist_enabled: 'true',
+    servers_enabled: 'false',
+    games_enabled: 'false',
+    minigames_enabled: 'false',
+    duels_enabled: 'false',
+    streams_enabled: 'false',
+    lol_stats_enabled: 'false',
+    gametime_enabled: 'false',
+    craving_chat_enabled: 'true',
+    trophies_enabled: 'false',
+    recap_enabled: 'false',
+    setup_enabled: 'false',
+    xp_enabled: 'false',
+    quests_enabled: 'false',
+    cards_enabled: 'false',
+    cards_trading_enabled: 'false',
+    cards_recycling_enabled: 'false',
+    avatar_frames_enabled: 'false',
+    push_enabled: 'false',
+    merch_enabled: 'false',
+    merch_size_enabled: 'false',
+  },
+  friends: {
+    treasury_enabled: 'true',
+    prizes_enabled: 'false',
+    sponsors_enabled: 'false',
+    planning_enabled: 'true',
+    gear_enabled: 'true',
+    groceries_enabled: 'true',
+    checklist_enabled: 'true',
+    servers_enabled: 'true',
+    games_enabled: 'true',
+    minigames_enabled: 'true',
+    duels_enabled: 'true',
+    streams_enabled: 'true',
+    lol_stats_enabled: 'false',
+    gametime_enabled: 'false',
+    craving_chat_enabled: 'true',
+    trophies_enabled: 'true',
+    recap_enabled: 'true',
+    setup_enabled: 'true',
+    xp_enabled: 'false',
+    quests_enabled: 'false',
+    cards_enabled: 'false',
+    cards_trading_enabled: 'false',
+    cards_recycling_enabled: 'false',
+    avatar_frames_enabled: 'false',
+    push_enabled: 'true',
+    merch_enabled: 'false',
+    merch_size_enabled: 'true',
+  },
+  all: {
+    treasury_enabled: 'true',
+    prizes_enabled: 'false',
+    sponsors_enabled: 'true',
+    planning_enabled: 'true',
+    gear_enabled: 'true',
+    groceries_enabled: 'true',
+    checklist_enabled: 'true',
+    servers_enabled: 'true',
+    games_enabled: 'true',
+    minigames_enabled: 'true',
+    duels_enabled: 'true',
+    streams_enabled: 'true',
+    lol_stats_enabled: 'true',
+    gametime_enabled: 'true',
+    craving_chat_enabled: 'true',
+    trophies_enabled: 'true',
+    recap_enabled: 'true',
+    setup_enabled: 'true',
+    xp_enabled: 'true',
+    quests_enabled: 'true',
+    cards_enabled: 'true',
+    cards_trading_enabled: 'true',
+    cards_recycling_enabled: 'true',
+    avatar_frames_enabled: 'true',
+    push_enabled: 'true',
+    merch_enabled: 'true',
+    merch_size_enabled: 'true',
+  },
+}
+
 export default function Settings() {
   const { user } = useAuth()
-  const { prizesEnabled, planningEnabled, trophiesEnabled } = useAppConfig()
+  const { prizesEnabled, planningEnabled, trophiesEnabled, serversEnabled, merchEnabled, refreshConfig } = useAppConfig()
   const { t } = useTranslation()
+  const { push } = useToast()
+  const { confirm } = useConfirm()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawTab = searchParams.get('tab') as SettingsTab | null
+  const activeTab: SettingsTab = rawTab && SETTINGS_TABS.includes(rawTab) ? rawTab : 'general'
+  const setTab = (tab: SettingsTab) => {
+    setSearchParams(tab === 'general' ? {} : { tab }, { replace: true })
+  }
   const [settings, setSettings] = useState<AppSetting[]>([])
   const [backingUp, setBackingUp] = useState(false)
+  const [applyingPreset, setApplyingPreset] = useState<string | null>(null)
 
   const load = async () => {
     setSettings(await settingsApi.getAll())
@@ -646,6 +720,22 @@ export default function Settings() {
   const handleSave = async (key: string, value: string) => {
     await settingsApi.update(key, value || null)
     await load()
+  }
+
+  const applyPreset = async (presetId: 'essential' | 'friends' | 'all') => {
+    const label = t(`settings.presets.${presetId}`)
+    if (!(await confirm(t('settings.presets.confirm', { name: label })))) return
+    setApplyingPreset(presetId)
+    try {
+      const entries = Object.entries(FEATURE_PRESETS[presetId])
+      await Promise.all(entries.map(([k, v]) => settingsApi.update(k, v)))
+      await Promise.all([load(), refreshConfig()])
+      push(t('settings.presets.applied'))
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
+    } finally {
+      setApplyingPreset(null)
+    }
   }
 
   const handleBackup = () => setBackingUp(true)
@@ -726,7 +816,7 @@ export default function Settings() {
   return (
     <main className="max-w-6xl mx-auto px-6 py-12">
       {error && <LoadError message={error} onRetry={retry} />}
-      <div className="mb-12">
+      <div className="mb-8">
         <div className="font-mono-label text-accent mb-3">{t('settings.tagline')}</div>
         <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none">
           {t('settings.heroLine1')}
@@ -735,30 +825,78 @@ export default function Settings() {
         </h1>
       </div>
 
-      {/* Currency */}
-      <section className="mb-10">
-        <div className="flex items-center gap-3 mb-4">
-          <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.currencySectionTitle')}</h2>
-          <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
-        </div>
-        <p className="text-sm text-muted-foreground mb-6">
-          {t('settings.currencySectionDesc')}
-        </p>
-        <div className="border border-border bg-card">
-          {loading ? (
-            <div className="p-8 text-center">
-              <p className="font-mono-label text-muted-foreground animate-pulse">{t('common.loading')}</p>
-            </div>
-          ) : (
-            <CurrencyRow
-              value={settings.find((s) => s.key === 'currency')?.value ?? null}
-              onSave={handleSave}
-            />
-          )}
-        </div>
-      </section>
+      {/* Category tabs — URL-synced (?tab=) so admins can bookmark or jump straight to a section */}
+      <nav
+        aria-label={t('settings.tagline')}
+        className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-8 border-b border-border -mx-1 px-1"
+      >
+        {SETTINGS_TABS.map((tab) => {
+          const active = activeTab === tab
+          return (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setTab(tab)}
+              aria-current={active ? 'page' : undefined}
+              className={`font-mono-label text-xs px-3.5 py-2.5 border whitespace-nowrap shrink-0 transition-colors ${
+                active
+                  ? 'border-accent bg-accent text-accent-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground'
+              }`}
+            >
+              {t(`settings.tabs.${tab}`)}
+            </button>
+          )
+        })}
+      </nav>
 
-      {/* Features */}
+      {/* TAB 1: General (Currency, Announcements, Removed accounts) */}
+      {activeTab === 'general' && (
+        <>
+          <section className="mb-10">
+            <div className="flex items-center gap-3 mb-4">
+              <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.currencySectionTitle')}</h2>
+              <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
+            </div>
+            <p className="text-sm text-muted-foreground mb-6">
+              {t('settings.currencySectionDesc')}
+            </p>
+            <div className="border border-border bg-card">
+              {loading ? (
+                <div className="p-8 text-center">
+                  <p className="font-mono-label text-muted-foreground animate-pulse">{t('common.loading')}</p>
+                </div>
+              ) : (
+                <CurrencyRow
+                  value={settings.find((s) => s.key === 'currency')?.value ?? null}
+                  onSave={handleSave}
+                />
+              )}
+            </div>
+          </section>
+
+          <section className="mb-10">
+            <div className="flex items-center gap-3 mb-4">
+              <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.announcementsSectionTitle')}</h2>
+              <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
+            </div>
+            <p className="text-sm text-muted-foreground mb-6">{t('settings.announcementsSectionDesc')}</p>
+            <AnnouncementsManager />
+          </section>
+
+          <section className="mb-10">
+            <div className="flex items-center gap-3 mb-4">
+              <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.removedUsersSectionTitle')}</h2>
+              <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
+            </div>
+            <p className="text-sm text-muted-foreground mb-6">{t('settings.removedUsersSectionDesc')}</p>
+            <DeletedUsersHistory />
+          </section>
+        </>
+      )}
+
+      {/* TAB 2: Features (3 1-click presets + 4 grouped families) */}
+      {activeTab === 'features' && (
       <section className="mb-10">
         <div className="flex items-center gap-3 mb-4">
           <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.featuresSectionTitle')}</h2>
@@ -767,28 +905,41 @@ export default function Settings() {
         <p className="text-sm text-muted-foreground mb-6">
           {t('settings.featuresSectionDesc')}
         </p>
-        <div className="border border-border bg-card">
-          {loading ? (
-            <div className="p-8 text-center">
-              <p className="font-mono-label text-muted-foreground animate-pulse">{t('common.loading')}</p>
-            </div>
-          ) : (
-            <>
-              <FeatureToggleRow
-                settingKey="sponsors_enabled"
-                label={t('settings.sponsorsToggleLabel')}
-                description={t('settings.sponsorsToggleDesc')}
-                value={settings.find((s) => s.key === 'sponsors_enabled')?.value ?? null}
-                onToggle={handleSave}
-              />
-              <FeatureToggleRow
-                settingKey="prizes_enabled"
-                label={t('settings.prizesToggleLabel')}
-                description={t('settings.prizesToggleDesc')}
-                value={settings.find((s) => s.key === 'prizes_enabled')?.value ?? null}
-                onToggle={handleSave}
-              />
-              {/* Prizes takes Treasury's place — hide the now-overridden toggle. */}
+
+        {/* 1-click presets */}
+        <div className="mb-6">
+          <p className="font-mono-label text-[10px] text-muted-foreground mb-2.5">{t('settings.presets.title')}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {(['essential', 'friends', 'all'] as const).map((presetId) => (
+              <button
+                key={presetId}
+                type="button"
+                disabled={loading || applyingPreset !== null}
+                onClick={() => void applyPreset(presetId)}
+                className="border border-border bg-card p-4 text-left hover:border-accent transition-colors disabled:opacity-50"
+              >
+                <p className="font-mono-label text-xs text-accent mb-1">
+                  {applyingPreset === presetId ? t('common.saving') : t(`settings.presets.${presetId}`)}
+                </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {t(`settings.presets.${presetId}Desc`)}
+                </p>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="border border-border bg-card p-8 text-center">
+            <p className="font-mono-label text-muted-foreground animate-pulse">{t('common.loading')}</p>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Family 1: LAN & Logistics */}
+            <div className="border border-border bg-card">
+              <div className="px-6 py-3 border-b border-border bg-muted/40">
+                <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.logistics')}</p>
+              </div>
               {!prizesEnabled && (
                 <FeatureToggleRow
                   settingKey="treasury_enabled"
@@ -799,6 +950,20 @@ export default function Settings() {
                 />
               )}
               <FeatureToggleRow
+                settingKey="prizes_enabled"
+                label={t('settings.prizesToggleLabel')}
+                description={t('settings.prizesToggleDesc')}
+                value={settings.find((s) => s.key === 'prizes_enabled')?.value ?? null}
+                onToggle={handleSave}
+              />
+              <FeatureToggleRow
+                settingKey="sponsors_enabled"
+                label={t('settings.sponsorsToggleLabel')}
+                description={t('settings.sponsorsToggleDesc')}
+                value={settings.find((s) => s.key === 'sponsors_enabled')?.value ?? null}
+                onToggle={handleSave}
+              />
+              <FeatureToggleRow
                 settingKey="planning_enabled"
                 label={t('settings.planningToggleLabel')}
                 description={t('settings.planningToggleDesc')}
@@ -806,6 +971,24 @@ export default function Settings() {
                 onToggle={handleSave}
                 defaultOff
               />
+              {planningEnabled && (
+                <>
+                  <FeatureToggleRow
+                    settingKey="planning_default_can_propose"
+                    label={t('settings.planningProposeToggleLabel')}
+                    description={t('settings.planningProposeToggleDesc')}
+                    value={settings.find((s) => s.key === 'planning_default_can_propose')?.value ?? null}
+                    onToggle={handleSave}
+                  />
+                  <FeatureToggleRow
+                    settingKey="planning_default_can_vote"
+                    label={t('settings.planningVoteToggleLabel')}
+                    description={t('settings.planningVoteToggleDesc')}
+                    value={settings.find((s) => s.key === 'planning_default_can_vote')?.value ?? null}
+                    onToggle={handleSave}
+                  />
+                </>
+              )}
               <FeatureToggleRow
                 settingKey="gear_enabled"
                 label={t('settings.gearToggleLabel')}
@@ -831,6 +1014,29 @@ export default function Settings() {
                 defaultOff
               />
               <FeatureToggleRow
+                settingKey="servers_enabled"
+                label={t('settings.serversToggleLabel')}
+                description={t('settings.serversToggleDesc')}
+                value={settings.find((s) => s.key === 'servers_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+            </div>
+
+            {/* Family 2: Games & Competition */}
+            <div className="border border-border bg-card">
+              <div className="px-6 py-3 border-b border-border bg-muted/40">
+                <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.games')}</p>
+              </div>
+              <FeatureToggleRow
+                settingKey="games_enabled"
+                label={t('settings.gamesToggleLabel')}
+                description={t('settings.gamesToggleDesc')}
+                value={settings.find((s) => s.key === 'games_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+              <FeatureToggleRow
                 settingKey="minigames_enabled"
                 label={t('settings.minigamesToggleLabel')}
                 description={t('settings.minigamesToggleDesc')}
@@ -839,10 +1045,56 @@ export default function Settings() {
                 defaultOff
               />
               <FeatureToggleRow
-                settingKey="games_enabled"
-                label={t('settings.gamesToggleLabel')}
-                description={t('settings.gamesToggleDesc')}
-                value={settings.find((s) => s.key === 'games_enabled')?.value ?? null}
+                settingKey="duels_enabled"
+                label={t('settings.duelsToggleLabel')}
+                description={t('settings.duelsToggleDesc')}
+                value={settings.find((s) => s.key === 'duels_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+              <FeatureToggleRow
+                settingKey="streams_enabled"
+                label={t('settings.streamsToggleLabel')}
+                description={t('settings.streamsToggleDesc')}
+                value={settings.find((s) => s.key === 'streams_enabled')?.value ?? null}
+                onToggle={handleSave}
+              />
+              <FeatureToggleRow
+                settingKey="lol_stats_enabled"
+                label={t('settings.lolStatsToggleLabel')}
+                description={t('settings.lolStatsToggleDesc')}
+                value={settings.find((s) => s.key === 'lol_stats_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+              <FeatureToggleRow
+                settingKey="gametime_enabled"
+                label={t('settings.gametimeToggleLabel')}
+                description={t('settings.gametimeToggleDesc')}
+                value={settings.find((s) => s.key === 'gametime_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+              <TrackedGameToggles settings={settings} onToggle={handleSave} />
+            </div>
+
+            {/* Family 3: Crew & Gamification */}
+            <div className="border border-border bg-card">
+              <div className="px-6 py-3 border-b border-border bg-muted/40">
+                <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.crew')}</p>
+              </div>
+              <FeatureToggleRow
+                settingKey="craving_chat_enabled"
+                label={t('settings.cravingChatToggleLabel')}
+                description={t('settings.cravingChatToggleDesc')}
+                value={settings.find((s) => s.key === 'craving_chat_enabled')?.value ?? null}
+                onToggle={handleSave}
+              />
+              <FeatureToggleRow
+                settingKey="trophies_enabled"
+                label={t('settings.trophiesToggleLabel')}
+                description={t('settings.trophiesToggleDesc')}
+                value={settings.find((s) => s.key === 'trophies_enabled')?.value ?? null}
                 onToggle={handleSave}
                 defaultOff
               />
@@ -859,54 +1111,6 @@ export default function Settings() {
                 label={t('settings.setupToggleLabel')}
                 description={t('settings.setupToggleDesc')}
                 value={settings.find((s) => s.key === 'setup_enabled')?.value ?? null}
-                onToggle={handleSave}
-                defaultOff
-              />
-              <FeatureToggleRow
-                settingKey="streams_enabled"
-                label={t('settings.streamsToggleLabel')}
-                description={t('settings.streamsToggleDesc')}
-                value={settings.find((s) => s.key === 'streams_enabled')?.value ?? null}
-                onToggle={handleSave}
-              />
-              <FeatureToggleRow
-                settingKey="merch_size_enabled"
-                label={t('settings.merchSizeToggleLabel')}
-                description={t('settings.merchSizeToggleDesc')}
-                value={settings.find((s) => s.key === 'merch_size_enabled')?.value ?? null}
-                onToggle={handleSave}
-              />
-              <FeatureToggleRow
-                settingKey="craving_chat_enabled"
-                label={t('settings.cravingChatToggleLabel')}
-                description={t('settings.cravingChatToggleDesc')}
-                value={settings.find((s) => s.key === 'craving_chat_enabled')?.value ?? null}
-                onToggle={handleSave}
-              />
-              {settings.find((s) => s.key === 'craving_chat_enabled')?.value !== 'false' && (
-                <ChatWindowRows settings={settings} onSave={handleSave} />
-              )}
-              <FeatureToggleRow
-                settingKey="trophies_enabled"
-                label={t('settings.trophiesToggleLabel')}
-                description={t('settings.trophiesToggleDesc')}
-                value={settings.find((s) => s.key === 'trophies_enabled')?.value ?? null}
-                onToggle={handleSave}
-                defaultOff
-              />
-              <FeatureToggleRow
-                settingKey="lol_stats_enabled"
-                label={t('settings.lolStatsToggleLabel')}
-                description={t('settings.lolStatsToggleDesc')}
-                value={settings.find((s) => s.key === 'lol_stats_enabled')?.value ?? null}
-                onToggle={handleSave}
-                defaultOff
-              />
-              <FeatureToggleRow
-                settingKey="gametime_enabled"
-                label={t('settings.gametimeToggleLabel')}
-                description={t('settings.gametimeToggleDesc')}
-                value={settings.find((s) => s.key === 'gametime_enabled')?.value ?? null}
                 onToggle={handleSave}
                 defaultOff
               />
@@ -942,30 +1146,61 @@ export default function Settings() {
                 onToggle={handleSave}
                 defaultOff
               />
-              {/* The two planning behaviour toggles only matter once planning is on. */}
-              {planningEnabled && (
-                <>
-                  <FeatureToggleRow
-                    settingKey="planning_default_can_propose"
-                    label={t('settings.planningProposeToggleLabel')}
-                    description={t('settings.planningProposeToggleDesc')}
-                    value={settings.find((s) => s.key === 'planning_default_can_propose')?.value ?? null}
-                    onToggle={handleSave}
-                  />
-                  <FeatureToggleRow
-                    settingKey="planning_default_can_vote"
-                    label={t('settings.planningVoteToggleLabel')}
-                    description={t('settings.planningVoteToggleDesc')}
-                    value={settings.find((s) => s.key === 'planning_default_can_vote')?.value ?? null}
-                    onToggle={handleSave}
-                  />
-                </>
-              )}
-            </>
-          )}
-        </div>
-      </section>
+              <FeatureToggleRow
+                settingKey="cards_recycling_enabled"
+                label={t('settings.cardsRecyclingToggleLabel')}
+                description={t('settings.cardsRecyclingToggleDesc')}
+                value={settings.find((s) => s.key === 'cards_recycling_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+              <FeatureToggleRow
+                settingKey="avatar_frames_enabled"
+                label={t('settings.avatarFramesToggleLabel')}
+                description={t('settings.avatarFramesToggleDesc')}
+                value={settings.find((s) => s.key === 'avatar_frames_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+            </div>
 
+            {/* Family 4: Notifications & Merch */}
+            <div className="border border-border bg-card">
+              <div className="px-6 py-3 border-b border-border bg-muted/40">
+                <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.extras')}</p>
+              </div>
+              <FeatureToggleRow
+                settingKey="push_enabled"
+                label={t('settings.pushToggleLabel')}
+                description={t('settings.pushToggleDesc')}
+                value={settings.find((s) => s.key === 'push_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+              <FeatureToggleRow
+                settingKey="merch_enabled"
+                label={t('settings.merchToggleLabel')}
+                description={t('settings.merchToggleDesc')}
+                value={settings.find((s) => s.key === 'merch_enabled')?.value ?? null}
+                onToggle={handleSave}
+                defaultOff
+              />
+              <FeatureToggleRow
+                settingKey="merch_size_enabled"
+                label={t('settings.merchSizeToggleLabel')}
+                description={t('settings.merchSizeToggleDesc')}
+                value={settings.find((s) => s.key === 'merch_size_enabled')?.value ?? null}
+                onToggle={handleSave}
+              />
+            </div>
+          </div>
+        )}
+      </section>
+      )}
+
+      {/* TAB 3: LAN & Content (Trophies, Kiosk, WiFi, Servers, Merch) */}
+      {activeTab === 'lan' && (
+      <>
       {/* Trophy cabinet — the definitions; awarding happens on each event's page */}
       {trophiesEnabled && (
         <section className="mb-10">
@@ -977,16 +1212,6 @@ export default function Settings() {
           <TrophiesAdminCard />
         </section>
       )}
-
-      {/* Announcements / PA */}
-      <section className="mb-10">
-        <div className="flex items-center gap-3 mb-4">
-          <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.announcementsSectionTitle')}</h2>
-          <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
-        </div>
-        <p className="text-sm text-muted-foreground mb-6">{t('settings.announcementsSectionDesc')}</p>
-        <AnnouncementsManager />
-      </section>
 
       {/* Big Screen / Kiosk */}
       <section className="mb-10">
@@ -1070,6 +1295,49 @@ export default function Settings() {
         {!loading && <WifiPreview settings={settings} />}
       </section>
 
+      {/* Game servers — shown on each LAN's page and on the kiosk */}
+      {serversEnabled && (
+        <section className="mb-10">
+          <div className="flex items-center gap-3 mb-4">
+            <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.serversSectionTitle')}</h2>
+            <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
+          </div>
+          <p className="text-sm text-muted-foreground mb-6">{t('settings.serversSectionDesc')}</p>
+          <ServersAdminCard />
+        </section>
+      )}
+
+      {/* Merch — always here, so the catalogue can be filled before members
+          see it (the switch is with the other features above). */}
+      <section className="mb-10">
+        <div className="flex items-center gap-3 mb-4">
+          <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.merchSectionTitle')}</h2>
+          <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
+        </div>
+        <p className="text-sm text-muted-foreground mb-6">
+          {t('settings.merchSectionDesc')}{' '}
+          {!merchEnabled && <span className="text-foreground">{t('settings.merchSectionOff')}</span>}
+        </p>
+        {!loading && (
+          <div className="border border-border bg-card mb-4">
+            <FeatureToggleRow
+              settingKey="merch_kiosk_enabled"
+              label={t('settings.merchKioskToggleLabel')}
+              description={t('settings.merchKioskToggleDesc')}
+              value={settings.find((s) => s.key === 'merch_kiosk_enabled')?.value ?? null}
+              onToggle={handleSave}
+              defaultOff
+            />
+          </div>
+        )}
+        <MerchAdminCard />
+      </section>
+      </>
+      )}
+
+      {/* TAB 4: Integrations (Twitch, Discord, Discord SSO, Steam, Email) */}
+      {activeTab === 'integrations' && (
+      <>
       {/* Twitch API settings */}
       <section className="mb-10">
         <div className="flex items-center gap-3 mb-4">
@@ -1312,14 +1580,19 @@ export default function Settings() {
           )}
         </div>
       </section>
+      </>
+      )}
 
+      {/* TAB 5: System (Backup, Storage, Deployment) */}
+      {activeTab === 'system' && (
+      <>
       {/* Data backup */}
       <section className="mb-10">
         <h2 className="text-xl font-black tracking-tight text-foreground mb-4">{t('settings.backupSectionTitle')}</h2>
         <p className="text-sm text-muted-foreground mb-6">
           {t('settings.backupDesc')}
         </p>
-        <div className="border border-border bg-card p-6 flex items-center justify-between">
+        <div className="border border-border bg-card p-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="font-mono-label text-foreground mb-1">{t('settings.fullBackupLabel')}</p>
             <p className="text-xs text-muted-foreground">
@@ -1333,6 +1606,7 @@ export default function Settings() {
         </div>
         {backingUp && <BackupModal onClose={() => setBackingUp(false)} />}
         <RestoreBackup />
+        <CloudBackup />
       </section>
 
       {/* Storage */}
@@ -1367,7 +1641,7 @@ export default function Settings() {
               <div>
                 <p className="font-mono-label text-muted-foreground text-[10px] mb-1">{label}</p>
                 <p className="font-mono text-sm text-foreground">{repo}</p>
-                <p className="font-mono-label text-muted-foreground text-[10px] mt-1">:latest · :1.5.3</p>
+                <p className="font-mono-label text-muted-foreground text-[10px] mt-1">:latest · :1.6.0</p>
               </div>
               <ExternalLink size={12} strokeWidth={1.5} className="text-muted-foreground group-hover:text-accent transition-colors flex-shrink-0" />
             </ExternalLinkButton>
@@ -1377,16 +1651,8 @@ export default function Settings() {
         {/* Compose snippet */}
         <ComposeBlock />
       </section>
-
-      {/* Removed accounts (deleted — and, eventually, banned) */}
-      <section className="mb-10">
-        <div className="flex items-center gap-3 mb-4">
-          <h2 className="text-xl font-black tracking-tight text-foreground">{t('settings.removedUsersSectionTitle')}</h2>
-          <span className="font-mono-label text-accent text-xs">{t('settings.adminOnlyTag')}</span>
-        </div>
-        <p className="text-sm text-muted-foreground mb-6">{t('settings.removedUsersSectionDesc')}</p>
-        <DeletedUsersHistory />
-      </section>
+      </>
+      )}
     </main>
   )
 }

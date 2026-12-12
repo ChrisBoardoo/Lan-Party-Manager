@@ -156,8 +156,19 @@ def create_access_token(user: models.User, expires_delta: Optional[timedelta] = 
 
 
 def revoke_sessions(user: models.User) -> None:
-    """Invalidate every token issued so far for `user` (caller commits)."""
+    """Invalidate every token issued so far for `user`, and drop the devices
+    their push notifications go to (caller commits). A phone subscribed with a
+    stolen session would otherwise keep receiving them — payments included —
+    after the password change meant to shut its owner out. The member's own
+    devices subscribe again at their next launch, with the new session."""
     user.token_version = (user.token_version or 0) + 1
+    from sqlalchemy.orm import object_session
+
+    db = object_session(user)
+    if db is not None and user.id is not None:
+        from push import remove_devices  # lazy: push imports the settings, which import this module
+
+        remove_devices(db, user.id)
 
 
 def invalidate_reset_tokens(db: Session, user_id: int) -> None:

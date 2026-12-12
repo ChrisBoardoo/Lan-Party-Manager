@@ -32,6 +32,8 @@ class TeamRecord:
     draws: int
     points: int
     played: int
+    games_won: int = 0
+    games_lost: int = 0
 
 
 def decided_matches(matches: Sequence[Any]) -> List[Any]:
@@ -47,7 +49,9 @@ def match_result(m: Any) -> tuple[Optional[int], Optional[int]]:
     An explicit `winner_id` wins over the score: in a bracket the organizer
     *clicks* the winner, and the score may well have been left at 0-0 — that is
     not a draw (a knockout match can't end in one). Round-robin sets winner_id
-    from the score itself, and None on a draw, so both agree there."""
+    from the score itself, and None on a draw, so both agree there. A match
+    recorded game by game (1.6.0) always has its winner set, or is a 0-0 draw:
+    the score fallback only ever reads matches decided before."""
     if m.winner_id is not None and m.winner_id in (m.team_a_id, m.team_b_id):
         loser = m.team_b_id if m.winner_id == m.team_a_id else m.team_a_id
         return m.winner_id, loser
@@ -61,11 +65,19 @@ def match_result(m: Any) -> tuple[Optional[int], Optional[int]]:
 def team_records(t: Any) -> List[TeamRecord]:
     """Every team's record, ranked best-first.
 
-    Order is (points desc, wins desc, losses asc, team_id asc). The trailing
-    team_id is what keeps a full tie deterministic — without it the order fell
-    out of however the teams happened to be loaded.
+    Order is (points desc, wins desc, game difference desc, losses asc,
+    team_id asc). Games only count for matches recorded game by game (1.6.0):
+    the score of an older match is often kills, not games, so a tournament
+    without games keeps the order it always had. The trailing team_id is what
+    keeps a full tie deterministic — without it the order fell out of however
+    the teams happened to be loaded.
+
+    Reads `m.games` when the match has the attribute: load them with the
+    matches (tournament_load_options) or this costs a query per match.
     """
-    tally: dict[int, dict] = {tm.id: {"wins": 0, "losses": 0, "draws": 0} for tm in t.teams}
+    tally: dict[int, dict] = {
+        tm.id: {"wins": 0, "losses": 0, "draws": 0, "games_won": 0, "games_lost": 0} for tm in t.teams
+    }
 
     for m in decided_matches(t.matches):
         if m.team_a_id not in tally or m.team_b_id not in tally:
@@ -77,6 +89,12 @@ def team_records(t: Any) -> List[TeamRecord]:
         else:
             tally[winner]["wins"] += 1
             tally[loser]["losses"] += 1
+        for g in getattr(m, "games", None) or ():
+            if g.winner_team_id not in (m.team_a_id, m.team_b_id):
+                continue  # a drawn game (None): neither side won it
+            other = m.team_b_id if g.winner_team_id == m.team_a_id else m.team_a_id
+            tally[g.winner_team_id]["games_won"] += 1
+            tally[other]["games_lost"] += 1
 
     records = []
     for tm in t.teams:
@@ -91,9 +109,11 @@ def team_records(t: Any) -> List[TeamRecord]:
             draws=s["draws"],
             points=s["wins"] * 3 + s["draws"],
             played=s["wins"] + s["losses"] + s["draws"],
+            games_won=s["games_won"],
+            games_lost=s["games_lost"],
         ))
 
-    records.sort(key=lambda r: (-r.points, -r.wins, r.losses, r.team_id))
+    records.sort(key=lambda r: (-r.points, -r.wins, r.games_lost - r.games_won, r.losses, r.team_id))
     return records
 
 
@@ -228,7 +248,7 @@ def linked_tournaments(
     q = (
         db.query(Tournament)
         .filter(Tournament.game_id.isnot(None))
-        .options(selectinload(Tournament.teams).selectinload(Team.members), selectinload(Tournament.matches))
+        .options(*stats_load_options())
     )
     if event_id is not None:
         q = q.filter(Tournament.event_id == event_id)
@@ -261,10 +281,22 @@ def tournament_load_options():
     or per match: organizer, teams and their members, both sides of every
     match. Shared by the tournaments router and the kiosk, whose summary
     (polled every 10 s by the projector) used to lazy-load its way to 84
-    queries for 8 tournaments (Q-7 of the 2026-10-20 review)."""
+    queries for 8 tournaments (Q-7 of the 2026-10-20 review). The games too:
+    the standings break ties on them (team_records)."""
     return [
         selectinload(Tournament.organizer),
         selectinload(Tournament.teams).selectinload(Team.members),
         selectinload(Tournament.matches).selectinload(Match.team_a).selectinload(Team.members),
         selectinload(Tournament.matches).selectinload(Match.team_b).selectinload(Team.members),
+        selectinload(Tournament.matches).selectinload(Match.games),
+    ]
+
+
+def stats_load_options():
+    """What team_records / winning_team_id read, and nothing more: teams and
+    their members, the matches and their games. For the XP ledger, the badges,
+    the recap and the per-game stats, which don't serialize the match sides."""
+    return [
+        selectinload(Tournament.teams).selectinload(Team.members),
+        selectinload(Tournament.matches).selectinload(Match.games),
     ]

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Pion · Noirs · Club Diamant III</title>
+  <defs>
+    <linearGradient id="alloy" x1="0" y1="0" x2="1" y2=".8" gradientUnits="objectBoundingBox">
+      <stop stop-color="#526073"/><stop offset=".48" stop-color="#293547"/><stop offset="1" stop-color="#141e2a"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(64 120) scale(1.30 1.16) translate(-64 -120)" stroke-linejoin="round">
+    <path d="M46 53 52 42 64 37 76 42 82 53 80 65 70 74 70 83 75 96 84 104 80 109H48L44 104 53 96 58 83 58 74 48 65Z" fill="url(#alloy)" stroke="#d9d9c6" stroke-width="5.5"/>
+    <path d="M46 53 52 42 64 37 76 42 82 53 80 65 70 74 70 83 75 96 84 104 80 109H48L44 104 53 96 58 83 58 74 48 65Z" fill="url(#alloy)" stroke="#121c27" stroke-width="2.6"/>
+    <path d="M48 53 54 44 64 40 74 44 65 46 53 62Z" fill="#69788a"/>
+    <path d="M77 47 80 54 78 64 68 73 59 73 68 65Z" fill="#172331"/>
+    <path d="M64 47 73 57 64 67 55 57Z" fill="#8fdbcf"/>
+    <path d="M64 80H70L73 95 81 104H59L65 93Z" fill="#172331"/>
+    <path d="M55 75H73L72 81H56Z" fill="#26303b"/>
+    <path d="M50 103H78L86 110V116L81 120H47L42 116V110Z" fill="#172331" stroke="#d9d9c6" stroke-width="5"/>
+    <path d="M50 103H78L86 110V116L81 120H47L42 116V110Z" fill="url(#alloy)" stroke="#121c27" stroke-width="2.6"/>
+    <path d="M45 111H83V115L80 117H48L45 115Z" fill="#26303b"/>
+    <path d="M55 112H73L70 115H58Z" fill="#8fdbcf"/>
+  </g>
+</svg>

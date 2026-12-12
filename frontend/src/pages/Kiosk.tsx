@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import QRCode from 'react-qr-code'
 import { kioskApi } from '../lib/api'
-import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia } from '../types'
+import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem } from '../types'
+import { connectString } from '../lib/servers'
 import { playAnnouncementChime, playChampionFanfare } from '../lib/kioskSound'
 import Confetti from '../components/kiosk/Confetti'
 import LoveWall, { type ReactionBurst } from '../components/kiosk/LoveWall'
@@ -11,6 +12,7 @@ import LiveDrop from '../components/kiosk/LiveDrop'
 import { asUtc } from '../lib/kioskTime'
 import { wifiQrPayload } from '../lib/wifiQr'
 import TrophyIcon from '../components/trophies/TrophyIcon'
+import { FramedAvatar } from '../components/ui/Framed'
 
 const POLL_MS = 10_000
 const SCENE_MS = 12_000
@@ -159,12 +161,15 @@ export default function Kiosk() {
           data.media.map((m) => [m.id, Object.fromEntries(m.reactions.map((r) => [r.emoji, r.count]))]),
         )
         // Warm the browser cache, so a tile's reveal never waits on a download.
+        // Only this poll's images are remembered: the kiosk runs all weekend,
+        // and a set of every URL ever seen would only grow.
+        const preloaded = new Set<string>()
         for (const m of data.media) {
-          if (m.file_type === 'image' && !preloadedRef.current.has(m.url)) {
-            preloadedRef.current.add(m.url)
-            new Image().src = m.url
-          }
+          if (m.file_type !== 'image') continue
+          if (!preloadedRef.current.has(m.url)) new Image().src = m.url
+          preloaded.add(m.url)
         }
+        preloadedRef.current = preloaded
 
         // Champion → celebrate when a new one is decided.
         const champId = data.champion?.tournament_id ?? null
@@ -206,6 +211,8 @@ export default function Kiosk() {
     if (summary.champion) s.push('champion')
     if (summary.trophies.length) s.push('trophies')
     if (summary.wifi || summary.join_url) s.push('join')
+    if (summary.servers?.length) s.push('servers')
+    if (summary.merch?.length) s.push('merch')
     // Trophy night: while the votes are open, the turnout comes back every
     // third scene — first, then between every two others.
     if (summary.trophy_vote) {
@@ -315,6 +322,8 @@ export default function Kiosk() {
           />
         )}
         {activeScene === 'join' && <JoinScene summary={summary} />}
+        {activeScene === 'servers' && <ServersScene servers={summary.servers} />}
+        {activeScene === 'merch' && summary.merch && <MerchScene items={summary.merch} />}
         {activeScene === 'trophies' && <TrophiesScene trophies={summary.trophies} />}
         {activeScene === 'trophyvote' && summary.trophy_vote && (
           <TrophyVoteScene vote={summary.trophy_vote} joinBase={summary.join_url || window.location.origin} />
@@ -514,6 +523,7 @@ function ArrivalsScene({ summary }: { summary: KioskSummary }) {
         {summary.arrivals.attendees.map((a) => (
           <div key={a.username} className={`flex flex-col items-center gap-[0.8vh] ${a.online ? '' : 'opacity-40'}`}>
             <div className="relative">
+              <FramedAvatar frame={a.frame ?? null} large keepSpace>
               {a.avatar_url ? (
                 <img src={a.avatar_url} alt="" className="w-[5vw] h-[5vw] object-cover" />
               ) : (
@@ -521,6 +531,7 @@ function ArrivalsScene({ summary }: { summary: KioskSummary }) {
                   {a.username.charAt(0).toUpperCase()}
                 </div>
               )}
+              </FramedAvatar>
               {a.online && <span className="absolute -bottom-1 -right-1 w-[1.2vw] h-[1.2vw] bg-green-400 border-2 border-background rounded-full" />}
             </div>
             <span className="font-mono-kiosk text-[1vw] truncate max-w-[6vw]">{a.username}</span>
@@ -612,6 +623,66 @@ function JoinScene({ summary }: { summary: KioskSummary }) {
             </div>
             <div className="font-mono-kiosk text-[1.4vw] mt-[2.5vh] mb-[1vh]">{b.label}</div>
             {b.detail}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// The crew's game servers, big enough to read from the back of the room: what
+// to type in the game. Never a password — the server doesn't send one here.
+function ServersScene({ servers }: { servers: KioskServer[] }) {
+  const { t } = useTranslation()
+  return (
+    <div className="w-full max-w-[80vw]">
+      <div className="font-mono-kiosk text-accent text-[1.4vw] mb-[3vh] tracking-widest">{t('kiosk.serversHeading')}</div>
+      <div className="space-y-[2vh]">
+        {servers.slice(0, 8).map((s, i) => (
+          <div key={i} className="flex items-baseline gap-[2vw] border-b border-border pb-[1.6vh]">
+            <span className="text-[2.4vw] font-black flex-1 min-w-0 truncate">
+              {s.game}
+              {s.name && <span className="font-normal text-muted-foreground"> · {s.name}</span>}
+            </span>
+            {/* Capped so a long host name wraps instead of squeezing the game's name to nothing. */}
+            <span className="font-mono text-accent text-[2.2vw] tabular-nums text-right break-all max-w-[55%]">{connectString(s)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// The crew's merch (backend merch_kiosk_enabled): the items in big and who wears
+// them. No price and no link — nobody clicks a projector.
+function MerchScene({ items }: { items: KioskMerchItem[] }) {
+  const { t } = useTranslation()
+  return (
+    <div className="w-full max-w-[86vw]">
+      <div className="font-mono-kiosk text-accent text-[1.4vw] mb-[3vh] tracking-widest">{t('kiosk.merchHeading')}</div>
+      <div className="flex justify-center gap-[3vw]">
+        {items.map((item, i) => (
+          <div key={i} className="flex-1 min-w-0 max-w-[24vw]">
+            <img src={item.photo_url} alt={item.name} className="w-full aspect-[4/5] object-cover border border-border" />
+            <div className="text-[1.8vw] font-black leading-tight mt-[1.5vh] truncate">{item.name}</div>
+            {item.owners_total > 0 && (
+              <div className="flex items-center gap-[0.6vw] mt-[1vh]">
+                <div className="flex -space-x-[0.4vw] shrink-0">
+                  {item.owners.slice(0, 6).map((o) =>
+                    o.avatar_url ? (
+                      <img key={o.username} src={o.avatar_url} alt="" className="w-[2.2vw] h-[2.2vw] object-cover border border-background" />
+                    ) : (
+                      <span key={o.username} className="w-[2.2vw] h-[2.2vw] bg-muted border border-background flex items-center justify-center text-[0.9vw] font-bold text-muted-foreground">
+                        {o.username[0]?.toUpperCase()}
+                      </span>
+                    ),
+                  )}
+                </div>
+                <span className="font-mono-kiosk text-muted-foreground text-[1vw] truncate">
+                  {t('kiosk.merchWorn', { count: item.owners_total })}
+                </span>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -741,13 +812,17 @@ function TrophyCeremony({ trophy }: { trophy: KioskTrophy }) {
         <div className="kiosk-scene flex flex-wrap items-start justify-center gap-[4vw]">
           {trophy.winners.map((w) => (
             <div key={w.username} className="flex flex-col items-center max-w-[40vw]">
+              <div className="mb-[2vh]">
+              <FramedAvatar frame={w.frame ?? null} large keepSpace>
               {w.avatar_url ? (
-                <img src={w.avatar_url} alt="" className="w-[9vw] h-[9vw] object-cover mb-[2vh]" />
+                <img src={w.avatar_url} alt="" className="w-[9vw] h-[9vw] object-cover" />
               ) : (
-                <div className="w-[9vw] h-[9vw] bg-muted flex items-center justify-center font-black text-[4vw] mb-[2vh]">
+                <div className="w-[9vw] h-[9vw] bg-muted flex items-center justify-center font-black text-[4vw]">
                   {w.username.charAt(0).toUpperCase()}
                 </div>
               )}
+              </FramedAvatar>
+              </div>
               <div className="text-[5vw] font-black tracking-tighter leading-none text-accent">{w.username}</div>
               {w.citation && (
                 <div className="text-[1.6vw] text-muted-foreground italic mt-[2vh]">« {w.citation} »</div>

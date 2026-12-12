@@ -115,3 +115,57 @@ def test_deleting_an_event_hands_its_expenses_back_as_unassigned(client):
     assert client.delete(f"/api/events/{eid}", headers=auth_header(token)).status_code == 200
     count = client.get("/api/expenses/unassigned-count", headers=auth_header(token)).json()["count"]
     assert count == 1
+
+
+@pytest.mark.parametrize("payment", ["transfer", "paid_flag"])
+def test_an_event_with_a_recorded_payment_is_not_deleted(client, payment):
+    """Its expenses would be detached and owed again in full once filed under
+    another event: the transfers go first, each one audited."""
+    admin = make_user("admin", role="admin")
+    bob = make_user("bob")
+    token = login(client, "admin")
+    eid = _event()
+    s = database.SessionLocal()
+    try:
+        if payment == "transfer":
+            s.add(models.Transfer(event_id=eid, from_user_id=bob, to_user_id=admin, amount_cents=5000,
+                                  transferred_on=date(2026, 10, 17), recorded_by=bob))
+        else:  # a "paid" flag from before 1.3.4
+            s.add(models.SettlementPayment(event_id=eid, from_user_id=bob, to_user_id=admin))
+        s.commit()
+    finally:
+        s.close()
+
+    r = client.delete(f"/api/events/{eid}", headers=auth_header(token))
+    assert r.status_code == 409
+    assert r.json()["detail"] == (
+        "Transfers were recorded for this event: deleting it would erase who already paid whom. "
+        "Delete its transfers in the treasury first."
+    )
+    s = database.SessionLocal()
+    try:
+        assert s.get(models.LanEvent, eid) is not None
+        assert s.query(models.Transfer).count() + s.query(models.SettlementPayment).count() == 1
+    finally:
+        s.close()
+    assert "event_deleted" not in _audit_actions()
+
+
+def test_a_frozen_plan_without_payments_goes_with_the_event(client):
+    admin = make_user("admin", role="admin")
+    bob = make_user("bob")
+    token = login(client, "admin")
+    eid = _event()
+    s = database.SessionLocal()
+    try:
+        s.add(models.SettlementPlan(event_id=eid, lines=f"[[{bob}, {admin}, 5000]]", baked_transfer_ids="[]",
+                                    fingerprint="x", frozen_on=date(2026, 10, 17)))
+        s.commit()
+    finally:
+        s.close()
+    assert client.delete(f"/api/events/{eid}", headers=auth_header(token)).status_code == 200
+    s = database.SessionLocal()
+    try:
+        assert s.query(models.SettlementPlan).count() == 0
+    finally:
+        s.close()

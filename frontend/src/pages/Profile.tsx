@@ -4,6 +4,10 @@ import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
+import { useToast } from '../contexts/ToastContext'
+import { apiErrorMessage } from '../lib/apiError'
+import { useRevokeObjectUrl } from '../hooks/useRevokeObjectUrl'
+import { useUserTrophies } from '../hooks/useUserTrophies'
 import { usersApi, eventsApi, discordApi, steamApi } from '../lib/api'
 import { isEmbeddedInDesktop, requestDiscordAuth, requestSteamAuth } from '../lib/desktopBridge'
 import { formatDate } from '../lib/formatDate'
@@ -13,10 +17,15 @@ import Badge from '../components/ui/Badge'
 import Input from '../components/ui/Input'
 import BadgeList from '../components/BadgeList'
 import XpCard from '../components/xp/XpCard'
+import AvatarFrameShop from '../components/cosmetics/AvatarFrameShop'
 import { CollectionLink } from '../components/cards/CardsEntry'
 import MySetupCard from '../components/MySetupCard'
 import GamesLibraryCard from '../components/GamesLibraryCard'
 import RiotIdCard from '../components/RiotIdCard'
+import GameAccountsCard from '../components/GameAccountsCard'
+import PushNotificationsCard from '../components/PushNotificationsCard'
+import TrophyCase, { TrophyCountLine, TrophyEncouragement } from '../components/trophies/TrophyCase'
+import LoadError from '../components/ui/LoadError'
 import { CLOTHING_SIZES, LanEvent, BadgeAward } from '../types'
 import { Camera, Check, Shield, CalendarDays, ChevronRight, RotateCw, KeyRound, Phone, Pencil, X, Link2, Unlink } from 'lucide-react'
 
@@ -37,15 +46,19 @@ interface PasswordChangeForm {
 
 export default function Profile() {
   const { user, refreshUser, isAdmin, adoptToken } = useAuth()
-  const { recapEnabled, setupEnabled, merchSizeEnabled, gamesEnabled, lolStatsEnabled } = useAppConfig()
+  const { recapEnabled, setupEnabled, merchSizeEnabled, gamesEnabled, lolStatsEnabled, trophiesEnabled, avatarFramesEnabled } = useAppConfig()
   const { t } = useTranslation()
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [avatarLoading, setAvatarLoading] = useState(false)
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
+  useRevokeObjectUrl(avatarPreview)
   const [avatarError, setAvatarError] = useState('')
+  const { push } = useToast()
   const [upcomingEvents, setUpcomingEvents] = useState<LanEvent[]>([])
   const [badges, setBadges] = useState<BadgeAward[]>([])
+  const trophyLoad = useUserTrophies(user?.id)
+  const trophies = trophyLoad.data ?? []
   const fileRef = useRef<HTMLInputElement>(null)
 
   const [editingUsername, setEditingUsername] = useState(false)
@@ -209,6 +222,8 @@ export default function Profile() {
       } else {
         window.location.href = await steamApi.link()
       }
+    } catch {
+      setSteamNotice('error')
     } finally {
       steamBusyRef.current = false
       setSteamBusy(false)
@@ -247,6 +262,8 @@ export default function Profile() {
       await refreshUser()
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setSaving(false)
     }
@@ -278,9 +295,12 @@ export default function Profile() {
     if (!user) return
     setAvatarPreview(null)
     setAvatarLoading(true)
+    setAvatarError('')
     try {
       await usersApi.rotateAvatar(user.id)
       await refreshUser()
+    } catch (e) {
+      setAvatarError(apiErrorMessage(e, t))
     } finally {
       setAvatarLoading(false)
     }
@@ -332,6 +352,11 @@ export default function Profile() {
         ) : (
           <Badge variant="warning">{t('profile.profileIncomplete')}</Badge>
         )}
+        {trophies.length > 0 && (
+          <div className="mt-3">
+            <TrophyCountLine trophies={trophies} />
+          </div>
+        )}
       </div>
 
       {/* In the order the crew asked for: upcoming events and avatar first
@@ -351,6 +376,15 @@ export default function Profile() {
         {/* 00 — XP (renders nothing while the feature is off) */}
         {user && <XpCard userId={user.id} isSelf />}
         {user && <CollectionLink userId={user.id} isSelf />}
+
+        {/* 00b — Trophy showcase, after the XP (the XP moves every month, the
+            trophies at each LAN); a line of encouragement while it's empty. */}
+        {trophiesEnabled && trophyLoad.error && <LoadError message={trophyLoad.error} onRetry={trophyLoad.retry} />}
+        {trophiesEnabled && trophyLoad.data && (
+          <div className="border border-border bg-card p-6">
+            {trophies.length > 0 ? <TrophyCase trophies={trophies} columns={1} /> : <TrophyEncouragement />}
+          </div>
+        )}
 
         {/* 01 — Upcoming events */}
         {upcomingEvents.length > 0 && (
@@ -446,6 +480,11 @@ export default function Profile() {
             <p className="font-mono-label text-red-400 text-[10px] mt-2">{avatarError}</p>
           )}
         </div>
+
+        {/* 02b — Avatar frames bought with spendable XP (backend cosmetics.py) */}
+        {avatarFramesEnabled && user && (
+          <AvatarFrameShop username={user.username} avatarUrl={user.avatar_url ?? null} />
+        )}
 
         {/* 03 — T-Shirt size (opt-out feature — merch_size_enabled) */}
         {merchSizeEnabled && (
@@ -608,6 +647,10 @@ export default function Profile() {
           </div>
         </div>
 
+        {/* 06b — Push notifications on this device (also explains why not,
+            when the admin hasn't switched them on or this browser can't) */}
+        <PushNotificationsCard />
+
         {/* 07 — Discord link */}
         {discordEnabled && (
           <div className="border border-border bg-card p-6 space-y-3">
@@ -717,6 +760,10 @@ export default function Profile() {
 
         {/* 07c — Riot ID (typed, not OAuth) — what LoL LAN stats match players by */}
         {(gamesEnabled || lolStatsEnabled) && <RiotIdCard />}
+
+        {/* 07d — Game accounts of the tracked games that need one (Games ›
+            Game tracking); renders nothing while there's no such game */}
+        <GameAccountsCard />
         </div>
 
         {/* 08 — My Setup, 09 — Games (library / wishlist) */}

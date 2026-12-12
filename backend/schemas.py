@@ -1,3 +1,5 @@
+import json
+
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from typing import Any, Dict, Literal, Optional, List
 from datetime import date, datetime
@@ -253,15 +255,41 @@ class TeamOut(BaseModel):
 # ── Matches ───────────────────────────────────────────────────────────────────
 
 class MatchUpdate(BaseModel):
-    score_a: Optional[int] = None
-    score_b: Optional[int] = None
-    status: Optional[str] = None
+    """The historical route (PUT …/matches/{id}). Bounded since D-6 of the
+    2026-10-20 review: the status was free text, the scores unbounded and the
+    winner any integer — a team of another tournament included. A result is
+    now recorded game by game through PUT …/result."""
+    score_a: Optional[int] = Field(None, ge=0, le=999)
+    score_b: Optional[int] = Field(None, ge=0, le=999)
+    status: Optional[Literal["pending", "in_progress", "completed"]] = None
     winner_id: Optional[int] = None
 
 
-class ReportScore(BaseModel):
-    score_a: int = Field(..., ge=0)
-    score_b: int = Field(..., ge=0)
+GAME_POINTS_MAX = 9999
+
+
+class MatchGameIn(BaseModel):
+    """One game of a result or of a report: who won it ("draw" only in a round
+    robin played best-of-1 with draws allowed), and an optional free score
+    (kills, goals) that is shown and decides nothing."""
+    winner: Literal["a", "b", "draw"]
+    points_a: Optional[int] = Field(None, ge=0, le=GAME_POINTS_MAX)
+    points_b: Optional[int] = Field(None, ge=0, le=GAME_POINTS_MAX)
+
+
+class MatchResultIn(BaseModel):
+    """PUT …/result and POST …/report. Games in order; an empty list reopens
+    the match (result only). Five at most: the longest format is best-of-5."""
+    games: List[MatchGameIn] = Field(..., max_length=5)
+
+
+class MatchGameOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    game_number: int
+    winner_team_id: Optional[int] = None  # None = a draw
+    points_a: Optional[int] = None
+    points_b: Optional[int] = None
 
 
 class MatchOut(BaseModel):
@@ -273,17 +301,34 @@ class MatchOut(BaseModel):
     match_number: int
     team_a_id: Optional[int] = None
     team_b_id: Optional[int] = None
+    # Games won when `games` isn't empty; otherwise the raw score a match
+    # decided before 1.6.0 was given (often kills).
     score_a: int
     score_b: int
     winner_id: Optional[int] = None
     status: str
+    best_of: int = 1
+    games: List[MatchGameOut] = []
     team_a: Optional[TeamOut] = None
     team_b: Optional[TeamOut] = None
-    # Self-service score reporting — a pending, unconfirmed score (reported_by /
-    # reported_at are null when there's no pending report).
+    # Self-service score reporting — a pending, unconfirmed declaration
+    # (reported_games / reported_by are null when there's no pending report).
+    # reported_score_a/b are the games it gives each side.
     reported_score_a: Optional[int] = None
     reported_score_b: Optional[int] = None
+    reported_games: Optional[List[MatchGameIn]] = None
     reported_by: Optional[int] = None
+
+    @field_validator("reported_games", mode="before")
+    @classmethod
+    def _parse_reported_games(cls, v):
+        # Stored as JSON text (Match.reported_games).
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except ValueError:
+                return None
+        return v
 
 
 # ── Tournaments ───────────────────────────────────────────────────────────────
@@ -298,6 +343,11 @@ class TournamentCreate(BaseModel):
     event_type: str = "team"
     max_team_size: int = Field(default=2, ge=1, le=10)
     event_id: Optional[int] = None
+    # Best-of format. The final's own (knockout only; None = same as best_of),
+    # and draws (round robin best-of-1 only): another combination is a 422.
+    best_of: Literal[1, 3, 5] = 1
+    final_best_of: Optional[Literal[1, 3, 5]] = None
+    allow_draws: bool = False
 
 
 class TournamentUpdate(BaseModel):
@@ -307,6 +357,11 @@ class TournamentUpdate(BaseModel):
     # Only while the tournament is pending (the random team draw sets both).
     bracket_type: Optional[Literal["single_elimination", "round_robin", "groups_then_knockout"]] = None
     max_team_size: Optional[int] = Field(default=None, ge=1, le=10)
+    # Only while pending too. An explicit null final_best_of means "same as
+    # best_of"; a null best_of or allow_draws is ignored.
+    best_of: Optional[Literal[1, 3, 5]] = None
+    final_best_of: Optional[Literal[1, 3, 5]] = None
+    allow_draws: Optional[bool] = None
 
 
 class TeamsReplace(BaseModel):
@@ -324,6 +379,9 @@ class TournamentOut(BaseModel):
     event_type: str
     status: str
     max_team_size: int
+    best_of: int = 1
+    final_best_of: Optional[int] = None
+    allow_draws: bool = False
     organizer_id: int
     event_id: Optional[int] = None
     organizer: UserPublic
@@ -342,6 +400,9 @@ class RoundRobinStanding(BaseModel):
     draws: int
     points: int
     played: int
+    # Games of the decided matches recorded game by game (0 for older ones).
+    games_won: int = 0
+    games_lost: int = 0
 
 
 class HallOfFameEntry(BaseModel):
@@ -757,47 +818,81 @@ class PrizeOut(BaseModel):
 
 # ── Planning ("Calendar View") ─────────────────────────────────────────────────
 
+def _planning_game(v: Optional[str]) -> Optional[str]:
+    # "   " passes min_length: a slot would show up with no name on the grid.
+    if v is None:
+        return v
+    v = v.strip()
+    if not v:
+        raise ValueError("A slot needs a game")
+    return v
+
+
+# Times below are naive, in the instance's local time (never a UTC instant):
+# router_planning refuses one that carries a timezone.
+
 class ScheduleBlockCreate(BaseModel):
+    """A slot selected on the calendar: proposed to the crew, or locked
+    straight away (`lock`). A proposal without a time isn't accepted any more."""
     game: str = Field(..., min_length=1, max_length=120)
-    proposed_start: Optional[datetime] = None
-    proposed_end: Optional[datetime] = None
+    color: Optional[str] = Field(None, max_length=40)   # palette key; None = derive from game name
+    start: datetime
+    end: datetime
+    lock: bool = False
+
+    _validate_game = field_validator("game")(_planning_game)
 
 
-class BlockVoteSet(BaseModel):
-    # The full set of hour-slots the current user approves for this block; this
-    # replaces any previous set. Each must be top-of-the-hour.
-    slots: List[datetime] = []
+class ScheduleBlockUpdate(BaseModel):
+    """Move, resize, rename or recolor the current slot (the locked one for a
+    locked block, the proposed one otherwise). A field left out keeps its
+    value: `start` alone moves the start and keeps the end. `color: null`
+    clears the color (derived from the game name again)."""
+    game: Optional[str] = Field(None, min_length=1, max_length=120)
+    color: Optional[str] = Field(None, max_length=40)
+    start: Optional[datetime] = None
+    end: Optional[datetime] = None
+
+    _validate_game = field_validator("game")(_planning_game)
 
 
 class BlockLock(BaseModel):
-    locked_start: datetime
-    locked_end: datetime
-    color: Optional[str] = None   # palette key (e.g. "peacock"); None = derive from game name
+    """The body of a lock, optional as a whole: the proposed slot by default.
+    `color` left out keeps the block's color; `null` clears it."""
+    start: Optional[datetime] = None
+    end: Optional[datetime] = None
+    color: Optional[str] = Field(None, max_length=40)
 
 
-class SlotTally(BaseModel):
-    slot_start: datetime
-    count: int
+class BlockResponseSet(BaseModel):
+    # "I'm in" (true) / "can't make it" (false) on the proposal's current slot;
+    # null takes the answer back. Required, so an empty body is a 422 and not
+    # a silent "take it back".
+    available: Optional[bool]
 
 
 class ScheduleBlockOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: int
     event_id: int
     game: str
-    proposed_start: Optional[datetime] = None
+    proposed_start: Optional[datetime] = None   # equals the locked slot while locked
     proposed_end: Optional[datetime] = None
-    status: str
+    status: str                                 # "proposed" | "locked"
     locked_start: Optional[datetime] = None
     locked_end: Optional[datetime] = None
-    color: Optional[str] = None     # palette key chosen at lock time; None = derive from game name
+    color: Optional[str] = None     # palette key; None = derive from game name
     created_by: int
+    created_by_username: Optional[str] = None
     created_at: datetime
-    # Computed and monkey-patched onto the ORM instance by the router (read via
-    # getattr, like EventOut's rsvp_count) — not columns on the model.
-    tallies: List[SlotTally] = []   # approvals per hour-slot across all voters
-    my_slots: List[datetime] = []   # hour-slots the current user approved
+    # The answers to the current slot (router_planning._counted_answers): from
+    # members still "in", never an hour vote of the pre-1.6.0 heatmap.
+    yes_count: int = 0
+    no_count: int = 0
+    my_response: Optional[bool] = None   # the caller's answer to the current slot
+    yes_users: List[str] = []            # usernames, one per attending member at most
+    # What the caller may do with this block.
+    can_edit: bool = False               # move, resize, rename, recolor, delete
+    can_lock: bool = False               # lock, unlock
 
 
 class ViewPreferenceSet(BaseModel):
@@ -815,6 +910,10 @@ class PlanningEventOut(BaseModel):
     my_departure_date: Optional[date] = None
     is_attending: bool              # do I have an "in" RSVP? (gates voting)
     my_schedule_view: Optional[str] = None   # "list" | "calendar" — saved account preference
+    # A day of the planning runs from start_hour to end_hour the next morning
+    # (10 and 4): the calendar's axis, and the bounds every slot is checked in.
+    planning_day_start_hour: int
+    planning_day_end_hour: int
     blocks: List[ScheduleBlockOut] = []
 
 
@@ -994,6 +1093,11 @@ class XpCrewEntry(BaseModel):
     title: str
 
 
+class QuestMinRunOut(BaseModel):
+    game: str  # the game's name
+    score: str  # formatted as the leaderboard shows it ("1:00")
+
+
 class QuestObjectiveOut(BaseModel):
     """One objective of the month's contract. `code` is an i18n key on the
     frontend (`quests.objective.<code>`); `progress` is capped at `target`."""
@@ -1002,6 +1106,7 @@ class QuestObjectiveOut(BaseModel):
     progress: int
     done: bool
     event_title: Optional[str] = None  # rsvp_next: the LAN to answer
+    min_runs: list[QuestMinRunOut] = []  # minigame: the score a run needs, per game
 
 
 class QuestContractOut(BaseModel):
@@ -1081,6 +1186,10 @@ class RecapOut(BaseModel):
     # Revealed trophies of this edition (empty when the feature is off). They
     # carry no money, so they ride on the public share link too.
     trophies: List["RecapTrophy"] = []
+    # "The crew in its colours": attendees who said they have an item of the
+    # crew's merch (empty when merch is off). Who, never what it cost — so it
+    # rides on the public share link too.
+    merch_owners: List["RecapPerson"] = []
     generated_at: datetime
     shared: bool = False
 
@@ -1420,12 +1529,27 @@ class GameSessionRequest(BaseModel):
     """"We're these people tonight — what can we all play?" `min_players`
     optionally raises the bar above the selected group's own size (e.g. picking 2
     people but wanting only games that scale to 4+)."""
-    user_ids: List[int] = Field(..., min_length=1)
+    user_ids: List[int] = Field(..., min_length=1, max_length=100)
     min_players: Optional[int] = Field(None, ge=1, le=999)
+
+
+class GameSessionMemberOut(BaseModel):
+    user_id: int
+    username: str
+
+
+class GameSessionNearOut(GameLibraryEntryOut):
+    """A game the whole group owns but one member: libraries are rarely
+    complete (a free game nobody adds, a Steam import next to a list typed by
+    hand), so one gap no longer hides a game. `missing` says who lacks it."""
+    missing: List[GameSessionMemberOut] = []
 
 
 class GameSessionResultOut(BaseModel):
     games: List[GameLibraryEntryOut] = []
+    # Only for a group of three or more (NEAR_MIN_GROUP in router_games.py):
+    # for two, "all but one" would be everything either of them owns.
+    near: List[GameSessionNearOut] = []
 
 
 class GameImportResultOut(BaseModel):
@@ -1440,9 +1564,41 @@ class GameImportResultOut(BaseModel):
 
 # ── Craving Chat ──────────────────────────────────────────────────────────────
 
+# Lot 3: a quick poll has 2 to 6 choices of at most 60 characters.
+CHAT_POLL_MIN_OPTIONS = 2
+CHAT_POLL_MAX_OPTIONS = 6
+CHAT_POLL_OPTION_MAX_LEN = 60
+CHAT_POLL_MIN_DURATION_MINUTES = 5
+CHAT_POLL_MAX_DURATION_MINUTES = 7 * 24 * 60
+
+
 class ChatMessageCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=2000)
     reply_to_id: Optional[int] = None
+    # Lot 3: a quick poll — `content` is its question.
+    poll_options: Optional[List[str]] = None
+    # Optional countdown in minutes (e.g. 15, 60, 1440); None = no expiry.
+    poll_duration_minutes: Optional[int] = Field(
+        None, ge=CHAT_POLL_MIN_DURATION_MINUTES, le=CHAT_POLL_MAX_DURATION_MINUTES,
+    )
+
+    @field_validator("poll_options")
+    @classmethod
+    def _check_poll(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        if v is None:
+            return v
+        labels = [" ".join(o.split()) for o in v]
+        if not CHAT_POLL_MIN_OPTIONS <= len(labels) <= CHAT_POLL_MAX_OPTIONS:
+            raise ValueError(f"A poll has {CHAT_POLL_MIN_OPTIONS} to {CHAT_POLL_MAX_OPTIONS} choices")
+        if any(not label or len(label) > CHAT_POLL_OPTION_MAX_LEN for label in labels):
+            raise ValueError(f"A choice has 1 to {CHAT_POLL_OPTION_MAX_LEN} characters")
+        if len({label.casefold() for label in labels}) != len(labels):
+            raise ValueError("Two choices are the same")
+        return labels
+
+
+class ChatVoteIn(BaseModel):
+    option_id: int = Field(..., ge=1)
 
 
 class ChatMessageUpdate(BaseModel):
@@ -1461,12 +1617,14 @@ class ChatReactionOut(BaseModel):
     emoji: str
     count: int
     mine: bool = False
+    users: List[str] = []
 
 
 class ChatMessageReplyPreview(BaseModel):
     id: int
     username: str
     content: str
+    has_image: bool = False  # lot 3: "Photo" when the caption is empty
 
 
 class ChatMentionOut(BaseModel):
@@ -1481,6 +1639,7 @@ class PinnedMessageOut(BaseModel):
     avatar_url: Optional[str] = None
     content: str
     created_at: datetime
+    has_image: bool = False
 
 
 class ChatLinkPreviewOut(BaseModel):
@@ -1489,6 +1648,22 @@ class ChatLinkPreviewOut(BaseModel):
     description: Optional[str] = None
     image_url: Optional[str] = None
     site_name: Optional[str] = None
+
+
+class ChatPollOptionOut(BaseModel):
+    id: int
+    label: str
+    count: int
+    voters: List[str] = Field(default_factory=list)
+
+
+class ChatPollOut(BaseModel):
+    """A poll's choices with their counts, voter names, optional expiry and the viewer's choice."""
+    options: List[ChatPollOptionOut]
+    total: int
+    my_option_id: Optional[int] = None
+    expires_at: Optional[datetime] = None
+    closed: bool = False
 
 
 class ChatMessageOut(BaseModel):
@@ -1506,6 +1681,59 @@ class ChatMessageOut(BaseModel):
     reactions: List[ChatReactionOut] = []
     link_preview: Optional[ChatLinkPreviewOut] = None
     mentions: List[ChatMentionOut] = []
+    image_url: Optional[str] = None
+    poll: Optional[ChatPollOut] = None
+
+
+class ChatLanOut(BaseModel):
+    """A LAN of the thread: where the screen puts its separator."""
+    id: int
+    title: str
+    start_date: date
+    end_date: date
+
+
+class ChatMemberOut(BaseModel):
+    """Someone who can be @-mentioned: every active member."""
+    user_id: int
+    username: str
+    avatar_url: Optional[str] = None
+
+
+class ChatSeenOut(BaseModel):
+    message_id: int
+    count: int
+
+
+class ChatUnreadOut(BaseModel):
+    """GET /chat/unread: messages of others past the last one read (capped),
+    and whether the member asked for a notification on every message."""
+    count: int
+    notify_all: bool
+
+
+class ChatReadIn(BaseModel):
+    message_id: int = Field(..., ge=1)
+
+
+class ChatNotifyIn(BaseModel):
+    enabled: bool
+
+
+class ChatThreadOut(BaseModel):
+    """GET /chat/messages: a page of the continuous thread, oldest first; the
+    LANs (separators), the members (@-mentions); `can_write` is false until the
+    crew has a LAN (a message belongs to one)."""
+    messages: List[ChatMessageOut]
+    has_more: bool
+    lans: List[ChatLanOut]
+    members: List[ChatMemberOut]
+    can_write: bool
+    # Lot 2: where the viewer had read up to when this page was asked for (the
+    # "New messages" line), and how many members have read their latest
+    # message (a count, never a list of names).
+    last_read_id: int = 0
+    seen_by: Optional[ChatSeenOut] = None
 
 
 # ── Trophies ──────────────────────────────────────────────────────────────────
@@ -1664,7 +1892,14 @@ class RecapTrophy(BaseModel):
     winners: List[RecapTrophyWinner] = []
 
 
-# RecapOut (above) refers to RecapTrophy by name — resolve it now that it exists.
+class RecapPerson(BaseModel):
+    user_id: int
+    username: str
+    avatar_url: Optional[str] = None
+
+
+# RecapOut (above) refers to RecapTrophy and RecapPerson by name — resolve them
+# now that they exist.
 RecapOut.model_rebuild()
 
 
@@ -1843,11 +2078,50 @@ class LolMatchOut(BaseModel):
 
 # ── Cards & boosters (see cards.py) ───────────────────────────────────────────
 
+class SouvenirDesign(BaseModel):
+    """A Souvenir card's look, as the deck's editor composes it: a trading-card
+    frame in the spirit of Magic: The Gathering (idea of CrossWax, 2026-10-30).
+    Named values, #rrggbb text colours and short texts (emoji welcome) —
+    nothing free-form ever reaches a style attribute. Unknown keys are
+    refused, so a typo in the editor fails loudly instead of being dropped.
+    Mirrored in the frontend's card types."""
+    model_config = ConfigDict(extra="forbid")
+
+    frame: Literal["white", "blue", "black", "red", "green", "gold", "artifact"] = "gold"
+    foil: Literal["none", "holo", "gold", "rainbow"] = "none"
+    filter: Literal["none", "vintage", "noir", "vivid", "warm", "cold"] = "none"
+    zoom: float = Field(1.0, ge=1.0, le=3.0)  # the photo in its art box, with focus_x/focus_y
+    type_line: Optional[str] = Field(None, max_length=60)  # default: "Souvenir — <LAN>"
+    flavor: Optional[str] = Field(None, max_length=200)  # the italic text box
+    stat: Optional[str] = Field(None, max_length=10)  # the corner box, "4/2" or "⚔️3/🛡️2"
+    # Each text's colour (CrossWax, 2026-10-31); null = the frame's own ink.
+    title_color: Optional[str] = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+    type_color: Optional[str] = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+    flavor_color: Optional[str] = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+    stat_color: Optional[str] = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+    @field_validator("title_color", "type_color", "flavor_color", "stat_color")
+    @classmethod
+    def _lowercase(cls, v: Optional[str]) -> Optional[str]:
+        return v.lower() if v else v
+
+
+class SouvenirTrophyOut(BaseModel):
+    """The trophy a Souvenir card was made from, while its edition is revealed."""
+    name: str
+    emoji: Optional[str] = None
+    winners: List[str] = []
+
+
 class CardFaceOut(BaseModel):
-    """A member as printed on a card of one edition. `image_url` is null when
-    they had no photo, or their account was deleted (`departed`)."""
-    user_id: int
-    username: str
+    """What a card shows. `kind` "member": a member of one edition —
+    `image_url` is null when they had no photo, or their account was deleted
+    (`departed`). `kind` "souvenir": a card of the LAN's Souvenir deck — no
+    member; `number` / `edition_size` are its place in the deck, `image_url`
+    is null once it's withdrawn."""
+    kind: str = "member"  # member | souvenir
+    user_id: Optional[int] = None
+    username: Optional[str] = None
     image_url: Optional[str] = None
     xp_level: Optional[int] = None
     event_id: int
@@ -1857,6 +2131,14 @@ class CardFaceOut(BaseModel):
     edition_size: int = 0
     trophies: List[str] = []  # trophies this member won at this LAN
     departed: bool = False
+    # Souvenirs only.
+    caption: Optional[str] = None
+    emoji: Optional[str] = None
+    focus_x: Optional[float] = None  # where the portrait card centres the photo, 0 to 1
+    focus_y: Optional[float] = None
+    withdrawn: bool = False
+    trophy: Optional[SouvenirTrophyOut] = None
+    design: Optional[Dict[str, Any]] = None  # a SouvenirDesign as stored; null = the default look
 
 
 class CardOut(BaseModel):
@@ -1865,7 +2147,7 @@ class CardOut(BaseModel):
     rarity: str  # common | epic
     kind: str  # pulled | signature
     slot: int
-    source_type: str  # attendance | trophy | xp_level | purchase | signature
+    source_type: str  # attendance | trophy | xp_level | purchase | souvenir | daily | signature
     obtained_at: Optional[datetime] = None  # opened, or received by a trade
     acquired_at: Optional[datetime] = None  # set when it came by a trade
     acquired_from: Optional[str] = None  # who it was traded from (collection only)
@@ -1876,6 +2158,7 @@ class BoosterOut(BaseModel):
     """A booster as shown before opening: never its content."""
     id: int
     source_type: str
+    kind: str = "members"  # members | souvenirs
     event_id: int
     event_title: str
     size: int
@@ -1884,9 +2167,26 @@ class BoosterOut(BaseModel):
     opened_at: Optional[datetime] = None
 
 
+class DailyBoosterOut(BaseModel):
+    """Today's daily booster (cards.daily_status): granted today, still to earn
+    by doing something with the crew, or nothing left to collect."""
+    status: Literal["earned", "waiting", "complete"]
+    size: int
+
+
+class RecycleStatusOut(BaseModel):
+    """Recycling duplicates (cards.recycle_status): spendable XP per common
+    duplicate, how many pay per calendar month, how many still pay this one."""
+    xp_per_card: int
+    per_month: int
+    paid_left: int
+
+
 class CardsMeOut(BaseModel):
     """The viewer's unopened boosters and what they can buy. `xp_balance` is
-    null when XP is off (no purchase then)."""
+    null when XP is off (no purchase then); `daily` is null when the daily
+    booster has nothing to draw from (no locked Souvenir deck, and no LAN with
+    someone else in it)."""
     boosters: List[BoosterOut]
     xp_balance: Optional[int] = None
     booster_price: int
@@ -1894,12 +2194,15 @@ class CardsMeOut(BaseModel):
     purchases_left: Optional[int] = None  # this rolling week; null when XP is off
     next_purchase_at: Optional[datetime] = None  # when the weekly limit is reached
     trades_pending: Optional[int] = None  # offers waiting for my answer; null when trading is off
+    daily: Optional[DailyBoosterOut] = None
+    recycle: Optional[RecycleStatusOut] = None  # null when recycling is off
 
 
 class BoosterOpenOut(BaseModel):
     booster: BoosterOut
     cards: List[CardOut]  # slot order: an Epic is always last
     new_member_ids: List[int]  # members the owner had no card of before this booster
+    new_face_ids: List[int] = []  # Souvenir cards the owner had no copy of before it
 
 
 class CollectionMemberOut(BaseModel):
@@ -1924,14 +2227,36 @@ class CardTypeOut(BaseModel):
     card_ids: List[int] = []
 
 
+class AlbumSlotOut(BaseModel):
+    """One number of a Souvenir deck. Not held: the number alone (and whether
+    it was withdrawn) — an album never gives the deck away."""
+    number: Optional[int] = None
+    withdrawn: bool = False
+    count: int = 0
+    epic_count: int = 0
+    cards: List[CardOut] = []
+
+
+class AlbumOut(BaseModel):
+    """A member's album of one locked Souvenir deck."""
+    deck_id: int
+    event_id: int
+    event_title: str
+    year: Optional[int] = None
+    size: int
+    collected: int  # numbers held
+    slots: List[AlbumSlotOut]
+
+
 class CollectionOut(BaseModel):
     owner_id: int
     members: List[CollectionMemberOut]
     collected: int  # crew members (active, owner excluded) with at least one card
     crew_size: int
-    total_cards: int
+    total_cards: int  # Players and Souvenirs
     epic_cards: int
     types: List[CardTypeOut] = []
+    decks: List[AlbumOut] = []
 
 
 # ── Card trades (see card_trades.py) ─────────────────────────────────────────
@@ -1997,3 +2322,163 @@ class TradeSuggestionOut(BaseModel):
     member: TradeMemberOut
     they_give: List[CardOut]
     i_give: List[CardOut]
+
+
+# ── Souvenir decks (see souvenirs.py) ─────────────────────────────────────────
+# Caption and reason caps mirror cards_rules.SOUVENIR_CAPTION_MAX_CHARS and
+# SOUVENIR_REASON_MAX_CHARS; an emote is capped like a trophy's.
+
+class BoosterBuy(BaseModel):
+    """Optional body of POST /cards/boosters/buy: no deck = a Players booster
+    of the latest LAN."""
+    deck_id: Optional[int] = None
+
+
+FrameKey = Literal["holo", "gold", "rainbow"]
+# cosmetics.NAME_COLORS (and frontend/src/lib/nameColors.ts).
+NameColorKey = Literal["gold", "coral", "rose", "lilac", "sky", "cyan", "mint", "lime"]
+
+
+class CosmeticFrameOut(BaseModel):
+    key: FrameKey
+    price: int
+    owned: bool
+
+
+class CosmeticsShopOut(BaseModel):
+    """GET /cosmetics/me (cosmetics.shop): spendable balance (null when XP is
+    off), the frames, and what the member wears (null: nothing)."""
+    balance: Optional[int] = None
+    frames: List[CosmeticFrameOut]
+    frame: Optional[FrameKey] = None
+    name_color: Optional[NameColorKey] = None
+
+
+class CosmeticsWearIn(BaseModel):
+    """PUT /cosmetics/wear: a frame among those owned and a name colour (with
+    any frame owned), or null for none."""
+    frame: Optional[FrameKey] = None
+    name_color: Optional[NameColorKey] = None
+
+
+class CosmeticStyleOut(BaseModel):
+    frame: Optional[FrameKey] = None
+    name_color: Optional[NameColorKey] = None
+
+
+class RecycleIn(BaseModel):
+    """POST /cards/recycle: `count` copies of one common type (`face_id`), or
+    every common duplicate when `face_id` is null. One copy of each type always
+    stays."""
+    face_id: Optional[int] = None
+    count: int = Field(1, ge=1, le=50)
+
+
+class RecycleOut(BaseModel):
+    recycled: int
+    xp: int  # spendable XP it brought (0 once this month's paid ones are used)
+    me: CardsMeOut
+
+
+class SouvenirDeckSummaryOut(BaseModel):
+    """A locked deck, for the purchase picker."""
+    id: int
+    event_id: int
+    event_title: str
+    year: Optional[int] = None
+    size: int
+    locked_at: Optional[datetime] = None
+
+
+class SouvenirCardIn(BaseModel):
+    """A card from a photo of the LAN, a revealed trophy, or both. Caption and
+    emote are prefilled from the trophy (or the photo's caption) when left out."""
+    media_id: Optional[int] = None
+    event_trophy_id: Optional[int] = None
+    caption: Optional[str] = Field(None, max_length=120)
+    emoji: Optional[str] = Field(None, max_length=16)
+    focus_x: Optional[float] = Field(None, ge=0, le=1)
+    focus_y: Optional[float] = Field(None, ge=0, le=1)
+    design: Optional[SouvenirDesign] = None
+
+
+class SouvenirPhotosIn(BaseModel):
+    media_ids: List[int] = Field(..., min_length=1, max_length=64)
+
+
+class SouvenirCardUpdate(BaseModel):
+    """Caption, emote, framing and design: always (the look, never the list).
+    Position and photo: draft only. `media_id: null` takes a trophy's card back
+    to its winner's avatar; `design` replaces the whole design, null resets it."""
+    caption: Optional[str] = Field(None, max_length=120)
+    emoji: Optional[str] = Field(None, max_length=16)
+    focus_x: Optional[float] = Field(None, ge=0, le=1)
+    focus_y: Optional[float] = Field(None, ge=0, le=1)
+    position: Optional[int] = Field(None, ge=1)
+    media_id: Optional[int] = None
+    design: Optional[SouvenirDesign] = None
+
+
+class SouvenirEditorCardOut(CardFaceOut):
+    """A card as the deck's editor shows it: what a member will see, plus its
+    sources and a preview (the photo or the winner's avatar, before the lock
+    copies it)."""
+    face_id: int
+    media_id: Optional[int] = None
+    event_trophy_id: Optional[int] = None
+    preview_url: Optional[str] = None
+    thumbnail_url: Optional[str] = None  # the grid's light image (a draft photo's gallery thumbnail)
+
+
+class SouvenirRequestOut(BaseModel):
+    """A member's pending request to withdraw a card."""
+    id: int
+    face_id: int
+    event_id: int
+    number: Optional[int] = None
+    caption: Optional[str] = None
+    requester: TradeMemberOut
+    reason: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class SouvenirDeckOut(BaseModel):
+    """A deck in its editor (admins only, draft or locked)."""
+    id: int
+    event_id: int
+    event_title: str
+    status: str  # draft | locked
+    locked_at: Optional[datetime] = None
+    min_cards: int
+    max_cards: int
+    cards: List[SouvenirEditorCardOut]
+    requests: List[SouvenirRequestOut] = []
+
+
+class SouvenirPhotoOut(BaseModel):
+    media_id: int
+    url: str
+    thumbnail_url: Optional[str] = None
+    caption: Optional[str] = None
+    uploader: Optional[str] = None
+    reactions: int
+    in_deck: bool
+
+
+class SouvenirTrophySuggestionOut(BaseModel):
+    event_trophy_id: int
+    name: str
+    emoji: Optional[str] = None
+    winners: List[TradeMemberOut] = []
+    in_deck: bool
+
+
+class SouvenirSuggestionsOut(BaseModel):
+    """What a card can be made from: the LAN's photos (most reacted first) and
+    its revealed trophies."""
+    photos: List[SouvenirPhotoOut]
+    trophies: List[SouvenirTrophySuggestionOut]
+
+
+class WithdrawalRequestIn(BaseModel):
+    reason: Optional[str] = Field(None, max_length=300)

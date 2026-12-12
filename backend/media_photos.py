@@ -15,6 +15,9 @@ stored before 1.5.1 (and for an older backup restored over this version):
 The lightbox and the kiosk keep showing the original; only grids and feeds use
 the thumbnail, through ``MediaItem.thumbnail_url`` — the column videos already
 used for their ffmpeg frame, so no migration.
+
+``make_card_image`` (1.6.0) is the same encoder at a Souvenir card's size, for
+the photos a locked deck copied (souvenirs.lighten_card_images).
 """
 import io
 import logging
@@ -27,7 +30,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from database import SessionLocal
 from models import MediaItem
-from uploads import MAX_IMAGE_PIXELS, UPLOAD_DIR
+from uploads import IMAGE_WORK_WAIT, UPLOAD_DIR, ImageWorkBusy, image_work, too_costly_to_decode
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,14 @@ logger = logging.getLogger(__name__)
 THUMB_SHORT_SIDE = 600
 THUMB_LONG_SIDE_MAX = 1200
 THUMB_QUALITY = 75
+
+# A Souvenir card's own image (1.6.0, roadmap item 3.0b; 2048 px decided by
+# CrossWax on 2026-11-10). A card is drawn ~350 CSS px wide and the studio's
+# framing zooms up to x3: at 2048 px the photo stays sharp to x2 on a 3x phone
+# screen, and weighs ~0.3-0.6 MB instead of the original's ~1.6 MB (12 MP,
+# ~48 MB once a browser decodes it). Made by souvenirs.lighten_card_images.
+CARD_LONG_SIDE = 2048
+CARD_QUALITY = 80
 
 # Pillow names a JPEG with an MPF block (the HDR gain map of recent phones)
 # "MPO". Same decoder, same treatment.
@@ -226,11 +237,12 @@ def _same_picture(original: bytes, cleaned: bytes) -> bool:
         with Image.open(io.BytesIO(original)) as a, Image.open(io.BytesIO(cleaned)) as b:
             if (kind(a.format), a.size) != (kind(b.format), b.size):
                 return False
+            if too_costly_to_decode(b, drafted=True):
+                return True  # too big to decode here; the header matched
             if b.format in _JPEG_FORMATS:
                 b.draft("RGB", (max(1, b.size[0] // 8), max(1, b.size[1] // 8)))
-            elif b.size[0] * b.size[1] > MAX_IMAGE_PIXELS:
-                return True  # too big to decode here; the header matched
-            b.load()
+            with image_work(wait=None):  # the catch-up only: it may wait its turn
+                b.load()
         return True
     except Exception:
         return False
@@ -238,36 +250,82 @@ def _same_picture(original: bytes, cleaned: bytes) -> bool:
 
 # ── Thumbnails ────────────────────────────────────────────────────────────────
 
-def make_thumbnail(data: bytes) -> Optional[bytes]:
+def make_thumbnail(data: bytes, wait: Optional[float] = IMAGE_WORK_WAIT) -> Optional[bytes]:
     """A WebP of the photo, upright, its short side THUMB_SHORT_SIDE px at
     most — or None when it can't be made (the grid then shows the original).
 
     A JPEG is decoded straight at 1/2, 1/4 or 1/8 of its size (`draft`): a
     24 MP phone photo costs a few MB of memory instead of ~70, on a Pi that
     runs short of it. No EXIF in the result; the colour profile is kept.
+    `wait`: how long to wait for an image slot (uploads.image_work).
     """
+    return _webp(data, THUMB_SHORT_SIDE, THUMB_LONG_SIDE_MAX, THUMB_QUALITY, "a thumbnail", wait)
+
+
+def make_card_image(data: bytes) -> Optional[bytes]:
+    """A Souvenir card's image: a WebP of the photo, upright, its long side
+    CARD_LONG_SIDE px at most, no EXIF, the colour profile kept. None when
+    there's nothing to gain — already a WebP that small (an avatar, a card done
+    before) or animated (a GIF stays a GIF) — or it can't be decoded: the card
+    then keeps the copy it has."""
     try:
         with Image.open(io.BytesIO(data)) as im:
+            if getattr(im, "is_animated", False):
+                return None
+            if im.format == "WEBP" and max(im.size) <= CARD_LONG_SIDE:
+                return None
+    except Exception:
+        logger.warning("Could not read a card image", exc_info=True)
+        return None
+    # The background pass only: it waits its turn behind the uploads.
+    return _webp(data, None, CARD_LONG_SIDE, CARD_QUALITY, "a card image", None)
+
+
+def _scale(w: int, h: int, short_side: Optional[int], long_side: int) -> float:
+    scale = min(1.0, long_side / max(w, h))
+    return min(scale, short_side / min(w, h)) if short_side else scale
+
+
+def _webp(
+    data: bytes, short_side: Optional[int], long_side: int, quality: int, what: str, wait: Optional[float],
+) -> Optional[bytes]:
+    """Resized first, turned upright after: a quarter turn doesn't change the
+    scale (short and long sides stay the same), and turning the small image
+    instead of the decoded original spares a full-size copy — measured
+    2026-11-10 on a 12 MP photo, +139 MB at peak the other way round.
+
+    One image at a time across the process (uploads.image_work), waiting
+    `wait` seconds at most (None: as long as it takes); None when no slot came
+    free. A progressive JPEG or another format past its pixel ceiling gets
+    nothing (uploads.too_costly_to_decode): `draft` doesn't bound those."""
+    try:
+        with image_work(wait), Image.open(io.BytesIO(data)) as im:
+            if too_costly_to_decode(im, drafted=True):
+                logger.info("Skipped %s: %dx%d is too costly to decode here", what, *im.size)
+                return None
             icc = im.info.get("icc_profile")
             w, h = im.size
-            scale = min(1.0, THUMB_SHORT_SIDE / min(w, h), THUMB_LONG_SIDE_MAX / max(w, h))
+            scale = _scale(w, h, short_side, long_side)
             if im.format in _JPEG_FORMATS:
                 im.draft("RGB", (max(1, round(w * scale)), max(1, round(h * scale))))
-            elif w * h > MAX_IMAGE_PIXELS:
-                return None
-            img = ImageOps.exif_transpose(im)  # a loaded copy; a GIF's first frame
-        w, h = img.size
-        scale = min(1.0, THUMB_SHORT_SIDE / min(w, h), THUMB_LONG_SIDE_MAX / max(w, h))
-        if scale < 1.0:
-            img = img.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)
-        if img.mode not in ("RGB", "RGBA"):
-            transparent = img.mode in ("LA", "PA") or (img.mode == "P" and "transparency" in img.info)
-            img = img.convert("RGBA" if transparent else "RGB")
-        buf = io.BytesIO()
-        img.save(buf, "WEBP", quality=THUMB_QUALITY, exif=b"", icc_profile=icc or None)
+            w, h = im.size  # a JPEG's draft decodes it at 1/2, 1/4 or 1/8 already
+            scale = _scale(w, h, short_side, long_side)
+            if scale < 1.0:
+                img = im.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)
+            else:
+                img = im.copy()  # loaded, it outlives the file; a GIF's first frame
+            ImageOps.exif_transpose(img, in_place=True)  # the EXIF came along in img.info
+            if img.mode not in ("RGB", "RGBA"):
+                transparent = img.mode in ("LA", "PA") or (img.mode == "P" and "transparency" in img.info)
+                img = img.convert("RGBA" if transparent else "RGB")
+            buf = io.BytesIO()
+            img.save(buf, "WEBP", quality=quality, exif=b"", icc_profile=icc or None)
         return buf.getvalue()
+    except ImageWorkBusy:
+        logger.warning("Could not make %s: no image slot came free in time", what)
+        return None
     except Exception:
-        logger.warning("Could not make a thumbnail", exc_info=True)
+        logger.warning("Could not make %s", what, exc_info=True)
         return None
 
 
@@ -275,9 +333,9 @@ def _thumb_name(media_filename: str) -> str:
     return f"thumb_{media_filename.rsplit('.', 1)[0]}.webp"
 
 
-def store_thumbnail(media_filename: str, data: bytes) -> Optional[str]:
+def store_thumbnail(media_filename: str, data: bytes, wait: Optional[float] = IMAGE_WORK_WAIT) -> Optional[str]:
     """Write the thumbnail of a stored photo; its public URL, or None."""
-    thumb = make_thumbnail(data)
+    thumb = make_thumbnail(data, wait)
     if thumb is None:
         return None
     thumb_dir = os.path.join(UPLOAD_DIR, "thumbnails")
@@ -342,7 +400,7 @@ def _backfill_one(media_id: int) -> bool:
             item.file_size = len(cleaned)
             data = cleaned
             rewritten = True
-        thumb_url = store_thumbnail(item.filename, data)
+        thumb_url = store_thumbnail(item.filename, data, wait=None)
         item.thumbnail_url = thumb_url
         db.commit()
         return thumb_url is not None

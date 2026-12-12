@@ -3,51 +3,84 @@ import { useTranslation } from 'react-i18next'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { AppConfigProvider, useAppConfig } from './contexts/AppConfigContext'
 import { UpcomingEventProvider } from './contexts/UpcomingEventContext'
+import { ActivityFeedProvider } from './contexts/ActivityFeedContext'
+import { CosmeticsProvider } from './contexts/CosmeticsContext'
 import { ToastProvider } from './contexts/ToastContext'
+import { ConfirmProvider } from './contexts/ConfirmContext'
 import { usePresenceHeartbeat } from './hooks/usePresenceHeartbeat'
-import { ReactNode } from 'react'
+import { usePushBackground } from './hooks/usePushBackground'
+import { ReactNode, Suspense, useState } from 'react'
+import LoadError from './components/ui/LoadError'
+import { apiErrorMessage } from './lib/apiError'
+import { lazyWithRetry } from './lib/lazyWithRetry'
 
 import Login from './pages/Login'
-import Register from './pages/Register'
-import ForgotPassword from './pages/ForgotPassword'
-import ResetPassword from './pages/ResetPassword'
-import DiscordComplete from './pages/DiscordComplete'
-import Dashboard from './pages/Dashboard'
-import CravingChatPage from './pages/CravingChatPage'
-import Profile from './pages/Profile'
-import PlayerProfile from './pages/PlayerProfile'
-import Finances from './pages/Finances'
-import Prizes from './pages/Prizes'
-import Tournaments from './pages/Tournaments'
-import TournamentBracketPage from './pages/TournamentBracketPage'
-import Planning from './pages/Planning'
-import Events from './pages/Events'
-import EventDetailPage from './pages/EventDetailPage'
-import Streams from './pages/Streams'
-import Media from './pages/Media'
-import Settings from './pages/Settings'
-import AuditLog from './pages/AuditLog'
-import Kiosk from './pages/Kiosk'
-import RecapPage, { SharedRecapPage } from './pages/RecapPage'
-import SharedSetupPage from './pages/SharedSetupPage'
-import MiniGamesPage from './pages/MiniGamesPage'
-import CollectionPage from './pages/CollectionPage'
-import Games from './pages/Games'
 import Navbar from './components/Navbar'
+import MobileBottomNav from './components/MobileBottomNav'
 import Footer from './components/Footer'
 import AnnouncementBanner from './components/AnnouncementBanner'
 import TrophyVoteModal from './components/trophies/TrophyVoteModal'
+import WhatsNewModal from './components/WhatsNewModal'
+import { markWhatsNewSeen, unseenWhatsNewItems } from './lib/whatsNew'
+
+// Code-split every page behind lazyWithRetry so /login, /kiosk, and mobile
+// launches download only the route they actually open (cutting initial JS by
+// more than half) while recovering automatically if a chunk hash rotates after
+// a deploy.
+const Register = lazyWithRetry(() => import('./pages/Register'))
+const ForgotPassword = lazyWithRetry(() => import('./pages/ForgotPassword'))
+const ResetPassword = lazyWithRetry(() => import('./pages/ResetPassword'))
+const DiscordComplete = lazyWithRetry(() => import('./pages/DiscordComplete'))
+const Dashboard = lazyWithRetry(() => import('./pages/Dashboard'))
+const CravingChatPage = lazyWithRetry(() => import('./pages/CravingChatPage'))
+const Profile = lazyWithRetry(() => import('./pages/Profile'))
+const PlayerProfile = lazyWithRetry(() => import('./pages/PlayerProfile'))
+const Finances = lazyWithRetry(() => import('./pages/Finances'))
+const Prizes = lazyWithRetry(() => import('./pages/Prizes'))
+const Planning = lazyWithRetry(() => import('./pages/Planning'))
+const Tournaments = lazyWithRetry(() => import('./pages/Tournaments'))
+const TournamentBracketPage = lazyWithRetry(() => import('./pages/TournamentBracketPage'))
+const Events = lazyWithRetry(() => import('./pages/Events'))
+const EventDetailPage = lazyWithRetry(() => import('./pages/EventDetailPage'))
+const Streams = lazyWithRetry(() => import('./pages/Streams'))
+const Media = lazyWithRetry(() => import('./pages/Media'))
+const Settings = lazyWithRetry(() => import('./pages/Settings'))
+const AuditLog = lazyWithRetry(() => import('./pages/AuditLog'))
+const Kiosk = lazyWithRetry(() => import('./pages/Kiosk'))
+const RecapPage = lazyWithRetry(() => import('./pages/RecapPage'))
+const SharedRecapPage = lazyWithRetry(() =>
+  import('./pages/RecapPage').then((m) => ({ default: m.SharedRecapPage })),
+)
+const SharedSetupPage = lazyWithRetry(() => import('./pages/SharedSetupPage'))
+const MiniGamesPage = lazyWithRetry(() => import('./pages/MiniGamesPage'))
+const BotGamePage = lazyWithRetry(() => import('./pages/BotGamePage'))
+const DuelPage = lazyWithRetry(() => import('./pages/DuelPage'))
+const CollectionPage = lazyWithRetry(() => import('./pages/CollectionPage'))
+const Games = lazyWithRetry(() => import('./pages/Games'))
+const MerchPage = lazyWithRetry(() => import('./pages/MerchPage'))
 
 function Protected({ children }: { children: ReactNode }) {
-  const { user, isLoading } = useAuth()
+  const { user, isLoading, sessionError, retrySession } = useAuth()
   const { t } = useTranslation()
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-[100dvh] bg-background flex items-center justify-center">
         <span className="font-mono-label text-muted-foreground animate-pulse">
           {t('common.loading')}
         </span>
+      </div>
+    )
+  }
+
+  // The server didn't answer the start-up check (Pi restarting, Wi-Fi gone):
+  // the member is still signed in, so no login page, a retry instead.
+  if (!user && sessionError) {
+    return (
+      <div className="min-h-[100dvh] bg-background flex items-center justify-center px-4">
+        <div className="w-full max-w-lg">
+          <LoadError message={apiErrorMessage(sessionError, t)} onRetry={retrySession} />
+        </div>
       </div>
     )
   }
@@ -114,6 +147,15 @@ function MiniGamesOnly({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
+// A duel's page (chess between two members): opt-in, and only with mini-games
+// on. Same deep-link guard: a notification opens /duels/<id> on a cold load.
+function DuelsOnly({ children }: { children: ReactNode }) {
+  const { duelsEnabled, configLoaded } = useAppConfig()
+  if (!configLoaded) return <ConfigGate />
+  if (!duelsEnabled) return <Navigate to="/" replace />
+  return <>{children}</>
+}
+
 // Cards are opt-in: same deep-link guard as MiniGamesOnly.
 function CardsOnly({ children }: { children: ReactNode }) {
   const { cardsEnabled, configLoaded } = useAppConfig()
@@ -125,11 +167,22 @@ function CardsOnly({ children }: { children: ReactNode }) {
 // The Games page is opt-in, same guard shape as MiniGamesOnly (waits for
 // /public-config since the flags start false, so a fresh deep-link isn't
 // bounced before the real value arrives). Any of its features opens it: the
-// finder (games library), the League of Legends tracker or the game time.
+// finder (games library), the League of Legends tracker, the game time or a
+// tracked game (Game tracking).
 function GamesOnly({ children }: { children: ReactNode }) {
-  const { gamesEnabled, lolStatsEnabled, gametimeEnabled, configLoaded } = useAppConfig()
+  const { gamesEnabled, lolStatsEnabled, gametimeEnabled, trackingEnabled, configLoaded } = useAppConfig()
   if (!configLoaded) return <ConfigGate />
-  if (!gamesEnabled && !lolStatsEnabled && !gametimeEnabled) return <Navigate to="/" replace />
+  if (!gamesEnabled && !lolStatsEnabled && !gametimeEnabled && !trackingEnabled) return <Navigate to="/" replace />
+  return <>{children}</>
+}
+
+// The merch showcase: members only while it's on, admins always — they fill the
+// catalogue before switching it on (the server lets them through too).
+function MerchOnly({ children }: { children: ReactNode }) {
+  const { user } = useAuth()
+  const { merchEnabled, configLoaded } = useAppConfig()
+  if (!configLoaded) return <ConfigGate />
+  if (!merchEnabled && user?.role !== 'admin') return <Navigate to="/" replace />
   return <>{children}</>
 }
 
@@ -144,26 +197,53 @@ function ConfigGate() {
   )
 }
 
+// "What's new" (lib/whatsNew.ts), after /public-config: the features switched
+// on here that this device hasn't been shown yet, each one once.
+function WhatsNewGate() {
+  const { configLoaded } = useAppConfig()
+  return configLoaded ? <WhatsNewOnce /> : null
+}
+
+function WhatsNewOnce() {
+  const config = useAppConfig()
+  // Read once: the list doesn't change while the screen is open.
+  const [items, setItems] = useState(() => unseenWhatsNewItems(config))
+  if (items.length === 0) return null
+  return (
+    <WhatsNewModal
+      items={items}
+      onClose={() => {
+        markWhatsNewSeen(items)
+        setItems([])
+      }}
+    />
+  )
+}
+
 function Layout({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-[100dvh] bg-background flex flex-col pb-[calc(3.5rem+env(safe-area-inset-bottom))] sm:pb-0">
       <Navbar />
       <AnnouncementBanner />
       <div className="flex-1">{children}</div>
       <Footer />
+      <MobileBottomNav />
       <TrophyVoteModal />
+      <WhatsNewGate />
     </div>
   )
 }
 
 function AppRoutes() {
   const { user, isLoading } = useAuth()
+  const { pushEnabled } = useAppConfig()
   const { t } = useTranslation()
   usePresenceHeartbeat(!!user)
+  usePushBackground(user?.id ?? null, pushEnabled)
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-[100dvh] bg-background flex items-center justify-center">
         <span className="font-mono-label text-muted-foreground animate-pulse">
           {t('common.loading')}
         </span>
@@ -172,6 +252,7 @@ function AppRoutes() {
   }
 
   return (
+    <Suspense fallback={<ConfigGate />}>
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
       <Route path="/register" element={user ? <Navigate to="/" replace /> : <Register />} />
@@ -209,14 +290,19 @@ function AppRoutes() {
       <Route path="/streams" element={<Protected><Layout><StreamsOnly><Streams /></StreamsOnly></Layout></Protected>} />
       <Route path="/media" element={<Protected><Layout><Media /></Layout></Protected>} />
       <Route path="/minigames" element={<Protected><Layout><MiniGamesOnly><MiniGamesPage /></MiniGamesOnly></Layout></Protected>} />
+      {/* Before /duels/:id: "bot" is not a duel's id. */}
+      <Route path="/duels/bot" element={<Protected><Layout><DuelsOnly><BotGamePage /></DuelsOnly></Layout></Protected>} />
+      <Route path="/duels/:id" element={<Protected><Layout><DuelsOnly><DuelPage /></DuelsOnly></Layout></Protected>} />
       <Route path="/collection" element={<Protected><Layout><CardsOnly><CollectionPage /></CardsOnly></Layout></Protected>} />
       <Route path="/collection/:userId" element={<Protected><Layout><CardsOnly><CollectionPage /></CardsOnly></Layout></Protected>} />
       <Route path="/games-finder" element={<Protected><Layout><GamesOnly><Games /></GamesOnly></Layout></Protected>} />
+      <Route path="/merch" element={<Protected><Layout><MerchOnly><MerchPage /></MerchOnly></Layout></Protected>} />
       <Route path="/settings" element={<Protected><Layout><Settings /></Layout></Protected>} />
       <Route path="/audit" element={<Protected><Layout><AuditLog /></Layout></Protected>} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   )
 }
 
@@ -224,13 +310,22 @@ export default function App() {
   return (
     <BrowserRouter>
       <ToastProvider>
+        <ConfirmProvider>
         <AuthProvider>
           <AppConfigProvider>
             <UpcomingEventProvider>
-              <AppRoutes />
+              {/* The tab's one activity socket, shared by the Hub and the trophy
+                  vote modal; above the routes so it outlives Layout's remounts. */}
+              <ActivityFeedProvider>
+                {/* Avatar frames and name colours of the crew, by member id. */}
+                <CosmeticsProvider>
+                  <AppRoutes />
+                </CosmeticsProvider>
+              </ActivityFeedProvider>
             </UpcomingEventProvider>
           </AppConfigProvider>
         </AuthProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </BrowserRouter>
   )

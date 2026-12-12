@@ -7,6 +7,7 @@ import { expensesApi, eventsApi, usersApi } from '../lib/api'
 import { useLoad } from '../hooks/useLoad'
 import LoadError from '../components/ui/LoadError'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
 import { Expense, ProRataResult, LanEvent, User, EXPENSE_CATEGORIES } from '../types'
 import i18n from '../i18n'
@@ -173,6 +174,7 @@ export default function Finances() {
   const { currency } = useAppConfig()
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [events, setEvents] = useState<LanEvent[]>([])
   const [users, setUsers] = useState<User[]>([])
@@ -218,15 +220,26 @@ export default function Finances() {
   const { loading, error, retry } = useLoad(() => loadData(null), [])
 
   const handleEventChange = async (eventId: number) => {
+    const previous = selectedEventId
     setSelectedEventId(eventId)
-    const pr = await expensesApi.getProRata(eventId)
-    setProRata(pr)
+    try {
+      setProRata(await expensesApi.getProRata(eventId))
+    } catch (e) {
+      // Never event B in the picker over event A's amounts: back to A.
+      setSelectedEventId(previous)
+      push(apiErrorMessage(e, t), 'error')
+    }
   }
 
+  // After a settlement or a transfer: the table must not keep the old
+  // balances without a word.
   const reloadProRata = async () => {
     const eventId = proRata?.event_id ?? selectedEventId ?? undefined
-    const pr = await expensesApi.getProRata(eventId ?? undefined)
-    setProRata(pr)
+    try {
+      setProRata(await expensesApi.getProRata(eventId ?? undefined))
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
+    }
   }
 
   const onSubmit = async (data: ExpenseForm) => {
@@ -256,7 +269,7 @@ export default function Finances() {
   }
 
   const handleDelete = async (id: number) => {
-    if (!confirm(t('finances.deleteExpenseConfirm'))) return
+    if (!(await confirm({ message: t('finances.deleteExpenseConfirm'), destructive: true }))) return
     try {
       await expensesApi.delete(id)
     } catch (e) {
@@ -291,7 +304,46 @@ export default function Finances() {
     reset(formDefaults())
   }
 
-  const total = expenses.reduce((s, e) => s + e.amount, 0)
+  // The list follows the event in the picker, like the pro-rata: a new LAN
+  // starts from an empty ledger, not under the last one's receipts. Untagged
+  // expenses count towards no split; they're listed on their own, below, so a
+  // treasurer can still find and file them.
+  const eventExpenses = expenses.filter((e) => (e.event_id ?? null) === selectedEventId)
+  const untagged = selectedEventId === null ? [] : expenses.filter((e) => e.event_id == null)
+  const total = eventExpenses.reduce((s, e) => s + e.amount, 0)
+
+  const expenseTable = (list: Expense[], withTotal: boolean) => (
+    <div className="border border-border">
+      {/* Table header */}
+      <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-3 bg-muted border-b border-border">
+        <div className="col-span-4 font-mono-label text-muted-foreground">{t('finances.tableDescription')}</div>
+        <div className="col-span-2 font-mono-label text-muted-foreground">{t('finances.tableCategory')}</div>
+        <div className="col-span-2 font-mono-label text-muted-foreground">{t('finances.tableDate')}</div>
+        <div className="col-span-2 font-mono-label text-muted-foreground">{t('finances.tableBy')}</div>
+        <div className="col-span-1 font-mono-label text-muted-foreground text-right">{t('finances.tableAmount')}</div>
+        <div className="col-span-1" />
+      </div>
+
+      {list.map((expense) => (
+        <ExpenseRow
+          key={expense.id}
+          expense={expense}
+          canEdit={isTreasurer}
+          onDelete={handleDelete}
+          onEdit={handleEdit}
+        />
+      ))}
+
+      {withTotal && (
+        <div className="flex items-center justify-between gap-3 px-4 py-4 bg-muted border-t-2 border-accent">
+          <div className="font-mono-label text-accent">{t('finances.total')}</div>
+          <div className="text-right font-mono font-black text-accent tabular-nums whitespace-nowrap lg:mr-[calc(100%/12)]">
+            {total.toFixed(2)}{currency}
+          </div>
+        </div>
+      )}
+    </div>
+  )
 
   return (
     <main className="max-w-6xl mx-auto px-6 py-12">
@@ -326,6 +378,27 @@ export default function Finances() {
               {t('finances.unassignedBody', { count: unassignedCount })}
             </p>
           </div>
+        </div>
+      )}
+
+      {/* One event for both tabs: the expenses and their split. */}
+      {events.length > 0 && (
+        <div className="flex items-center gap-2 mb-6 min-w-0">
+          <label htmlFor="finances-event" className="font-mono-label text-muted-foreground shrink-0">
+            {t('finances.eventLabel')}
+          </label>
+          <select
+            id="finances-event"
+            className="h-10 min-w-0 max-w-full px-3 bg-input border border-border text-foreground text-sm focus:border-accent outline-none transition-colors"
+            value={selectedEventId ?? ''}
+            onChange={(e) => handleEventChange(Number(e.target.value))}
+          >
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id} className="bg-muted">
+                {ev.title}
+              </option>
+            ))}
+          </select>
         </div>
       )}
 
@@ -467,10 +540,12 @@ export default function Finances() {
                 <div key={i} className="h-14 bg-muted animate-pulse" />
               ))}
             </div>
-          ) : expenses.length === 0 ? (
+          ) : eventExpenses.length === 0 ? (
             <div className="text-center py-20 border border-border">
               <DollarSign size={32} strokeWidth={1} className="text-muted-foreground mx-auto mb-4" />
-              <p className="font-mono-label text-muted-foreground">{t('finances.noExpensesYet')}</p>
+              <p className="font-mono-label text-muted-foreground">
+                {selectedEventId === null ? t('finances.noExpensesYet') : t('eventDetail.noExpensesYet')}
+              </p>
               {isTreasurer && (
                 <p className="text-sm text-muted-foreground mt-2">
                   {t('finances.clickToStart', { button: t('finances.addExpense') })}
@@ -478,34 +553,13 @@ export default function Finances() {
               )}
             </div>
           ) : (
-            <div className="border border-border">
-              {/* Table header */}
-              <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-3 bg-muted border-b border-border">
-                <div className="col-span-4 font-mono-label text-muted-foreground">{t('finances.tableDescription')}</div>
-                <div className="col-span-2 font-mono-label text-muted-foreground">{t('finances.tableCategory')}</div>
-                <div className="col-span-2 font-mono-label text-muted-foreground">{t('finances.tableDate')}</div>
-                <div className="col-span-2 font-mono-label text-muted-foreground">{t('finances.tableBy')}</div>
-                <div className="col-span-1 font-mono-label text-muted-foreground text-right">{t('finances.tableAmount')}</div>
-                <div className="col-span-1" />
-              </div>
+            expenseTable(eventExpenses, true)
+          )}
 
-              {expenses.map((expense) => (
-                <ExpenseRow
-                  key={expense.id}
-                  expense={expense}
-                  canEdit={isTreasurer}
-                  onDelete={handleDelete}
-                  onEdit={handleEdit}
-                />
-              ))}
-
-              {/* Total row */}
-              <div className="flex items-center justify-between gap-3 px-4 py-4 bg-muted border-t-2 border-accent">
-                <div className="font-mono-label text-accent">{t('finances.total')}</div>
-                <div className="text-right font-mono font-black text-accent tabular-nums whitespace-nowrap lg:mr-[calc(100%/12)]">
-                  {total.toFixed(2)}{currency}
-                </div>
-              </div>
+          {!loading && untagged.length > 0 && (
+            <div className="mt-10">
+              <p className="font-mono-label text-yellow-400 mb-3">{t('finances.unassignedTitle')}</p>
+              {expenseTable(untagged, false)}
             </div>
           )}
         </div>
@@ -513,23 +567,7 @@ export default function Finances() {
 
       {activeTab === 'prorata' && (
         <div>
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            {events.length > 0 ? (
-              <div className="flex items-center gap-2">
-                <label className="font-mono-label text-muted-foreground">{t('finances.eventLabel')}</label>
-                <select
-                  className="h-10 px-3 bg-input border border-border text-foreground text-sm focus:border-accent outline-none transition-colors"
-                  value={selectedEventId ?? ''}
-                  onChange={(e) => handleEventChange(Number(e.target.value))}
-                >
-                  {events.map((ev) => (
-                    <option key={ev.id} value={ev.id} className="bg-muted">
-                      {ev.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : <div />}
+          <div className="flex flex-wrap items-center justify-end gap-3 mb-4">
             {proRata && (
               <Button variant="ghost" onClick={() => exportProRataCSV(proRata, currency)}>
                 <Download size={13} /> {t('finances.downloadCsv')}

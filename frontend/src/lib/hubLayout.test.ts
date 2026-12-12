@@ -59,16 +59,16 @@ describe('mergeHubLayout', () => {
 })
 
 describe('hubSections', () => {
-  it('renders the default as before: contract, stats, roster+chat | sidebar, shortcuts', () => {
+  it('renders the balanced default: contract, stats, roster+chat+hallOfFame | sidebar, recentMedia (shortcuts hidden)', () => {
     expect(hubSections(DEFAULT_HUB_LAYOUT, all)).toEqual([
       { kind: 'full', key: 'contract', id: 'contract' },
       { kind: 'full', key: 'stats', id: 'stats' },
       {
         kind: 'columns', key: 'cols-roster',
-        main: ['roster', 'chat'],
-        side: ['activity', 'xp', 'minigames', 'hallOfFame', 'recentMedia'],
+        main: ['roster', 'chat', 'hallOfFame'],
+        side: ['activity', 'xp', 'minigames', 'duels'],
       },
-      { kind: 'full', key: 'shortcuts', id: 'shortcuts' },
+      { kind: 'full', key: 'recentMedia', id: 'recentMedia' },
     ])
   })
 
@@ -78,7 +78,7 @@ describe('hubSections', () => {
     const sections = hubSections(layout, shown)
     expect(sections.some((s) => s.kind === 'full' && s.id === 'stats')).toBe(false)
     const cols = sections.find((s) => s.kind === 'columns')
-    expect(cols?.kind === 'columns' && cols.main).toEqual(['roster'])
+    expect(cols?.kind === 'columns' && cols.main).toEqual(['roster', 'hallOfFame'])
   })
 
   it('a full-width block splits the columns in two sections', () => {
@@ -86,10 +86,10 @@ describe('hubSections', () => {
     const kinds = hubSections(layout, all).map((s) => (s.kind === 'full' ? s.id : `${s.main.join('+')}|${s.side.join('+')}`))
     expect(kinds).toEqual([
       'contract', 'stats',
-      'roster+chat|activity',
+      'roster+chat+hallOfFame|activity',
       'xp',
-      '|minigames+hallOfFame+recentMedia',
-      'shortcuts',
+      '|minigames+duels',
+      'recentMedia',
     ])
   })
 

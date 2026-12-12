@@ -2,7 +2,8 @@
 
 An admin posts a short message that shows as a dismissible banner across the app
 (and optionally fans out to the Discord webhook). Reads are open to any logged-in
-user; writes are admin-only. Expired announcements are filtered out at read time.
+user; writes are admin-only. Expired announcements are filtered out at read time. Devices that opted in
+to the crew's announcements also get it as a Web Push (push.py).
 """
 from datetime import datetime
 
@@ -14,6 +15,7 @@ from models import Announcement, User
 from schemas import AnnouncementCreate, AnnouncementOut
 from auth import get_current_user, require_admin
 from activity import add_activity, add_audit
+import push
 
 router = APIRouter()
 
@@ -53,6 +55,7 @@ def create_announcement(
     db.refresh(ann)
     add_audit(db, current_user.id, "announcement_posted", ann.message[:120])
     add_activity(db, current_user.id, "announcement_posted", ann.message[:120], "announcement", ann.id)
+    push.queue_announcement(db, ann)  # sent once this commit is done
     db.commit()
 
     if data.post_to_discord:

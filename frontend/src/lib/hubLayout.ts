@@ -14,12 +14,13 @@ export const DEFAULT_HUB_LAYOUT: HubBlockState[] = [
   { id: 'stats', zone: 'full', hidden: false },
   { id: 'roster', zone: 'main', hidden: false },
   { id: 'chat', zone: 'main', hidden: false },
+  { id: 'hallOfFame', zone: 'main', hidden: false },
   { id: 'activity', zone: 'side', hidden: false },
   { id: 'xp', zone: 'side', hidden: false },
   { id: 'minigames', zone: 'side', hidden: false },
-  { id: 'hallOfFame', zone: 'side', hidden: false },
-  { id: 'recentMedia', zone: 'side', hidden: false },
-  { id: 'shortcuts', zone: 'full', hidden: false },
+  { id: 'duels', zone: 'side', hidden: false },
+  { id: 'recentMedia', zone: 'full', hidden: false },
+  { id: 'shortcuts', zone: 'full', hidden: true },
 ]
 
 const KNOWN = new Set<string>(DEFAULT_HUB_LAYOUT.map((b) => b.id))

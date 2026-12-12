@@ -1,8 +1,8 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, Date,
-    DateTime, ForeignKey, Index, Text, UniqueConstraint
+    JSON, Column, Integer, String, Float, Boolean, Date,
+    DateTime, ForeignKey, Index, Text, UniqueConstraint, text
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -88,6 +88,12 @@ class User(Base):
     # migration that rebuilds `users` on the Pi's SQLite.
     cards_opt_out = Column(Boolean, nullable=False, default=False, server_default="0")
     cards_level_base = Column(Integer, nullable=True)
+    # What the member wears (cosmetics.py, since 1.6.0): one of the avatar frames
+    # they bought, and a colour on their name (NULL: none). name_effect keeps its
+    # rc1 name but holds a cosmetics.NAME_COLORS key since rc4; an rc1–rc3 value
+    # (holo, gold, rainbow) reads as cosmetics.LEGACY_NAME_EFFECTS says.
+    avatar_frame = Column(String, nullable=True)
+    name_effect = Column(String, nullable=True)
 
     expenses = relationship("Expense", foreign_keys="Expense.created_by", back_populates="creator")
     tournaments = relationship("Tournament", back_populates="organizer")
@@ -212,6 +218,14 @@ class Tournament(Base):
     event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=True)
     status = Column(String, default="pending")
     max_team_size = Column(Integer, default=2)
+    # Best-of format (1, 3 or 5), copied onto each match when the brackets are
+    # generated (Match.best_of): changing it later can't rewrite matches already
+    # played. `final_best_of` is the final's own format in a knockout, NULL =
+    # same as `best_of`. `allow_draws` only in a round robin played best-of-1.
+    # All three locked once the brackets exist, like bracket_type (0046).
+    best_of = Column(Integer, nullable=False, default=1, server_default="1")
+    final_best_of = Column(Integer, nullable=True)
+    allow_draws = Column(Boolean, nullable=False, default=False, server_default="0")
     created_at = Column(DateTime, server_default=func.now())
 
     organizer = relationship("User", back_populates="tournaments")
@@ -260,17 +274,27 @@ class Match(Base):
     match_number = Column(Integer, default=1)
     team_a_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
     team_b_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
+    # Games won since 1.6.0 (0046): a match with rows in match_games is decided
+    # by them, and the score only counts them. A match decided before keeps the
+    # score it was given — often kills, which is how a LoL match was once won
+    # with 10 kills against 11 — and has no games: that's how to tell them apart.
     score_a = Column(Integer, default=0)
     score_b = Column(Integer, default=0)
     winner_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
     status = Column(String, default="pending")  # "pending", "in_progress", "completed"
     played_at = Column(DateTime, nullable=True)
-    # Self-service score reporting: a participant submits a proposed score that
-    # an organizer confirms. These stay set (report pending) until confirm copies
-    # them into score_a/score_b, or a reject clears them. The live score/winner/
-    # advancement is never touched until confirmation.
+    # Copied from the tournament when the brackets are generated (the final gets
+    # Tournament.final_best_of). Decided once a side wins best_of // 2 + 1 games.
+    best_of = Column(Integer, nullable=False, default=1, server_default="1")
+    # Self-service score reporting: a participant submits a proposed result that
+    # an organizer confirms. `reported_games` is the declaration, JSON in the
+    # shape PUT …/result takes ([{winner, points_a, points_b}]), and
+    # reported_score_a/b the games it gives each side. They stay set (report
+    # pending) until confirm applies them like a result, or a reject clears
+    # them. The live score/winner/advancement is never touched until then.
     reported_score_a = Column(Integer, nullable=True)
     reported_score_b = Column(Integer, nullable=True)
+    reported_games = Column(Text, nullable=True)
     reported_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reported_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
@@ -278,6 +302,32 @@ class Match(Base):
     tournament = relationship("Tournament", back_populates="matches")
     team_a = relationship("Team", foreign_keys=[team_a_id], back_populates="matches_as_a")
     team_b = relationship("Team", foreign_keys=[team_b_id], back_populates="matches_as_b")
+    games = relationship(
+        "MatchGame", back_populates="match", order_by="MatchGame.game_number", cascade="all, delete-orphan"
+    )
+
+
+class MatchGame(Base):
+    """One game of a match (0046): who won it, and an optional free score —
+    kills, goals — shown next to it, with no effect on the bracket. NULL
+    winner = a draw (round robin, best-of-1, draws allowed)."""
+    __tablename__ = "match_games"
+
+    id = Column(Integer, primary_key=True, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    game_number = Column(Integer, nullable=False)
+    winner_team_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
+    points_a = Column(Integer, nullable=True)
+    points_b = Column(Integer, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    match = relationship("Match", back_populates="games")
+    # Not read anywhere: it tells the unit of work a game goes before its team,
+    # so deleting a tournament (teams and matches by cascade) deletes the games
+    # first under the enforced foreign keys.
+    winner_team = relationship("Team", foreign_keys=[winner_team_id])
+
+    __table_args__ = (UniqueConstraint("match_id", "game_number", name="uq_match_game"),)
 
 
 class LanEvent(Base):
@@ -422,7 +472,7 @@ class ChatMessage(Base):
     content = Column(Text, nullable=False)
     reply_to_id = Column(Integer, ForeignKey("chat_messages.id"), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
-    updated_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, index=True)  # the WS poll's watermark (0056)
     edited_at = Column(DateTime, nullable=True)
     # Best-effort Open Graph unfurl of the first link in the message, fetched
     # once server-side in the background (see router_chat.py / link_preview.py)
@@ -433,6 +483,12 @@ class ChatMessage(Base):
     link_preview_description = Column(Text, nullable=True)
     link_preview_image_url = Column(String, nullable=True)
     link_preview_site_name = Column(String, nullable=True)
+    # Lot 3 (0058): a photo (WebP, no metadata) or a GIF (as sent), under
+    # uploads/chat/; the content is then its caption, possibly empty. A poll's
+    # content is its question, its choices are poll_options, and
+    # poll_expires_at (0060) optionally closes voting after a countdown.
+    image_url = Column(String, nullable=True)
+    poll_expires_at = Column(DateTime, nullable=True)
 
     # Explicit foreign_keys: lan_events.pinned_message_id (see LanEvent) is a
     # second, opposite-direction FK between these two tables, so this can't
@@ -446,6 +502,10 @@ class ChatMessage(Base):
     mentions = relationship(
         "ChatMessageMention", cascade="all, delete-orphan", passive_deletes=False
     )
+    poll_options = relationship(
+        "ChatPollOption", order_by="ChatPollOption.position", cascade="all, delete-orphan", passive_deletes=False
+    )
+    poll_votes = relationship("ChatPollVote", cascade="all, delete-orphan", passive_deletes=False)
 
 
 class ChatMessageReaction(Base):
@@ -488,6 +548,50 @@ class ChatMessageMention(Base):
     __table_args__ = (UniqueConstraint("message_id", "user_id"),)
 
 
+class ChatPollOption(Base):
+    """A choice of a quick poll in the chat (lot 3 of 1.6.0, 0058): 2 to 6 per
+    poll, in `position` order. Written with the message, never edited."""
+    __tablename__ = "chat_poll_options"
+
+    id = Column(Integer, primary_key=True, index=True)
+    message_id = Column(Integer, ForeignKey("chat_messages.id"), nullable=False, index=True)
+    position = Column(Integer, nullable=False)
+    label = Column(String, nullable=False)
+
+
+class ChatPollVote(Base):
+    """A member's vote on a chat poll: one per poll (unique on message, user).
+    Voting another choice moves it, voting the same one again takes it back
+    (router_chat.vote). Counts only on screen, never names."""
+    __tablename__ = "chat_poll_votes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    message_id = Column(Integer, ForeignKey("chat_messages.id"), nullable=False, index=True)
+    option_id = Column(Integer, ForeignKey("chat_poll_options.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
+
+    # So a flush deletes the votes before the choices they point at.
+    option = relationship("ChatPollOption")
+    user = relationship("User")
+
+    __table_args__ = (UniqueConstraint("message_id", "user_id", name="uq_chat_poll_votes_message_user"),)
+
+
+class ChatRead(Base):
+    """Where a member is in the chat thread (router_chat.py, lot 2 of 1.6.0):
+    the last message they read — it only moves forward —, whether they want a
+    notification for every message (opt-in: the eve of a LAN would drown them
+    otherwise) and when the last one left, for its cap. One row per member,
+    written the first time they read the thread."""
+    __tablename__ = "chat_reads"
+
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    last_read_message_id = Column(Integer, nullable=False, default=0, server_default="0")
+    notify_all = Column(Boolean, nullable=False, default=False, server_default="0")
+    last_notified_at = Column(DateTime, nullable=True)
+
+
 class EventInvite(Base):
     __tablename__ = "event_invites"
 
@@ -502,25 +606,29 @@ class EventInvite(Base):
 
 
 class ScheduleBlock(Base):
-    """A proposed (or locked) game to play at an event — the unit of the Planning
-    "Calendar View". Members approval-vote on which *hours* they'd play it
-    (BlockVote); an organizer then locks a final window. Hour granularity lives
+    """A game slot on an event's planning — the unit of the Planning calendar.
+    Proposed (the crew answers "I'm in" / "can't make it" on its slot, see
+    BlockVote) or locked (it's set: the kiosk's "up next" reads it). Since
+    1.6.0 every slot is on the half hour, within one day of the planning
+    (10:00 to 04:00 the next morning, router_planning). Hour granularity lives
     only here and in BlockVote — LanEvent/EventRSVP stay day-granular."""
     __tablename__ = "schedule_blocks"
 
     id = Column(Integer, primary_key=True, index=True)
     event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=False, index=True)
     game = Column(String, nullable=False)  # free text for the MVP (future: FK into a Game Library)
-    # Rough proposed window (hour-granular, bounded by the event window). Optional.
+    # The proposal's slot, the one the crew answers on. NULL on proposals made
+    # before 1.6.0 (a game name without a time, "to place"). While locked it
+    # follows the locked slot, so unlocking puts the proposal back there.
     proposed_start = Column(DateTime, nullable=True)
     proposed_end = Column(DateTime, nullable=True)
     status = Column(String, nullable=False, default="proposed")  # "proposed" | "locked"
-    # Set when an organizer locks a final pick; surfaces on the event card / kiosk.
+    # Set when the slot is locked; surfaces on the kiosk ("up next", countdown).
     locked_start = Column(DateTime, nullable=True)
     locked_end = Column(DateTime, nullable=True)
-    # Calendar-view palette key (e.g. "peacock"), set at lock time. NULL = not
-    # explicitly chosen — the frontend derives a deterministic default from
-    # `game` (see calendarColors.ts) so older locked blocks still get a color.
+    # Calendar-view palette key (e.g. "peacock"). NULL = not explicitly
+    # chosen — the frontend derives a deterministic default from `game` (see
+    # calendarColors.ts) so older blocks still get a color.
     color = Column(String, nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, server_default=func.now())
@@ -531,15 +639,22 @@ class ScheduleBlock(Base):
 
 
 class BlockVote(Base):
-    """One member's approval of one hour-slot for one ScheduleBlock. Existence of
-    a row = "I'd play this game, this hour". The slot is bounded server-side by
-    the voter's own RSVP arrival/departure window (honest slots)."""
+    """One member's answer to a proposal's slot: `slot_start` is the block's
+    `proposed_start` when they answered, `available` is "I'm in" (true) or
+    "can't make it" (false). Only the answers given to the block's current
+    slot count; moving the proposal leaves the others in place (stale, never
+    deleted for the member: the monthly contract counts rows by `created_at`).
+
+    Before 1.6.0 a row approved one hour of a per-game heatmap. Those rows
+    are kept with `hour_vote` set (migration 0048) and count for nothing."""
     __tablename__ = "block_votes"
 
     id = Column(Integer, primary_key=True, index=True)
     block_id = Column(Integer, ForeignKey("schedule_blocks.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    slot_start = Column(DateTime, nullable=False)  # top-of-the-hour the voter approves
+    slot_start = Column(DateTime, nullable=False)  # the proposed_start answered (an hour, for an hour vote)
+    available = Column(Boolean, nullable=False, default=True, server_default="1")
+    hour_vote = Column(Boolean, nullable=False, default=False, server_default="0")
     created_at = Column(DateTime, server_default=func.now())
 
     block = relationship("ScheduleBlock", back_populates="votes")
@@ -1061,6 +1176,102 @@ class UserGameWishlist(Base):
     user = relationship("User", back_populates="game_wishlist")
     game = relationship("Game")
 
+
+class GameServer(Base):
+    """A game server the crew plays on, typed in by an admin (Settings › Game
+    servers, `servers_enabled`, default OFF): which game, and where to connect.
+    Members read it on a LAN's page; the kiosk shows it without its password.
+
+    `event_id` NULL = a permanent server, shown on every LAN's page; set = only
+    that LAN's (deleted with it, router_events._DELETED). LPM never contacts the
+    server itself: the instance usually can't reach the venue's network, and an
+    admin-typed address probed from the backend would need its own security
+    review. Generic on purpose — a crew's own server manager (CSM…) would be an
+    add-on later, never a requirement."""
+    __tablename__ = "game_servers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
+    name = Column(String, nullable=True)  # "CS2 compé", when one game has two servers
+    address = Column(String, nullable=False)  # IPv4, IPv6 or a host name; no scheme, no port
+    port = Column(Integer, nullable=False)
+    # The game server's own password, shown to signed-in members (never on the
+    # kiosk). Stored like wifi_password: it's handed out, not a credential of LPM.
+    password = Column(String, nullable=True)
+    # Offer a "Join" link (steam://connect/…) — the admin knows which games
+    # Steam can connect to; the catalog doesn't say.
+    steam_join = Column(Boolean, nullable=False, default=False)
+    event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=True, index=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    game = relationship("Game")
+    event = relationship("LanEvent")
+
+
+# ── Crew merch (1.6.0, roadmap piste B) ──────────────────────────────────────
+# A permanent showcase, switched on by an admin (`merch_enabled`, default OFF):
+# each item links out to the crew's own shop (print on demand). LPM never takes
+# an order or a payment and knows nothing of what anyone bought; the only member
+# data is a self-declared "I own one". No event_id: merch belongs to no LAN.
+
+class MerchItem(Base):
+    __tablename__ = "merch_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)  # ≤ 80, rendered as text
+    description = Column(Text, nullable=True)  # ≤ 500
+    # Indicative "from" price in integer cents, in the instance's currency: the
+    # real price is the shop's.
+    price_cents = Column(Integer, nullable=True)
+    link_url = Column(String, nullable=False)  # https only, opened with noopener
+    sort_order = Column(Integer, nullable=False, default=0)
+    featured = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, server_default=func.now())
+
+    photos = relationship("MerchItemPhoto", order_by="MerchItemPhoto.sort_order", viewonly=True)
+
+
+class MerchItemPhoto(Base):
+    """Uploaded into LPM, never hot-linked from the shop (members' IPs, CSP)
+    nor fetched server-side from a typed URL (SSRF). Re-encoded on upload, so
+    no metadata survives. The first two are the front and the back."""
+    __tablename__ = "merch_item_photos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    item_id = Column(Integer, ForeignKey("merch_items.id"), nullable=False, index=True)
+    url = Column(String, nullable=False)
+    sort_order = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, server_default=func.now())
+
+
+class MerchOwned(Base):
+    """"I own one": declared by the member, with a size or colour if they like.
+    One row per member and item, so a double click can't make two."""
+    __tablename__ = "merch_owned"
+    __table_args__ = (UniqueConstraint("user_id", "item_id", name="uq_merch_owned_user_item"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    item_id = Column(Integer, ForeignKey("merch_items.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    size = Column(String, nullable=True)
+    color = Column(String, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+
+class UserCosmetic(Base):
+    """A cosmetic bought with spendable XP (cosmetics.py, since 1.6.0): an
+    avatar frame, which also unlocks the same effect on the name. Bought once,
+    kept for good; `cost_xp` is what it took from the balance (cards.xp_spent).
+    One row per member and item, so a double click can't buy twice."""
+    __tablename__ = "user_cosmetics"
+    __table_args__ = (UniqueConstraint("user_id", "item", name="uq_user_cosmetics_user_item"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    item = Column(String, nullable=False)  # frame_holo | frame_gold | frame_rainbow
+    cost_xp = Column(Integer, nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
+
 # ── Trophies ─────────────────────────────────────────────────────────────────
 # Crew-defined honours awarded per event. Deliberately NOT badges.py: badges are
 # facts derivable from other data, recomputed on read and labelled by i18n code.
@@ -1219,6 +1430,102 @@ class LolMatchSubmitter(Base):
     created_at = Column(DateTime, server_default=func.now())
 
 
+# ── Game tracking beyond LoL (see tracked_games.py, router_tracking.py) ──────
+# The generic model of 1.6.0 (roadmap item 1.1): one set of tables for every
+# tracked game, the game-specific part living in the registry. LoL keeps its
+# own tables above (decided 2026-11-02).
+
+class CapturedMatch(Base):
+    """One captured match of a tracked game. (game_key, external_id) is the
+    game's own id for it, unique, so the same match sent by several members'
+    apps is kept once. `event_id` is the LAN it was played during, NULL outside
+    any LAN. `private`: a custom / private match, whose unlinked players are
+    kept (they may link their account later)."""
+    __tablename__ = "captured_matches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    game_key = Column(String, nullable=False, index=True)
+    external_id = Column(String, nullable=False)
+    event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=True, index=True)
+    category = Column(String, nullable=True)
+    mode = Column(String, nullable=True)
+    map = Column(String, nullable=True)
+    duration_s = Column(Integer, nullable=True)
+    private = Column(Boolean, default=False, nullable=False)
+    submitted_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    # A game without a match id of its own (World of Warships, 0049): what the
+    # players' copies have in common, hashed, and the game's own start time in
+    # the first sender's clock (naive) — only to recognise the same match sent
+    # again by another member whose clock differs by a few seconds.
+    fingerprint = Column(String, nullable=True)
+    source_started_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("game_key", "external_id", name="uq_captured_match"),
+        Index("ix_captured_matches_fingerprint", "game_key", "fingerprint"),
+    )
+
+    players = relationship("CapturedMatchPlayer", back_populates="match", cascade="all, delete-orphan")
+    submitters = relationship("CapturedMatchSubmitter", cascade="all, delete-orphan")
+
+
+class CapturedMatchPlayer(Base):
+    """One player's line. `player_key` is the game's identity, normalized
+    (a SteamID64, "eu:nickname"…); `user_id` the member it resolves to at
+    capture time, back-filled when a member links that identity later.
+    `result` is "win", "loss", "draw" or NULL when the source doesn't say.
+    `stats` holds only the keys the registry declares for the game, bounded.
+    `pick` is what they played as, in the game's own words (a ship's id), or
+    NULL (0049)."""
+    __tablename__ = "captured_match_players"
+
+    id = Column(Integer, primary_key=True, index=True)
+    match_id = Column(Integer, ForeignKey("captured_matches.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    player_key = Column(String, nullable=False, index=True)
+    player_name = Column(String, nullable=False)
+    team = Column(Integer, nullable=True)
+    result = Column(String, nullable=True)
+    stats = Column(JSON, nullable=False, default=dict)
+    pick = Column(String, nullable=True)
+
+    __table_args__ = (UniqueConstraint("match_id", "player_key", name="uq_captured_match_player"),)
+
+    match = relationship("CapturedMatch", back_populates="players")
+
+
+class CapturedMatchSubmitter(Base):
+    """Which members' apps sent a match — every one of them, not only the
+    first (same reason as LolMatchSubmitter: a member's own app is what a
+    future objective may trust)."""
+    __tablename__ = "captured_match_submitters"
+
+    match_id = Column(Integer, ForeignKey("captured_matches.id"), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+
+class GameAccount(Base):
+    """A member's in-game identity for a tracked game that isn't on Steam
+    (World of Warships: nickname + server). `account_key` is normalized
+    ("eu:nickname"), unique per game: one account, one member."""
+    __tablename__ = "game_accounts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    game_key = Column(String, nullable=False)
+    account_key = Column(String, nullable=False)
+    account_name = Column(String, nullable=False)
+    region = Column(String, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("game_key", "account_key", name="uq_game_account"),
+        UniqueConstraint("user_id", "game_key", name="uq_game_account_user"),
+    )
+
+
 class GameSession(Base):
     """One stretch of a member playing one game, built from the heartbeats
     their desktop app sends while the game runs (0041, router_gametime.py).
@@ -1251,23 +1558,52 @@ class GameSession(Base):
 # is drawn once, server-side, when it's granted, and must never be redrawn.
 
 class CardFace(Base):
-    """A member's face for one edition (one LAN): the photo copied into
-    uploads/cards/ when their first card of that edition is drawn, so changing
-    avatar later never changes (or deletes) the cards already out there."""
+    """What a card shows, for one edition (one LAN). Two kinds:
+
+    - "member": a member's face, the photo copied into uploads/cards/ when
+      their first card of that edition is drawn, so changing avatar later never
+      changes (or deletes) the cards already out there;
+    - "souvenir": one card of the LAN's Souvenir deck (souvenirs.py), composed
+      by an admin from the LAN's photos and revealed trophies. No member
+      (`user_id` NULL, so it never meets uq_card_face: SQLite holds NULLs
+      distinct). Its image is copied into uploads/cards/ when the deck is
+      locked; until then the editor previews the photo or the winner's avatar.
+
+    With the rarity, a face is a card's *type*: trades work the same for both."""
     __tablename__ = "card_faces"
 
     id = Column(Integer, primary_key=True, index=True)
     event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=False, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    username = Column(String, nullable=False)
-    image_url = Column(String, nullable=True)  # NULL: no avatar at the time, or account deleted since
+    kind = Column(String, nullable=False, default="member", server_default="member")  # member | souvenir
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)  # NULL: a souvenir
+    username = Column(String, nullable=True)  # NULL: a souvenir
+    image_url = Column(String, nullable=True)  # NULL: no avatar at the time, deleted since, or withdrawn
     xp_level = Column(Integer, nullable=True)  # NULL when XP was off
     created_at = Column(DateTime, server_default=func.now())
+    # Souvenirs only.
+    caption = Column(String, nullable=True)
+    emoji = Column(String, nullable=True)
+    position = Column(Integer, nullable=True)  # the card's number in its deck, 1 to N once locked
+    # The gallery photo it was made from. No foreign key: deleting the photo
+    # withdraws the card, in code (souvenirs.on_media_deleted).
+    media_id = Column(Integer, nullable=True, index=True)
+    # A trophy's card: the edition, whose winners show on read.
+    event_trophy_id = Column(Integer, ForeignKey("event_trophies.id"), nullable=True)
+    # Where the portrait card centres the (often landscape) photo, 0 to 1.
+    focus_x = Column(Float, nullable=True)
+    focus_y = Column(Float, nullable=True)
+    # Withdrawn from a locked deck: its image is gone, its number stays.
+    withdrawn_at = Column(DateTime, nullable=True)
+    # JSON: the card's look as the deck's editor composed it — frame, foil,
+    # filter, zoom, type line, flavor text, corner stat (schemas.SouvenirDesign:
+    # named values only, never free CSS).
+    design = Column(Text, nullable=True)
 
     __table_args__ = (UniqueConstraint("event_id", "user_id", name="uq_card_face"),)
 
     event = relationship("LanEvent")
     user = relationship("User", foreign_keys=[user_id])
+    trophy_edition = relationship("EventTrophy")
 
 
 class CardBooster(Base):
@@ -1279,8 +1615,10 @@ class CardBooster(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     owner_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    source_type = Column(String, nullable=False)  # attendance | trophy | xp_level | purchase
-    source_id = Column(Integer, nullable=True)
+    source_type = Column(String, nullable=False)  # attendance | trophy | xp_level | purchase | souvenir | daily
+    source_id = Column(Integer, nullable=True)  # souvenir: the deck's id; daily: the local day's ordinal
+    # members: drawn from the LAN's attendees; souvenirs: from its locked deck.
+    kind = Column(String, nullable=False, default="members", server_default="members")
     event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=False)  # the edition
     size = Column(Integer, nullable=False)
     epic_rate = Column(Float, nullable=False)
@@ -1310,6 +1648,10 @@ class Card(Base):
     created_at = Column(DateTime, server_default=func.now())
     # When the current owner got it by a trade; NULL = still the one who drew it.
     acquired_at = Column(DateTime, nullable=True)
+    # When its owner recycled this duplicate into spendable XP (cards.recycle,
+    # since 1.6.0): it's out of the collection and of every trade, but the row
+    # stays — card_trade_items may point at it, and foreign keys are enforced.
+    recycled_at = Column(DateTime, nullable=True)
 
     booster = relationship("CardBooster", back_populates="cards")
     face = relationship("CardFace")
@@ -1353,6 +1695,12 @@ class CardTrade(Base):
     created_at = Column(DateTime, server_default=func.now())
     decided_at = Column(DateTime, nullable=True)
     expires_at = Column(DateTime, nullable=False)
+    # Set when it's accepted (card_trades.accept, since 1.6.0): it brought a
+    # card type new to at least one of the two, so it pays both of them XP
+    # (xp.TRADE_XP, capped per month). False: nothing new for anyone — a round
+    # trip. NULL: accepted before the rule; no XP, still counted for the
+    # monthly contract as it was.
+    pays_xp = Column(Boolean, nullable=True)
 
     proposer = relationship("User", foreign_keys=[proposer_id])
     recipient = relationship("User", foreign_keys=[recipient_id])
@@ -1373,14 +1721,228 @@ class CardTradeItem(Base):
     card = relationship("Card")
 
 
+class SouvenirDeck(Base):
+    """A LAN's Souvenir deck (souvenirs.py): its cards are the `card_faces` of
+    kind "souvenir" of that LAN. A draft is for admins only; locking it is
+    final (the list, the order and the numbers no longer move) and gives every
+    attendee a Souvenir booster. One deck per LAN."""
+    __tablename__ = "souvenir_decks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=False, unique=True)
+    status = Column(String, nullable=False, default="draft")  # draft | locked
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    locked_at = Column(DateTime, nullable=True)
+    locked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    event = relationship("LanEvent")
+
+
+class SouvenirWithdrawalRequest(Base):
+    """A member asking the admins to withdraw a locked Souvenir card (a photo
+    they'd rather not see collected). Never in the activity feed, which the
+    whole crew reads: the admins see it in the deck's editor. One pending
+    request per member and card — a partial unique index, so a double click
+    can't file two."""
+    __tablename__ = "souvenir_withdrawal_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    face_id = Column(Integer, ForeignKey("card_faces.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    reason = Column(String, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    outcome = Column(String, nullable=True)  # withdrawn | kept
+
+    __table_args__ = (
+        Index("uq_souvenir_request_pending", "face_id", "user_id", unique=True,
+              sqlite_where=text("resolved_at IS NULL")),
+    )
+
+    face = relationship("CardFace")
+    user = relationship("User", foreign_keys=[user_id])
+
+
 class MonthlyContract(Base):
     """A month's contract (quests.py): the objectives drawn for it, the first
     time anyone looked at it that month, and kept as drawn — so what's asked
-    never changes mid-month and past months' XP never moves. Progress isn't
-    stored: it's computed from the facts, like the rest of the XP."""
+    never changes mid-month. While the month runs, progress is computed from
+    the facts, like the rest of the XP; once it's over, its outcome is frozen
+    here (quests.freeze_closed_months) and never computed again."""
     __tablename__ = "monthly_contracts"
 
     month = Column(String, primary_key=True)  # "YYYY-MM", instance timezone
-    objectives = Column(Text, nullable=False)  # JSON: [{"code", "target", "event_id"?}]
+    # JSON: [{"code", "target", "event_id"?, "min_score"?}] — an objective's
+    # rules are drawn with it (minigame: the score a run needs, per game)
+    objectives = Column(Text, nullable=False)
     required = Column(Integer, nullable=False)  # objectives to meet: 2, fewer if fewer were drawn
     created_at = Column(DateTime, server_default=func.now())
+    # Frozen once the month is over: {"met": [user ids], "progress": {"<user id>":
+    # {"<code>": n}}}. NULL while it runs. A rule changed later, an account
+    # linked after the fact (a Riot ID) or a fact deleted can't move it, nor
+    # the XP members may have spent since (1.6.0, roadmap item 1.6 C).
+    results = Column(Text, nullable=True)
+    closed_at = Column(DateTime, nullable=True)
+
+
+class PushSubscription(Base):
+    """One device's Web Push subscription (push.py, router_push.py; 1.6.0
+    piste M): the browser's push-service URL and the two keys its payloads
+    are encrypted to. A member has at most push.MAX_PER_USER of them, the
+    oldest leaving first; they go with the account (deactivation, deletion).
+
+    `kind` is "webpush" today; a future native app (Expo, 2.0.0) would add its
+    own kind next to it instead of a second table. `announcements`: this
+    device also wants the crew's announcements, not only what's addressed to
+    the member. `last_used_at`: the last push the service accepted."""
+    __tablename__ = "push_subscriptions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    kind = Column(String, nullable=False, default="webpush", server_default="webpush")
+    endpoint = Column(String, nullable=False)
+    p256dh = Column(String, nullable=False)
+    auth = Column(String, nullable=False)
+    announcements = Column(Boolean, nullable=False, default=False, server_default="0")
+    user_agent = Column(String, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    last_used_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (UniqueConstraint("endpoint", name="uq_push_subscription_endpoint"),)
+
+
+# ── Duels ────────────────────────────────────────────────────────────────────
+# Two members, one board, a move at a time (duels.py, router_duels.py; 1.6.0
+# piste E). Chess is the only game; `game` is there so another turn-based
+# two-player game shares the challenge, the queue and the deadlines.
+
+class Duel(Base):
+    """A challenge, then the game it becomes once accepted.
+
+    status: pending | active | finished | declined | cancelled. A pending
+    challenge past `expires_at` reads as "expired" (computed on read, like a
+    card trade). A member has one active duel at most; that is checked under
+    the write lock when a challenge is accepted, not by the schema (the member
+    is in one of two columns).
+
+    result (finished only): white | black | draw. end_reason: checkmate |
+    stalemate | insufficient_material | repetition | fifty_moves | move_limit |
+    agreement | resignation | timeout | abandoned | left.
+
+    `fen` is the position after `ply` half-moves; the moves themselves are in
+    duel_moves. `rev` goes up with every change of state, so a client that
+    polls says which one it has and gets nothing back when that is still it.
+    """
+    __tablename__ = "duels"
+
+    id = Column(Integer, primary_key=True, index=True)
+    game = Column(String, nullable=False, default="chess", server_default="chess")
+    challenger_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    opponent_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    white_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    black_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    status = Column(String, nullable=False, default="pending", server_default="pending", index=True)
+    result = Column(String, nullable=True)
+    end_reason = Column(String, nullable=True)
+    # Days each player has for a move, chosen with the challenge.
+    move_days = Column(Integer, nullable=False, default=3, server_default="3")
+    fen = Column(String, nullable=True)
+    ply = Column(Integer, nullable=False, default=0, server_default="0")
+    rev = Column(Integer, nullable=False, default=0, server_default="0")
+    draw_offered_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    # The half-move whose "your time is running out" reminder already went:
+    # one reminder per move (duels.send_reminders).
+    reminded_ply = Column(Integer, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    expires_at = Column(DateTime, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    last_move_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+
+    challenger = relationship("User", foreign_keys=[challenger_id])
+    opponent = relationship("User", foreign_keys=[opponent_id])
+    white = relationship("User", foreign_keys=[white_id])
+    black = relationship("User", foreign_keys=[black_id])
+    moves = relationship("DuelMove", back_populates="duel", order_by="DuelMove.ply")
+    messages = relationship("DuelMessage", back_populates="duel", order_by="DuelMessage.id")
+
+
+class DuelMove(Base):
+    """One half-move. A row each rather than a text column on the duel: the
+    daily booster needs the day of every move (cards.active_days), and the
+    unique (duel_id, ply) is what settles two requests playing the same move."""
+    __tablename__ = "duel_moves"
+    __table_args__ = (UniqueConstraint("duel_id", "ply", name="uq_duel_moves_duel_ply"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    duel_id = Column(Integer, ForeignKey("duels.id"), nullable=False, index=True)
+    ply = Column(Integer, nullable=False)  # 1 is White's first move
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    uci = Column(String, nullable=False)
+    san = Column(String, nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
+
+    duel = relationship("Duel", back_populates="moves")
+
+
+class DuelMessage(Base):
+    """A line the two players write each other during a game (decided
+    2026-11-24): short, a bounded number per game (duels.CHAT_MAX_*), kept with
+    the game. The crew watching reads them and writes none."""
+    __tablename__ = "duel_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    duel_id = Column(Integer, ForeignKey("duels.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    content = Column(String, nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
+
+    duel = relationship("Duel", back_populates="messages")
+    user = relationship("User")
+
+
+# ── Chess against the computer ───────────────────────────────────────────────
+# The bot plays in the member's browser; the server keeps the games and the
+# member's Elo against it (bot_games.py; 1.6.0 lot E.6). Only the Elo moves:
+# no win/draw/loss tally, no XP, nothing in the crew's feed.
+
+class BotGame(Base):
+    """One game against the bot. status: playing | finished. result (finished
+    only), the member's: win | draw | loss. end_reason: checkmate | stalemate |
+    insufficient_material | repetition | fifty_moves | move_limit | resignation
+    | abandoned (another game was started while this one was open).
+
+    `moves` are the game's UCI moves, space-separated, as replayed by the
+    server at the end (NULL for an abandoned game, whose moves it never got).
+    A member keeps their last bot_games.HISTORY_KEEP finished games."""
+    __tablename__ = "bot_games"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    bot_elo = Column(Integer, nullable=False)
+    color = Column(String, nullable=False)  # white | black: the member's
+    status = Column(String, nullable=False, default="playing", server_default="playing")
+    result = Column(String, nullable=True)
+    end_reason = Column(String, nullable=True)
+    plies = Column(Integer, nullable=False, default=0, server_default="0")
+    moves = Column(Text, nullable=True)
+    rating_before = Column(Integer, nullable=True)
+    rating_after = Column(Integer, nullable=True)
+    started_at = Column(DateTime, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+
+
+class BotRating(Base):
+    """A member's Elo against the bot. `games` only sets K (bot_games.k_factor);
+    `best_win` is the strongest bot they beat, a maximum and not a count."""
+    __tablename__ = "bot_ratings"
+
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    rating = Column(Integer, nullable=False, default=600, server_default="600")
+    games = Column(Integer, nullable=False, default=0, server_default="0")
+    best_win = Column(Integer, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
+    user = relationship("User")

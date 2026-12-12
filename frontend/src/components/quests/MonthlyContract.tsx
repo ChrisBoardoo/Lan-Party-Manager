@@ -103,6 +103,11 @@ export default function MonthlyContract({ shopLink = true, className = '' }: { s
                     defaultValue: o.code,
                   })}
                 </span>
+                {o.min_runs && o.min_runs.length > 0 && (
+                  <span className="block text-xs text-muted-foreground mt-0.5">
+                    {o.min_runs.map((r) => t('quests.minRun', { score: r.score, game: r.game })).join(' · ')}
+                  </span>
+                )}
                 {o.target > 1 && (
                   <span className="mt-1.5 flex items-center gap-3">
                     <span

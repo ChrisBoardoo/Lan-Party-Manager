@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 
 /**
  * A minimal fullscreen viewer for a plain list of captioned images.
@@ -25,6 +26,7 @@ export default function PhotoLightbox({
   const { t } = useTranslation()
   const [cur, setCur] = useState(index)
   const touchStartX = useRef<number | null>(null)
+  useBodyScrollLock(true)
 
   useEffect(() => setCur(index), [index])
 
@@ -56,13 +58,17 @@ export default function PhotoLightbox({
 
   return (
     <div
-      className="fixed inset-0 bg-background/95 z-50 flex flex-col items-center justify-center p-4 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label={photo.caption || t('media.close')}
+      className="fixed inset-0 bg-background/95 z-50 flex flex-col items-center justify-center p-4 sm:p-6 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] overscroll-contain"
       onClick={onClose}
     >
       <button
+        type="button"
         onClick={onClose}
         aria-label={t('media.close')}
-        className="absolute top-3 right-3 sm:top-4 sm:right-4 p-2 text-muted-foreground hover:text-foreground transition-colors z-10"
+        className="absolute top-[calc(0.75rem+env(safe-area-inset-top))] right-3 sm:top-4 sm:right-4 min-w-[44px] min-h-[44px] flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors z-10"
       >
         <X size={22} strokeWidth={1.5} />
       </button>
@@ -87,7 +93,7 @@ export default function PhotoLightbox({
       )}
 
       <div
-        className="relative max-w-5xl w-full max-h-[90vh] flex flex-col"
+        className="relative max-w-5xl w-full max-h-[90dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
@@ -97,7 +103,7 @@ export default function PhotoLightbox({
             key={photo.id}
             src={photo.url}
             alt={photo.caption || ''}
-            className="max-w-full max-h-[80vh] object-contain"
+            className="max-w-full max-h-[76dvh] sm:max-h-[80dvh] object-contain"
           />
         </div>
 

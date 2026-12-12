@@ -311,7 +311,16 @@ def test_treasurer_records_the_payment_of_a_member_who_cannot_log_in(client):
             if l["from_user_id"] == bob and not l["paid"]] == [100.0]
     s = database.SessionLocal()
     try:
-        assert s.query(models.AuditLog).filter_by(action="settlement_recorded").count() == 2
+        # The record and its reversal (audited like deleting the transfer by id).
+        [recorded] = s.query(models.AuditLog).filter_by(action="settlement_recorded").all()
+        assert recorded.details.startswith("payment recorded for an inactive member: 100.00 € ")
+        assert " → admin (LAN), dated " in recorded.details
+        assert s.query(models.AuditLog).filter_by(action="transfer_deleted").count() == 1
+        # admin was both the one recording and the creditor, bob is deleted:
+        # nobody left to tell.
+        assert s.query(models.ActivityLog).filter(
+            models.ActivityLog.action.in_(("transfer_recorded", "transfer_deleted"))
+        ).count() == 0
     finally:
         s.close()
 

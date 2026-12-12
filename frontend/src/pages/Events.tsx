@@ -6,7 +6,9 @@ import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { eventsApi, eventInvitesApi, gearApi } from '../lib/api'
 import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import { useUpcomingEvent } from '../contexts/UpcomingEventContext'
+import { useRevokeObjectUrl } from '../hooks/useRevokeObjectUrl'
 import { apiErrorMessage, isApiStatus } from '../lib/apiError'
 import { LanEvent, EventInvite } from '../types'
 import { formatDate } from '../lib/formatDate'
@@ -18,7 +20,7 @@ import EventCountdown from '../components/ui/EventCountdown'
 import AttendeeRoster from '../components/AttendeeRoster'
 import {
   Plus, X, CalendarDays, MapPin, Clock, Trash2, Users, CheckCircle2, Circle, Check,
-  Ticket, QrCode, Copy, ImagePlus, RotateCw, AlertTriangle, Package, Lock,
+  Ticket, QrCode, Copy, ImagePlus, RotateCw, AlertTriangle, Package, Lock, ArrowRight, Pencil,
 } from 'lucide-react'
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -53,6 +55,7 @@ function EventModal({
   onSave: () => void
 }) {
   const { t } = useTranslation()
+  const { push } = useToast()
   const {
     register,
     handleSubmit,
@@ -71,6 +74,7 @@ function EventModal({
   })
   const [coverFile, setCoverFile] = useState<File | null>(null)
   const [coverPreview, setCoverPreview] = useState<string | null>(event?.cover_image_url ?? null)
+  useRevokeObjectUrl(coverPreview)
   const coverFileRef = useRef<HTMLInputElement>(null)
 
   const handleCoverPick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -89,11 +93,24 @@ function EventModal({
       end_date: data.end_date,
       capacity: data.capacity ? Number(data.capacity) : undefined,
     }
-    const saved = event
-      ? await eventsApi.update(event.id, payload)
-      : await eventsApi.create(payload)
+    let saved: LanEvent
+    try {
+      saved = event
+        ? await eventsApi.update(event.id, payload)
+        : await eventsApi.create(payload)
+    } catch (e) {
+      // The modal stays open with what was typed: fix it and save again.
+      push(apiErrorMessage(e, t), 'error')
+      return
+    }
     if (coverFile) {
-      await eventsApi.uploadCover(saved.id, coverFile)
+      try {
+        await eventsApi.uploadCover(saved.id, coverFile)
+      } catch (e) {
+        // The event itself is saved: show it in the list, and say the
+        // cover didn't make it (add it again by editing the event).
+        push(apiErrorMessage(e, t), 'error')
+      }
     }
     onSave()
     onClose()
@@ -274,6 +291,8 @@ function RsvpDateModal({
 
 function InviteCodePanel({ event }: { event: LanEvent }) {
   const { t } = useTranslation()
+  const { push } = useToast()
+  const { confirm } = useConfirm()
   const [invite, setInvite] = useState<EventInvite | null | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [showQR, setShowQR] = useState(false)
@@ -288,17 +307,21 @@ function InviteCodePanel({ event }: { event: LanEvent }) {
     try {
       await eventInvitesApi.create(event.id)
       await load()
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setBusy(false)
     }
   }
 
   const handleRevoke = async () => {
-    if (!confirm(t('events.invitePanel.revokeConfirm'))) return
+    if (!(await confirm({ message: t('events.invitePanel.revokeConfirm'), destructive: true }))) return
     setBusy(true)
     try {
       await eventInvitesApi.revoke(event.id)
       await load()
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setBusy(false)
     }
@@ -316,51 +339,66 @@ function InviteCodePanel({ event }: { event: LanEvent }) {
   const registerUrl = invite ? `${window.location.origin}/register?code=${invite.code}` : ''
 
   return (
-    <div className="border-t border-border pt-3 mt-3 flex items-center gap-3 flex-wrap">
-      <Ticket size={12} strokeWidth={1.5} className="text-muted-foreground flex-shrink-0" />
-      {invite ? (
-        <>
-          <span className="font-mono font-bold text-sm text-foreground tracking-widest">{invite.code}</span>
-          <span className="font-mono-label text-muted-foreground text-[10px]">
-            {invite.seats_left === null
-              ? t('events.invitePanel.unlimitedSeats')
-              : t('events.invitePanel.seatsLeft', { count: invite.seats_left })}
-          </span>
+    <div className="border-t border-border pt-3 mt-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex items-center gap-2.5 flex-wrap">
+        <Ticket size={12} strokeWidth={1.5} className="text-accent flex-shrink-0" />
+        {invite ? (
+          <>
+            <span className="font-mono font-bold text-xs text-foreground tracking-widest bg-background border border-border px-2 py-0.5">
+              {invite.code}
+            </span>
+            <span className="font-mono-label text-muted-foreground text-[10px]">
+              {invite.seats_left === null
+                ? t('events.invitePanel.unlimitedSeats')
+                : t('events.invitePanel.seatsLeft', { count: invite.seats_left })}
+            </span>
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="flex items-center gap-1 font-mono-label text-[10px] px-2 py-1 border border-border text-muted-foreground hover:text-foreground hover:border-foreground transition-colors"
+            >
+              <Copy size={10} /> {copied ? t('common.copied') : t('common.copy')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowQR(true)}
+              className="flex items-center gap-1 font-mono-label text-[10px] px-2 py-1 border border-border text-muted-foreground hover:text-foreground hover:border-foreground transition-colors"
+            >
+              <QrCode size={10} /> {t('events.invitePanel.qr')}
+            </button>
+          </>
+        ) : (
           <button
-            onClick={handleCopy}
-            className="flex items-center gap-1 font-mono-label text-muted-foreground hover:text-foreground text-[10px]"
-          >
-            <Copy size={9} /> {copied ? t('common.copied') : t('common.copy')}
-          </button>
-          <button
-            onClick={() => setShowQR(true)}
-            className="flex items-center gap-1 font-mono-label text-muted-foreground hover:text-foreground text-[10px]"
-          >
-            <QrCode size={9} /> {t('events.invitePanel.qr')}
-          </button>
-          <button
+            type="button"
             onClick={handleGenerate}
             disabled={busy}
-            className="font-mono-label text-muted-foreground hover:text-accent text-[10px] underline disabled:opacity-50"
+            className="font-mono-label text-accent hover:text-accent/80 text-[10px] underline disabled:opacity-50"
+          >
+            {busy ? t('events.invitePanel.generating') : t('events.invitePanel.generateCode')}
+          </button>
+        )}
+      </div>
+
+      {invite && (
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={busy}
+            className="font-mono-label text-muted-foreground hover:text-accent text-[10px] transition-colors disabled:opacity-50"
           >
             {t('events.invitePanel.regenerate')}
           </button>
+          <span className="text-border text-xs" aria-hidden="true">·</span>
           <button
+            type="button"
             onClick={handleRevoke}
             disabled={busy}
-            className="font-mono-label text-muted-foreground hover:text-red-400 text-[10px] underline disabled:opacity-50"
+            className="font-mono-label text-muted-foreground hover:text-red-400 text-[10px] transition-colors disabled:opacity-50"
           >
             {t('events.invitePanel.revoke')}
           </button>
-        </>
-      ) : (
-        <button
-          onClick={handleGenerate}
-          disabled={busy}
-          className="font-mono-label text-accent hover:text-accent/80 text-[10px] underline disabled:opacity-50"
-        >
-          {busy ? t('events.invitePanel.generating') : t('events.invitePanel.generateCode')}
-        </button>
+        </div>
       )}
 
       {showQR && invite && (
@@ -465,197 +503,257 @@ function EventCard({
   const isFull = event.capacity != null && event.rsvp_count >= event.capacity && event.my_rsvp !== 'in'
   const canManageCover = isAdmin || event.created_by === currentUserId
 
+  const hasCustomStay =
+    event.my_rsvp === 'in'
+    && !!event.my_arrival_date
+    && !!event.my_departure_date
+    && (event.my_arrival_date !== event.start_date || event.my_departure_date !== event.end_date)
+
   return (
     <div
       className={`border bg-card group relative transition-all duration-150 ${
         upcoming ? 'border-accent/40 bg-accent/5' : 'border-border'
       }`}
     >
-      {/* cover image */}
-      {event.cover_image_url && (
-        <Link to={`/events/${event.id}`} className="block w-full h-32 sm:h-40 overflow-hidden border-b border-border">
-          <img src={event.cover_image_url} alt={event.title} className="w-full h-full object-cover" />
-        </Link>
+      {/* Hidden cover input (shared by cover overlay button or header button when no cover yet) */}
+      {canManageCover && (
+        <input
+          ref={coverFileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/gif,image/webp"
+          aria-label={t('events.card.uploadCover')}
+          className="hidden"
+          onChange={handleCoverChange}
+        />
       )}
 
-      <div className="p-6">
-      {/* top row */}
-      {/* Wraps: on a phone the actions go under the title instead of past the screen's edge. */}
-      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-        <Link to={`/events/${event.id}`} className="flex items-center gap-3 min-w-0 group/header">
-          <div
-            className={`w-10 h-10 flex items-center justify-center border flex-shrink-0 ${
-              upcoming ? 'border-accent text-accent' : 'border-border text-muted-foreground'
-            }`}
-          >
-            <CalendarDays size={18} strokeWidth={1.5} />
-          </div>
-          <div>
-            <h3 className="font-black text-lg tracking-tight text-foreground leading-none group-hover/header:text-accent transition-colors">
-              {event.title}
-            </h3>
-            <div className="flex items-center gap-2 mt-1 flex-wrap">
-              <Badge variant={upcoming ? 'accent' : 'muted'}>
-                {upcoming ? t('events.card.upcoming') : t('events.card.past')}
-              </Badge>
-              {/* RSVP count */}
-              <span className="font-mono-label text-muted-foreground text-[10px] flex items-center gap-1">
-                <Users size={9} />
-                {event.rsvp_count}{event.capacity ? `/${event.capacity}` : ''} {t('events.card.going')}
+      {/* Cover image with overlaid status + countdown and cover controls */}
+      {event.cover_image_url && (
+        <div className="relative w-full h-36 sm:h-44 overflow-hidden border-b border-border bg-muted">
+          <Link to={`/events/${event.id}`} className="block w-full h-full">
+            <img
+              src={event.cover_image_url}
+              alt={event.title}
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-background/80 via-background/15 to-background/40 pointer-events-none" />
+          </Link>
+
+          <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center gap-1.5 pointer-events-none">
+            <Badge variant={upcoming ? 'accent' : 'muted'}>
+              {upcoming ? t('events.card.upcoming') : t('events.card.past')}
+            </Badge>
+            {isFull && <Badge variant="danger">{t('events.card.full')}</Badge>}
+            {upcoming && (
+              <span className="bg-background/85 backdrop-blur-sm border border-border px-2 py-0.5">
+                <EventCountdown startDate={event.start_date} />
               </span>
-              {/* Gear summary */}
-              {gear && (gear.pledged > 0 || gear.needed > 0) && (
-                <span className="font-mono-label text-muted-foreground text-[10px] flex items-center gap-1">
-                  <Package size={9} />
-                  {t('gear.cardBringing', { count: gear.pledged })}
-                  {gear.needed > 0 && <span className="text-accent">· {t('gear.cardNeeded', { count: gear.needed })}</span>}
-                </span>
-              )}
-              {isFull && (
-                <Badge variant="danger">{t('events.card.full')}</Badge>
-              )}
-              {upcoming && <EventCountdown startDate={event.start_date} />}
-            </div>
+            )}
           </div>
-        </Link>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Locked from the first day: the stay sets everyone's share */}
-          {upcoming && event.attendance_locked && (
-            <span
-              className="flex items-center gap-1 font-mono-label text-muted-foreground text-[10px]"
-              title={t('events.card.lockedHint')}
-            >
-              <Lock size={10} /> {t('events.card.locked')}
-            </span>
-          )}
-
-          {/* RSVP toggle */}
-          {upcoming && !event.attendance_locked && (
-            <div className="flex items-center gap-2">
+          {canManageCover && (
+            <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 transition-opacity focus-within:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100">
               <button
-                onClick={handlePillClick}
-                disabled={toggling || isFull}
-                className={`flex items-center gap-1.5 px-3 py-1.5 font-mono-label text-xs whitespace-nowrap border transition-colors duration-150 disabled:opacity-50 ${
-                  event.my_rsvp === 'in'
-                    ? 'border-green-500 text-green-400 bg-green-500/10'
-                    : 'border-border text-muted-foreground hover:border-foreground hover:text-foreground'
-                }`}
+                type="button"
+                onClick={() => coverFileRef.current?.click()}
+                disabled={coverUploading}
+                title={t('events.card.uploadCover')}
+                aria-label={t('events.card.uploadCover')}
+                className="p-2 bg-background/85 backdrop-blur-sm border border-border text-muted-foreground hover:text-foreground hover:border-foreground transition-colors disabled:opacity-50"
               >
-                {event.my_rsvp === 'in' ? (
-                  <><CheckCircle2 size={10} /> {t('events.card.imIn')}</>
-                ) : (
-                  <><Circle size={10} /> {t('events.card.join')}</>
-                )}
+                <ImagePlus size={13} strokeWidth={1.5} />
               </button>
-              {event.my_rsvp === 'in' && (
-                <button
-                  onClick={() => setShowDateModal(true)}
-                  className="font-mono-label text-muted-foreground hover:text-accent text-[10px] underline whitespace-nowrap"
-                >
-                  {t('events.card.editDates')}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleCoverRotate}
+                disabled={coverRotating}
+                title={t('events.card.rotateCover')}
+                aria-label={t('events.card.rotateCover')}
+                className="p-2 bg-background/85 backdrop-blur-sm border border-border text-muted-foreground hover:text-foreground hover:border-foreground transition-colors disabled:opacity-50"
+              >
+                <RotateCw size={13} strokeWidth={1.5} />
+              </button>
             </div>
           )}
+        </div>
+      )}
 
-          {(isAdmin || canManageCover) && (
-            // Revealed on hover where there is a mouse; always shown on a touch
-            // screen, which has no hover to reveal them.
-            <div className="flex gap-1 transition-opacity focus-within:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100">
-              {canManageCover && (
-                <>
+      <div className="p-5 sm:p-6">
+        {/* Header: full-width title on mobile, side-by-side on sm+ */}
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+          <Link to={`/events/${event.id}`} className="flex items-start gap-3 min-w-0 sm:flex-1 group/header">
+            <div
+              className={`w-10 h-10 flex items-center justify-center border flex-shrink-0 ${
+                upcoming ? 'border-accent text-accent' : 'border-border text-muted-foreground'
+              }`}
+            >
+              <CalendarDays size={18} strokeWidth={1.5} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-black text-xl tracking-tight text-foreground leading-tight break-words group-hover/header:text-accent transition-colors">
+                {event.title}
+              </h3>
+              {!event.cover_image_url && (
+                <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                  <Badge variant={upcoming ? 'accent' : 'muted'}>
+                    {upcoming ? t('events.card.upcoming') : t('events.card.past')}
+                  </Badge>
+                  {isFull && <Badge variant="danger">{t('events.card.full')}</Badge>}
+                  {upcoming && <EventCountdown startDate={event.start_date} />}
+                </div>
+              )}
+              {event.description && (
+                <p className="text-sm text-muted-foreground leading-snug mt-1.5 line-clamp-2">
+                  {event.description}
+                </p>
+              )}
+            </div>
+          </Link>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2 flex-shrink-0 pt-1 sm:pt-0">
+            <Link
+              to={`/events/${event.id}`}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 font-mono-label text-[11px] border border-border text-foreground hover:border-accent hover:text-accent transition-colors whitespace-nowrap"
+            >
+              {t('events.card.openEvent')} <ArrowRight size={12} strokeWidth={1.5} />
+            </Link>
+
+            {(isAdmin || (canManageCover && !event.cover_image_url)) && (
+              <div className="flex items-center gap-0.5 ml-1">
+                {canManageCover && !event.cover_image_url && (
                   <button
+                    type="button"
                     onClick={() => coverFileRef.current?.click()}
                     disabled={coverUploading}
                     title={t('events.card.uploadCover')}
-                    className="p-1.5 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
+                    aria-label={t('events.card.uploadCover')}
+                    className="p-2 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
                   >
-                    <ImagePlus size={12} strokeWidth={1.5} />
+                    <ImagePlus size={13} strokeWidth={1.5} />
                   </button>
-                  {event.cover_image_url && (
+                )}
+                {isAdmin && (
+                  <>
                     <button
-                      onClick={handleCoverRotate}
-                      disabled={coverRotating}
-                      title={t('events.card.rotateCover')}
-                      className="p-1.5 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
+                      type="button"
+                      onClick={onEdit}
+                      title={t('common.edit')}
+                      aria-label={t('common.edit')}
+                      className="p-2 text-muted-foreground hover:text-foreground transition-colors"
                     >
-                      <RotateCw size={12} strokeWidth={1.5} />
+                      <Pencil size={13} strokeWidth={1.5} />
                     </button>
-                  )}
-                  <input
-                    ref={coverFileRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/gif,image/webp"
-                    className="hidden"
-                    onChange={handleCoverChange}
-                  />
-                </>
-              )}
-              {isAdmin && (
-                <>
-                  <button
-                    onClick={onEdit}
-                    className="p-1.5 text-muted-foreground hover:text-foreground transition-colors font-mono-label text-[10px]"
-                  >
-                    {t('common.edit')}
-                  </button>
-                  <button
-                    onClick={onDelete}
-                    className="p-1.5 text-muted-foreground hover:text-red-400 transition-colors"
-                  >
-                    <Trash2 size={12} strokeWidth={1.5} />
-                  </button>
-                </>
-              )}
+                    <button
+                      type="button"
+                      onClick={onDelete}
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
+                      className="p-2 text-muted-foreground hover:text-red-400 transition-colors"
+                    >
+                      <Trash2 size={13} strokeWidth={1.5} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Key facts strip: dates, location, attendees, gear */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 border-y border-border/80 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Clock size={12} strokeWidth={1.5} className="text-accent flex-shrink-0" />
+            <span className="font-mono-label text-foreground">
+              {formatDate(event.start_date)}
+              {event.start_date !== event.end_date && <> → {formatDate(event.end_date)}</>}
+            </span>
+            <span className="font-mono-label text-accent text-[10px] whitespace-nowrap">
+              · {t('events.card.days', { count: days })}
+            </span>
+          </div>
+
+          {event.location && (
+            <div className="flex items-center gap-1.5">
+              <MapPin size={12} strokeWidth={1.5} className="text-muted-foreground flex-shrink-0" />
+              <span className="font-mono-label text-muted-foreground">{event.location}</span>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <Users size={12} strokeWidth={1.5} className="text-muted-foreground flex-shrink-0" />
+            <span className="font-mono-label text-muted-foreground">
+              {event.rsvp_count}{event.capacity ? `/${event.capacity}` : ''} {t('events.card.going')}
+            </span>
+          </div>
+
+          {gear && (gear.pledged > 0 || gear.needed > 0) && (
+            <div className="flex items-center gap-1.5">
+              <Package size={12} strokeWidth={1.5} className="text-muted-foreground flex-shrink-0" />
+              <span className="font-mono-label text-muted-foreground">
+                {t('gear.cardBringing', { count: gear.pledged })}
+                {gear.needed > 0 && <span className="text-accent"> · {t('gear.cardNeeded', { count: gear.needed })}</span>}
+              </span>
             </div>
           )}
         </div>
-      </div>
 
-      {/* dates */}
-      <div className="flex flex-wrap items-center gap-4 mb-3">
-        <div className="flex items-center gap-2">
-          <Clock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-          <span className="font-mono-label text-foreground">
-            {formatDate(event.start_date)}
-            {event.start_date !== event.end_date && <> → {formatDate(event.end_date)}</>}
-          </span>
-        </div>
-        <span className="font-mono-label text-accent">
-          {t('events.card.days', { count: days })}
-        </span>
-      </div>
+        {/* Dedicated RSVP & stay strip (upcoming events) */}
+        {upcoming && (
+          <div className="mt-4 px-3.5 py-2.5 bg-background/60 border border-border flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {event.attendance_locked ? (
+                <span
+                  className="flex items-center gap-1.5 font-mono-label text-muted-foreground text-[11px]"
+                  title={t('events.card.lockedHint')}
+                >
+                  <Lock size={11} /> {t('events.card.locked')}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePillClick}
+                  disabled={toggling || isFull}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 font-mono-label text-xs whitespace-nowrap border transition-colors duration-150 disabled:opacity-50 ${
+                    event.my_rsvp === 'in'
+                      ? 'border-green-500 text-green-400 bg-green-500/10'
+                      : 'border-accent text-accent hover:bg-accent hover:text-accent-foreground'
+                  }`}
+                >
+                  {event.my_rsvp === 'in' ? (
+                    <><CheckCircle2 size={11} /> {t('events.card.imIn')}</>
+                  ) : (
+                    <><Circle size={11} /> {t('events.card.join')}</>
+                  )}
+                </button>
+              )}
 
-      {event.my_rsvp === 'in' && event.my_arrival_date && event.my_departure_date && (
-        <div className="flex items-center gap-2 mb-3">
-          <span className="font-mono-label text-green-400 text-[10px]">
-            {t('events.card.yourStay')} {formatDate(event.my_arrival_date)} → {formatDate(event.my_departure_date)}
-          </span>
-        </div>
-      )}
+              {event.my_rsvp === 'in' && event.my_arrival_date && event.my_departure_date && (
+                <span className={`font-mono-label text-[10px] ${hasCustomStay ? 'text-accent' : 'text-green-400'}`}>
+                  {t('events.card.yourStay')} {formatDate(event.my_arrival_date)} → {formatDate(event.my_departure_date)}
+                </span>
+              )}
+            </div>
 
-      {event.location && (
-        <div className="flex items-center gap-2 mb-3">
-          <MapPin size={12} strokeWidth={1.5} className="text-muted-foreground" />
-          <span className="font-mono-label text-muted-foreground">{event.location}</span>
-        </div>
-      )}
+            {!event.attendance_locked && event.my_rsvp === 'in' && (
+              <button
+                type="button"
+                onClick={() => setShowDateModal(true)}
+                className="font-mono-label text-muted-foreground hover:text-accent text-[10px] underline whitespace-nowrap"
+              >
+                {t('events.card.editDates')}
+              </button>
+            )}
+          </div>
+        )}
 
-      {event.description && (
-        <p className="text-sm text-muted-foreground leading-relaxed border-t border-border pt-3 mt-3">
-          {event.description}
-        </p>
-      )}
+        <AttendeeRoster
+          event={event}
+          isAdmin={isAdmin}
+          currentUserId={currentUserId}
+          onAttendanceChanged={onAttendanceChanged}
+        />
 
-      <AttendeeRoster
-        event={event}
-        isAdmin={isAdmin}
-        currentUserId={currentUserId}
-        onAttendanceChanged={onAttendanceChanged}
-      />
-
-      {isAdmin && <InviteCodePanel event={event} />}
+        {isAdmin && <InviteCodePanel event={event} />}
       </div>
 
       {showDateModal && (
@@ -675,6 +773,7 @@ export default function Events() {
   const { user } = useAuth()
   const { t } = useTranslation()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const { refreshUpcomingEvent } = useUpcomingEvent()
   const isAdmin = user?.role === 'admin'
   const [events, setEvents] = useState<LanEvent[]>([])
@@ -702,13 +801,15 @@ export default function Events() {
   const failed = (e: unknown) =>
     push(isApiStatus(e, 409) ? t('events.card.lockedHint') : apiErrorMessage(e, t), 'error')
 
+  // Not `failed`: a 409 here is the server refusing the delete (cards handed
+  // out, transfers recorded) and its reason is the message.
   const handleDelete = async (event: LanEvent) => {
-    if (!confirm(t('events.deleteConfirm', { title: event.title }))) return
+    if (!(await confirm({ message: t('events.deleteConfirm', { title: event.title }), destructive: true }))) return
     try {
       await eventsApi.delete(event.id)
       await load()
     } catch (e) {
-      failed(e)
+      push(apiErrorMessage(e, t), 'error')
     }
   }
 

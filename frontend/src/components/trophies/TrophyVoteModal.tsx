@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { trophiesApi } from '../../lib/api'
 import { useActivityFeed } from '../../hooks/useActivityFeed'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAppConfig } from '../../contexts/AppConfigContext'
 import { useToast } from '../../contexts/ToastContext'
@@ -131,14 +132,7 @@ export default function TrophyVoteModal() {
   })
 
   // Keep the page behind still while the modal is up.
-  useEffect(() => {
-    if (!open) return
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = previous
-    }
-  }, [open])
+  useBodyScrollLock(open)
 
   useEffect(() => () => {
     if (advanceRef.current !== null) window.clearTimeout(advanceRef.current)
@@ -293,7 +287,7 @@ export default function TrophyVoteModal() {
         )}
 
         {/* Footer */}
-        <div className="flex items-center gap-2 px-5 sm:px-6 py-4 border-t border-border">
+        <div className="flex items-center gap-2 px-5 sm:px-6 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4 border-t border-border">
           {edition ? (
             <>
               <button

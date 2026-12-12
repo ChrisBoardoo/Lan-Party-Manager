@@ -61,7 +61,12 @@ def _snapshot_db(dest: str, src: str | None = None) -> None:
     old `tar.add(lanparty.db)` copied the live file after a checkpoint, and a
     write landing in between gave an archive that was out of date or wouldn't
     open). A file SQLite can't read (a corrupted database is exactly what an
-    admin may want to export) is copied byte for byte instead."""
+    admin may want to export) is copied byte for byte instead.
+
+    Every copy that leaves the live database goes through here (the export,
+    the nightly archive, the cloud copy), so every copy is scrubbed here too:
+    see _scrub_snapshot. Only the byte-for-byte fallback is scrubbed on a best
+    effort basis, a file SQLite can't read being the point of that one."""
     src = src or DB_PATH
     try:
         source = sqlite3.connect(f"{Path(src).resolve().as_uri()}?mode=ro", uri=True)
@@ -76,6 +81,77 @@ def _snapshot_db(dest: str, src: str | None = None) -> None:
     except sqlite3.Error as e:
         logger.warning("SQLite backup API failed on %s (%s); copying the file as is", src, e)
         shutil.copyfile(src, dest)
+        try:
+            _scrub_snapshot(dest)
+        except sqlite3.Error as e:
+            logger.warning(
+                "Could not clear the cloud copy's remote and password from %s (%s): it ships as it is", dest, e
+            )
+        return
+    _scrub_snapshot(dest)
+
+
+# What a copy of the database holds in place of the live values. The cloud
+# copy's rclone remote (with its token) and its encryption password are
+# write-only: they stay in the live database, never in a file an admin can
+# download or that sits in data/backups. A restored copy therefore comes back
+# with cloud copy switched off, and the admin pastes both again. Spelled out
+# rather than imported (cloud_backup imports this module); test_cloud_backup
+# pins them to cloud_backup's KEY_* names. The Wargaming API key (wargaming.py,
+# World of Warships ship names) is write-only too; test_wargaming pins it.
+SNAPSHOT_SETTINGS: dict[str, str | None] = {
+    "cloud_backup_remote": None,
+    "cloud_backup_password": None,
+    "cloud_backup_enabled": "false",
+    "wargaming_application_id": None,
+}
+
+
+def _scrub_snapshot(path: str) -> None:
+    """Put SNAPSHOT_SETTINGS into the copy at `path` (never the live database),
+    then rebuild it. Raises sqlite3.Error when the values can't be put in: a
+    copy still holding them doesn't leave (the export fails, the night's
+    archive isn't written, the cloud run reports it)."""
+    conn = sqlite3.connect(path)
+    try:
+        found = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'").fetchone()
+        if not found:
+            return
+        conn.execute("PRAGMA secure_delete = ON")  # what the UPDATE frees is zeroed
+        with conn:
+            conn.executemany(
+                "UPDATE app_settings SET value = ? WHERE key = ?",
+                [(value, key) for key, value in SNAPSHOT_SETTINGS.items()],
+            )
+    finally:
+        conn.close()
+    _rebuild(path)
+
+
+def _rebuild(path: str) -> None:
+    """Rewrite the copy at `path` with its live rows only. The backup API
+    copies pages as they are, free space included, and an earlier value can
+    still lie there (the remote is rewritten each time rclone refreshes its
+    token; an SQLite built without secure_delete leaves the old bytes). VACUUM
+    INTO a sibling file rather than VACUUM, which builds its copy in the temp
+    directory (a tmpfs, so RAM, on some hosts); SQLite works page by page, the
+    file is never read whole. Best effort: the current values are already
+    cleared, so a copy that can't be rebuilt (disk full) still ships."""
+    clean = path + ".clean"
+    try:
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute("VACUUM INTO ?", (clean,))
+        finally:
+            conn.close()
+        os.replace(clean, path)
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("Could not rebuild the database copy %s (%s); it ships without the rebuild", path, e)
+    finally:
+        try:
+            os.remove(clean)
+        except OSError:
+            pass  # moved into place, or never written
 
 
 def _snapshot_path() -> str:

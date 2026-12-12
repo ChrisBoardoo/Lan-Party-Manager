@@ -55,18 +55,9 @@
     color: #FAFAFA;
     font-family: 'Inter Tight', Inter, system-ui, sans-serif;
     min-height: 100vh;
+    min-height: 100dvh;
     position: relative;
-  }
-
-  /* Subtle grain overlay */
-  body::after {
-    content: '';
-    position: fixed;
-    inset: 0;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-    opacity: 0.025;
-    pointer-events: none;
-    z-index: 9999;
+    -webkit-tap-highlight-color: transparent;
   }
 
   input, textarea, select {
@@ -157,6 +148,42 @@
 
   .scrollbar-thin::-webkit-scrollbar-thumb {
     background: #262626;
+  }
+
+  /* Prevents iOS Safari's native text-callout loupe and text selection from
+     competing with the Craving Chat long-press action menu on touch screens. */
+  .touch-callout-none {
+    -webkit-touch-callout: none;
+  }
+
+  @media (pointer: coarse) {
+    .touch-callout-none {
+      -webkit-user-select: none;
+      user-select: none;
+    }
+  }
+
+  @keyframes lpm-react-pop {
+    0% { transform: scale(0.75); }
+    65% { transform: scale(1.12); }
+    100% { transform: scale(1); }
+  }
+
+  .lpm-react-pop {
+    animation: lpm-react-pop 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* iOS Safari auto-zooms the viewport whenever an input/textarea/select smaller
+   than 16px receives focus. `@supports (-webkit-touch-callout: none)` scopes
+   this strictly to iOS WebKit so desktop layouts stay pixel-identical. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    textarea,
+    select {
+      font-size: max(16px, 1em) !important;
+    }
   }
 }
 
@@ -579,13 +606,410 @@
   color: #909090;
 }
 
+/* ── Souvenir cards (components/cards/SouvenirCard.tsx) ────────────────────────
+   A moment of the LAN printed like a Magic: The Gathering card: a black border
+   with rounded corners (an Epic's turns iridescent), a coloured frame
+   (data-frame), bevelled title and type bars, the art box, a parchment text
+   box, the stat box in the corner and the collector line in the border. A
+   frame is a set of variables, so adding one is one rule; the texts' colours
+   chosen in the editor arrive as --sv-title / --sv-type / --sv-flavor /
+   --sv-stat. Foils (data-foil) follow the same light as the Epic layers. */
+.lpm-souvenir {
+  --sv-frame: #c9a23a; --sv-frame-hi: #f1d77e; --sv-frame-lo: #7d5f12;
+  --sv-bar: #efdfa6; --sv-bar-hi: #fdf6dc; --sv-edge: #6f5410;
+  --sv-box: #f6eecf; --sv-ink: #1e1606;
+  border: none;
+  /* A percentage, not cqw: on the container itself, cqw would measure the
+     viewport (63:88, so 4.6% of the width = 3.3% of the height). */
+  border-radius: 4.6% / 3.3%;
+  background: #0b0b0b;
+}
+.lpm-souvenir[data-frame='white'] {
+  --sv-frame: #e6e0c8; --sv-frame-hi: #fbf9ee; --sv-frame-lo: #b9b08c;
+  --sv-bar: #f3efdf; --sv-bar-hi: #ffffff; --sv-edge: #8f8668;
+  --sv-box: #f8f5e8; --sv-ink: #161616;
+}
+.lpm-souvenir[data-frame='blue'] {
+  --sv-frame: #1f6fb0; --sv-frame-hi: #63a8dc; --sv-frame-lo: #0b3d66;
+  --sv-bar: #c6def1; --sv-bar-hi: #eaf4fc; --sv-edge: #0b3d66;
+  --sv-box: #dae8f4; --sv-ink: #0e1822;
+}
+.lpm-souvenir[data-frame='black'] {
+  --sv-frame: #3b3532; --sv-frame-hi: #645b55; --sv-frame-lo: #161312;
+  --sv-bar: #bdb4ac; --sv-bar-hi: #ded7d0; --sv-edge: #161312;
+  --sv-box: #cfc7bf; --sv-ink: #141210;
+}
+.lpm-souvenir[data-frame='red'] {
+  --sv-frame: #c8352b; --sv-frame-hi: #ec7a60; --sv-frame-lo: #6e160f;
+  --sv-bar: #f1c7b5; --sv-bar-hi: #fce8de; --sv-edge: #6e160f;
+  --sv-box: #f4ded2; --sv-ink: #1d0f0c;
+}
+.lpm-souvenir[data-frame='green'] {
+  --sv-frame: #1f7a45; --sv-frame-hi: #57b47a; --sv-frame-lo: #0b4224;
+  --sv-bar: #c4dec2; --sv-bar-hi: #e6f2e4; --sv-edge: #0b4224;
+  --sv-box: #dae9d5; --sv-ink: #0f1a12;
+}
+.lpm-souvenir[data-frame='artifact'] {
+  --sv-frame: #8b8883; --sv-frame-hi: #c8c5bf; --sv-frame-lo: #4b4844;
+  --sv-bar: #d8d6d1; --sv-bar-hi: #f2f1ed; --sv-edge: #3f3d3a;
+  --sv-box: #e3e1dc; --sv-ink: #151515;
+}
+.lpm-souvenir__frame {
+  position: absolute;
+  inset: 3.6cqw 3.6cqw 6cqw;
+  display: flex;
+  flex-direction: column;
+  gap: 1.3cqw;
+  padding: 2.2cqw;
+  border-radius: 2.4cqw;
+  background:
+    radial-gradient(120% 70% at 18% 0%, rgba(255, 255, 255, 0.22), transparent 60%),
+    repeating-linear-gradient(45deg, rgba(0, 0, 0, 0.04) 0 0.6cqw, transparent 0.6cqw 1.2cqw),
+    linear-gradient(165deg, var(--sv-frame-hi), var(--sv-frame) 42%, var(--sv-frame-lo));
+  box-shadow: inset 0 0 0 0.4cqw rgba(0, 0, 0, 0.3);
+}
+.lpm-souvenir__bar {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2cqw;
+  min-height: 8.4cqw;
+  padding: 0 1.6cqw 0 2.4cqw;
+  border: 0.45cqw solid var(--sv-edge);
+  border-radius: 1.8cqw;
+  background: linear-gradient(180deg, var(--sv-bar-hi), var(--sv-bar) 60%);
+  box-shadow: 0 0.5cqw 0 rgba(0, 0, 0, 0.35), inset 0 0.4cqw 0 rgba(255, 255, 255, 0.5);
+  font-family: Georgia, 'Times New Roman', serif;
+  color: var(--sv-ink);
+  white-space: nowrap;
+}
+.lpm-souvenir__title {
+  font-weight: 700;
+  font-size: 5.4cqw;
+}
+.lpm-souvenir__name,
+.lpm-souvenir__typeline {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lpm-souvenir__name {
+  color: var(--sv-title, var(--sv-ink));
+}
+.lpm-souvenir__cost {
+  flex: none;
+  display: flex;
+  gap: 0.8cqw;
+}
+.lpm-souvenir__mana {
+  display: grid;
+  place-items: center;
+  width: 6.4cqw;
+  height: 6.4cqw;
+  border-radius: 50%;
+  font-size: 3.9cqw;
+  line-height: 1;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #d8d0bc 70%);
+  box-shadow: 0 0.35cqw 0 rgba(0, 0, 0, 0.55);
+}
+.lpm-souvenir__art {
+  position: relative;
+  flex: none;
+  aspect-ratio: 4 / 3;
+  margin: 0 1.2cqw;
+  overflow: hidden;
+  border: 0.5cqw solid var(--sv-edge);
+  background: #151515;
+}
+.lpm-souvenir__art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Filters: on the card's art, and on the editor's thumbnails (.lpm-filter-thumb). */
+[data-filter='vintage'] > img { filter: sepia(0.5) contrast(1.05) saturate(0.8) brightness(1.03); }
+[data-filter='noir'] > img { filter: grayscale(1) contrast(1.2); }
+[data-filter='vivid'] > img { filter: saturate(1.6) contrast(1.12); }
+[data-filter='warm'] > img { filter: sepia(0.22) saturate(1.35) hue-rotate(-12deg); }
+[data-filter='cold'] > img { filter: saturate(0.85) hue-rotate(14deg) brightness(1.04) contrast(1.05); }
+.lpm-filter-thumb {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: #151515;
+}
+.lpm-filter-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lpm-souvenir__art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 3cqw rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.lpm-souvenir__placeholder,
+.lpm-souvenir__gone {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.lpm-souvenir__placeholder {
+  font-size: 24cqw;
+  line-height: 1;
+}
+.lpm-souvenir__gone {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 3.4cqw;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #909090;
+  background: repeating-linear-gradient(135deg, #151515 0 3cqw, #1c1c1c 3cqw 6cqw);
+}
+.lpm-souvenir__type {
+  font-weight: 700;
+  font-size: 4.2cqw;
+}
+.lpm-souvenir__typeline {
+  color: var(--sv-type, var(--sv-ink));
+}
+.lpm-souvenir__gem {
+  flex: none;
+  width: 3.4cqw;
+  height: 3.4cqw;
+  margin-right: 0.8cqw;
+  transform: rotate(45deg);
+  border: 0.35cqw solid rgba(255, 255, 255, 0.75);
+  background: linear-gradient(135deg, #5a5a5a, #111111);
+  box-shadow: 0 0 0 0.25cqw rgba(0, 0, 0, 0.6);
+}
+.lpm-souvenir__gem--epic {
+  background: linear-gradient(135deg, #FFB800, #FF3D00 55%, #B13DFF);
+}
+.lpm-souvenir__box {
+  flex: 1;
+  min-height: 0;
+  margin: 0 1.2cqw;
+  padding: 2.2cqw 3cqw;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4cqw;
+  border: 0.45cqw solid var(--sv-edge);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), transparent 35%), var(--sv-box);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 4.3cqw;
+  line-height: 1.22;
+  color: var(--sv-ink);
+  overflow-wrap: anywhere;
+}
+.lpm-souvenir__box--long {
+  font-size: 3.6cqw;
+}
+.lpm-souvenir__box--stat {
+  padding-bottom: 6.4cqw;
+}
+.lpm-souvenir__box hr {
+  margin: 0 8cqw;
+  border: 0;
+  border-top: 0.3cqw solid var(--sv-edge);
+  opacity: 0.45;
+}
+.lpm-souvenir__flavor {
+  font-style: italic;
+  white-space: pre-line;
+  color: var(--sv-flavor, var(--sv-ink));
+}
+.lpm-souvenir__stat {
+  position: absolute;
+  right: 3.2cqw;
+  bottom: 1.4cqw;
+  z-index: 1;
+  min-width: 15cqw;
+  padding: 0.7cqw 2.4cqw;
+  text-align: center;
+  border: 0.45cqw solid var(--sv-edge);
+  border-radius: 1.6cqw;
+  background: linear-gradient(180deg, var(--sv-bar-hi), var(--sv-bar));
+  box-shadow: 0 0.5cqw 0 rgba(0, 0, 0, 0.4);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+  font-size: 5cqw;
+  white-space: nowrap;
+  color: var(--sv-stat, var(--sv-ink));
+}
+.lpm-souvenir__foot {
+  position: absolute;
+  left: 5.6cqw;
+  right: 5.6cqw;
+  bottom: 1.5cqw;
+  display: flex;
+  justify-content: space-between;
+  gap: 2cqw;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 2.5cqw;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #d4d4d4;
+  text-shadow: 0 0 1cqw rgba(0, 0, 0, 0.9);
+}
+.lpm-souvenir--withdrawn .lpm-souvenir__frame {
+  filter: grayscale(0.85) brightness(0.75);
+}
+/* Foils: the whole card shines under the light, the same drift as an Epic's. */
+.lpm-souvenir:not([data-foil='none']) {
+  animation: lpm-holo-drift 9s ease-in-out infinite;
+}
+.lpm-souvenir:not([data-foil='none'])[data-active='true'] {
+  animation: none;
+}
+.lpm-souvenir__foil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-size: 260% 260%;
+  background-position: var(--lpm-mx) var(--lpm-my);
+}
+.lpm-souvenir[data-foil='holo'] .lpm-souvenir__foil {
+  mix-blend-mode: color-dodge;
+  opacity: 0.34;
+  background-image: repeating-linear-gradient(
+    115deg,
+    hsl(14 100% 58%) 0%,
+    hsl(45 100% 58%) 6%,
+    hsl(150 100% 58%) 12%,
+    hsl(210 100% 62%) 18%,
+    hsl(280 100% 64%) 24%,
+    hsl(14 100% 58%) 30%
+  );
+  filter: brightness(0.65) contrast(1.5);
+}
+.lpm-souvenir[data-foil='gold'] .lpm-souvenir__foil {
+  mix-blend-mode: overlay;
+  opacity: 0.8;
+  background-image: linear-gradient(
+    115deg,
+    transparent 25%,
+    rgba(255, 214, 102, 0.7) 42%,
+    rgba(255, 248, 214, 0.95) 50%,
+    rgba(255, 190, 50, 0.65) 58%,
+    transparent 75%
+  );
+  background-size: 300% 300%;
+}
+.lpm-souvenir[data-foil='rainbow'] .lpm-souvenir__foil {
+  mix-blend-mode: color-dodge;
+  opacity: 0.5;
+  background-image:
+    radial-gradient(circle at 30% 40%, rgba(255, 255, 255, 0.9) 0 0.35cqw, transparent 0.6cqw),
+    repeating-linear-gradient(
+      100deg,
+      #ff0055 0%, #ff9900 5%, #ffee00 10%, #33ff88 15%, #00ccff 20%, #7733ff 25%, #ff0055 30%
+    );
+  background-size: 8cqw 8cqw, 220% 220%;
+  filter: brightness(0.6) contrast(1.4) saturate(1.3);
+}
+
+/* Avatar frames (components/ui/Framed.tsx, backend cosmetics.py): the Souvenir
+   cards' foils, bought with spendable XP. A frame is a foil ring around the
+   avatar's own box whose colours turn round it, one turn in 12 s (CrossWax,
+   2026-11-27: very slow but perceptible), on every avatar.
+   What turns is a square layer behind the avatar (__foil > span), wider than
+   the ring's diagonal so its corners never show, rotated by `transform`: the
+   compositor moves it and nothing is repainted per frame, so a chat full of
+   framed avatars stays light on a phone. The layer is clipped by its own box,
+   not the frame's, so a badge hanging off the avatar isn't cut. Still with
+   reduced motion. */
+.lpm-frame {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+}
+.lpm-frame--lg {
+  padding: 4px;
+}
+.lpm-frame__foil {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.lpm-frame__foil > span {
+  position: absolute;
+  inset: -50%;
+  background: var(--lpm-foil);
+  animation: lpm-frame-spin 12s linear infinite;
+}
+@keyframes lpm-frame-spin {
+  to { transform: rotate(1turn); }
+}
+.lpm-frame[data-frame='holo'] {
+  --lpm-foil: conic-gradient(#7f9cff, #e58cff, #5ef2d0, #ffe27a, #8fb0ff, #e58cff, #7f9cff);
+}
+.lpm-frame[data-frame='gold'] {
+  --lpm-foil: conic-gradient(#8a5a12, #ffd666, #fff8d6, #ffbe32, #a86e16, #ffd666, #8a5a12);
+}
+.lpm-frame[data-frame='rainbow'] {
+  --lpm-foil: conic-gradient(#ff0055, #ff9900, #ffee00, #33ff88, #00ccff, #7733ff, #ff0055);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lpm-frame__foil > span { animation: none; }
+}
+
+/* The deck's editor (SouvenirStudio.tsx): every zone of the card answers the
+   pointer — drag the photo, tap a text — and the zone being edited is ringed.
+   An empty "mana cost" still shows its bubble, so it can be tapped. */
+.lpm-studio [data-zone] {
+  cursor: pointer;
+  outline: 0.5cqw dashed transparent;
+  outline-offset: 0.4cqw;
+  transition: outline-color 0.15s;
+}
+.lpm-studio [data-zone]:hover {
+  outline-color: rgba(255, 61, 0, 0.75);
+}
+.lpm-studio [data-zone='art'] {
+  cursor: grab;
+}
+.lpm-studio [data-zone='art']:active {
+  cursor: grabbing;
+}
+.lpm-studio [data-zone-selected='title'] [data-zone='title'],
+.lpm-studio [data-zone-selected='cost'] [data-zone='cost'],
+.lpm-studio [data-zone-selected='art'] [data-zone='art'],
+.lpm-studio [data-zone-selected='type'] [data-zone='type'],
+.lpm-studio [data-zone-selected='text'] [data-zone='text'],
+.lpm-studio [data-zone-selected='stat'] [data-zone='stat'] {
+  outline: 0.6cqw solid #FF3D00;
+}
+.lpm-studio .lpm-souvenir__cost:empty {
+  width: 6.4cqw;
+  height: 6.4cqw;
+  border: 0.4cqw dashed rgba(0, 0, 0, 0.4);
+  border-radius: 50%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lpm-card {
     transform: none !important;
     transition: none;
   }
   .lpm-card--epic,
-  .lpm-card--epic::before {
+  .lpm-card--epic::before,
+  .lpm-souvenir {
     animation: none;
   }
 }
@@ -1055,6 +1479,36 @@
     display: none;
   }
   .lpm-flip__inner {
+    transition: none;
+  }
+}
+
+/* ── Merch showcase (components/merch/MerchItemCard.tsx) ──────────────────────
+   The front photo turns over to show the garment's back: the cards' flip,
+   without their hover lift, which would climb out of the item's frame. */
+.lpm-merch-flip {
+  perspective: 1200px;
+  cursor: pointer;
+}
+.lpm-merch-flip__inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.6s cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+.lpm-merch-flip[data-flipped='true'] .lpm-merch-flip__inner {
+  transform: rotateY(180deg);
+}
+.lpm-merch-flip__face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.lpm-merch-flip__face--back {
+  position: absolute;
+  inset: 0;
+  transform: rotateY(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lpm-merch-flip__inner {
     transition: none;
   }
 }

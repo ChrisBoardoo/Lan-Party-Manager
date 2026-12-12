@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from activity import add_activity
+from activity import add_activity, add_audit, clip
 from auth import require_admin
 from database import get_db
 from models import MiniGameRun, MiniGameScore, User
@@ -280,15 +280,21 @@ def my_best(
 def delete_score(
     score_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ):
     """The honest backstop to the validation above: an admin removes an outlier by hand.
 
     Nothing here can defeat a determined cheat, so the feature ships with a way to
-    undo one rather than pretending otherwise."""
+    undo one rather than pretending otherwise. Audited: a run counts for the monthly
+    contract (quests.py), so removing one is a lever on someone's XP."""
     row = db.query(MiniGameScore).filter(MiniGameScore.id == score_id).first()
     if not row:
         raise HTTPException(404, "Score not found")
+    spec = get_spec(row.game)
+    shown = format_score(spec, row.score) if spec else str(row.score)
+    owner = row.user.username if row.user else f"user {row.user_id}"
+    played = f", {row.created_at:%Y-%m-%d}" if row.created_at else ""
+    add_audit(db, admin.id, "minigame_score_deleted", clip(f"{row.game}: {shown} by {owner} (score {row.id}{played})"))
     db.delete(row)
     db.commit()
     return {"status": "deleted"}

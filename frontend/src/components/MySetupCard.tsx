@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { setupApi } from '../lib/api'
+import { apiErrorMessage } from '../lib/apiError'
+import { useToast } from '../contexts/ToastContext'
 import {
   MAX_SETUP_CUSTOM_FIELDS,
   MAX_SETUP_PHOTOS,
@@ -188,7 +190,7 @@ function PhotoGrid({ setup, onChange }: { setup: Setup; onChange: (s: Setup) => 
                 // stopPropagation so removing doesn't also open the viewer.
                 onClick={(e) => { e.stopPropagation(); remove(photo.id) }}
                 aria-label={t('setup.photoDelete')}
-                className="absolute top-1 right-1 p-1 bg-background/80 border border-border text-muted-foreground hover:text-red-400 hover:border-red-400 opacity-0 group-hover:opacity-100 transition-all"
+                className="absolute top-1 right-1 p-1.5 bg-background/80 border border-border text-muted-foreground hover:text-red-400 hover:border-red-400 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-all"
               >
                 <X size={12} strokeWidth={1.5} />
               </button>
@@ -240,6 +242,7 @@ function PhotoGrid({ setup, onChange }: { setup: Setup; onChange: (s: Setup) => 
 
 export default function MySetupCard() {
   const { t } = useTranslation()
+  const { push } = useToast()
   const [setup, setSetup] = useState<Setup | null>(null)
   const [customFields, setCustomFields] = useState<{ label: string; value: string }[]>([])
   const [saving, setSaving] = useState(false)
@@ -278,6 +281,8 @@ export default function MySetupCard() {
       setSetup(updated)
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setSaving(false)
     }

@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Download, Gamepad2, Trash2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { lolApi } from '../lib/api'
+import { apiErrorMessage } from '../lib/apiError'
+import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
 import {
   LOL_SORT_ASCENDING_FIRST, LolSortKey, formatDamage, formatDuration, formatOneDecimal,
   lolCsvFilename, lolStatsCsv, sortLolLines,
@@ -195,6 +198,8 @@ export default function LolLanStats({ eventId, scopeName }: { eventId?: number; 
 // run or a remake can be taken out of the stats.
 function CapturedMatches({ eventId, onDeleted }: { eventId?: number; onDeleted: () => void }) {
   const { t } = useTranslation()
+  const { push } = useToast()
+  const { confirm } = useConfirm()
   const [open, setOpen] = useState(false)
   const [matches, setMatches] = useState<LolMatch[] | null>(null)
   const [busy, setBusy] = useState<number | null>(null)
@@ -206,12 +211,14 @@ function CapturedMatches({ eventId, onDeleted }: { eventId?: number; onDeleted: 
   }, [open, eventId])
 
   const remove = async (m: LolMatch) => {
-    if (!window.confirm(t('games.lol.deleteConfirm'))) return
+    if (!(await confirm({ message: t('games.lol.deleteConfirm'), destructive: true }))) return
     setBusy(m.id)
     try {
       await lolApi.deleteMatch(m.id)
       await load()
       onDeleted()
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setBusy(null)
     }

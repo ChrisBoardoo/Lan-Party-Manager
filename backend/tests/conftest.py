@@ -28,6 +28,12 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_db_path}"
 _upload_dir = tempfile.mkdtemp(prefix="lpm-test-uploads-")
 os.environ["UPLOAD_DIR"] = _upload_dir
 
+# Web Push's VAPID key pair is generated on first need (push.vapid_keys):
+# into a temp folder, never the repo's data/.
+os.environ["VAPID_PRIVATE_KEY_FILE"] = os.path.join(
+    tempfile.mkdtemp(prefix="lpm-test-vapid-"), "vapid_private_key.pem"
+)
+
 import bcrypt  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -64,9 +70,18 @@ def fresh_db():
     otherwise a test asserting on the contents of UPLOAD_DIR sees whatever an
     earlier test happened to leave there.
     """
-    with database.engine.begin() as conn:
+    with database.engine.connect() as conn:
+        # Foreign keys are on for every connection (database.py). Emptying all
+        # the tables would trip over the schema's one cycle (a pinned message:
+        # lan_events.pinned_message_id <-> chat_messages.event_id), so they're
+        # off for the cleanup only. The PRAGMA is a no-op inside a transaction:
+        # it runs before the first DELETE opens one, and after the commit.
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
         for table in _TABLES:
             conn.execute(table.delete())
+        conn.commit()
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        conn.commit()
     shutil.rmtree(_upload_dir, ignore_errors=True)
     os.makedirs(_upload_dir, exist_ok=True)
     # The XP ledger cache is a process-wide 30 s memo (xp.build_ledger): off

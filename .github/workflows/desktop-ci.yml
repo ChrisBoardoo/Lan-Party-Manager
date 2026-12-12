@@ -10,11 +10,24 @@ on:
     branches: [main, master]
     paths:
       - "desktopapp/**"
+      # Version-bump files touched on every main-app RC bump (check_version_sync):
+      # skip Windows 2x-billed runs unless desktop source or lockfiles actually changed.
+      - "!desktopapp/package.json"
+      - "!desktopapp/package-lock.json"
+      - "!desktopapp/src-tauri/Cargo.toml"
+      - "!desktopapp/src-tauri/Cargo.lock"
+      - "!desktopapp/src-tauri/tauri.conf.json"
       - ".github/workflows/desktop-ci.yml"
   pull_request:
     paths:
       - "desktopapp/**"
+      - "!desktopapp/package.json"
+      - "!desktopapp/package-lock.json"
+      - "!desktopapp/src-tauri/Cargo.toml"
+      - "!desktopapp/src-tauri/Cargo.lock"
+      - "!desktopapp/src-tauri/tauri.conf.json"
       - ".github/workflows/desktop-ci.yml"
+  workflow_dispatch:
 
 concurrency:
   group: desktop-ci-${{ github.ref }}
@@ -22,11 +35,13 @@ concurrency:
 
 jobs:
   desktop-check:
-    name: Shell build, cargo test, clippy, cargo audit
+    name: Shell build, cargo test, clippy
     runs-on: windows-latest
     timeout-minutes: 40
     # Windows minutes count double. Dependabot's cargo/npm bumps are checked by
     # hand (cargo test --locked locally) instead of being paid for here.
+    # cargo audit moved to ci.yml's weekly dependency-audit job on 2026-11-02
+    # (Linux, prebuilt binary — it was compiled with `cargo install` here).
     if: github.actor != 'dependabot[bot]'
     steps:
       - uses: actions/checkout@v4
@@ -61,12 +76,3 @@ jobs:
       - name: Clippy
         working-directory: desktopapp/src-tauri
         run: cargo clippy --all-targets -- -D warnings
-
-      # Advisory while tauri-plugin-updater drags rustls/zip advisories along
-      # (cargo update closes the rustls ones): reported, not blocking, for now.
-      - name: cargo audit
-        working-directory: desktopapp/src-tauri
-        continue-on-error: true
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit

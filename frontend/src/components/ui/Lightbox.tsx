@@ -3,9 +3,12 @@ import { useTranslation } from 'react-i18next'
 import { LanEvent, MediaItem } from '../../types'
 import { formatDate } from '../../lib/formatDate'
 import { mediaApi } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/apiError'
+import { useToast } from '../../contexts/ToastContext'
 import { useAuth } from '../../contexts/AuthContext'
 import MediaReactions from '../MediaReactions'
-import { X, ChevronLeft, ChevronRight, Pencil, Check } from 'lucide-react'
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import { X, ChevronLeft, ChevronRight, Pencil, Check, Download, Trash2 } from 'lucide-react'
 
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
@@ -28,6 +31,8 @@ export default function Lightbox({
   index,
   onClose,
   onItemUpdated,
+  onDelete,
+  canDelete,
   events,
 }: {
   items: MediaItem[]
@@ -36,16 +41,21 @@ export default function Lightbox({
   /** Called with the updated item after a reaction/caption/re-tag, so the
    *  caller can keep its own list in sync. Omit for read-only surfaces. */
   onItemUpdated?: (item: MediaItem) => void
+  /** Optional delete action shown in the top bar for items where canDelete returns true. */
+  onDelete?: (item: MediaItem) => void
+  canDelete?: (item: MediaItem) => boolean
   /** Enables re-tagging an item's event. Omit to hide that control. */
   events?: LanEvent[]
 }) {
   const { t } = useTranslation()
+  const { push } = useToast()
   const { user } = useAuth()
   const [cur, setCur] = useState(index)
   const [editingCaption, setEditingCaption] = useState(false)
   const [draftCaption, setDraftCaption] = useState('')
   const [saving, setSaving] = useState(false)
   const touchStartX = useRef<number | null>(null)
+  useBodyScrollLock(true)
 
   // Re-seed when the caller opens the viewer at a different item.
   useEffect(() => setCur(index), [index])
@@ -58,13 +68,16 @@ export default function Lightbox({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      // Do not hijack Escape / Left / Right while editing a caption or focused in a form field.
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (editingCaption || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key === 'Escape') onClose()
       else if (hasMany && e.key === 'ArrowLeft') goPrev()
       else if (hasMany && e.key === 'ArrowRight') goNext()
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [onClose, goPrev, goNext, hasMany])
+  }, [onClose, goPrev, goNext, hasMany, editingCaption])
 
   // Leave edit mode when navigating away, so a half-typed caption can't land on
   // the wrong photo.
@@ -81,6 +94,9 @@ export default function Lightbox({
       const trimmed = draftCaption.trim()
       onItemUpdated?.(await mediaApi.update(item.id, { caption: trimmed || null }))
       setEditingCaption(false)
+    } catch (e) {
+      // The caption stays in edit mode with what was typed.
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setSaving(false)
     }
@@ -90,6 +106,8 @@ export default function Lightbox({
     setSaving(true)
     try {
       onItemUpdated?.(await mediaApi.update(item.id, { event_id: value ? Number(value) : null }))
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setSaving(false)
     }
@@ -107,17 +125,44 @@ export default function Lightbox({
 
   return (
     <div
-      className="fixed inset-0 bg-background/95 z-50 flex flex-col items-center justify-center p-4 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label={item.original_name}
+      className="fixed inset-0 bg-background/95 z-50 flex flex-col items-center justify-center p-4 sm:p-6 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] overscroll-contain"
       onClick={onClose}
     >
-      {/* Close (top-right, always reachable) */}
-      <button
-        onClick={onClose}
-        aria-label={t('media.close')}
-        className="absolute top-3 right-3 sm:top-4 sm:right-4 p-2 text-muted-foreground hover:text-foreground transition-colors z-10"
-      >
-        <X size={22} strokeWidth={1.5} />
-      </button>
+      {/* Top-right actions: delete (if allowed) + download + close (44px tap targets) */}
+      <div className="absolute top-[calc(0.75rem+env(safe-area-inset-top))] right-3 sm:top-4 sm:right-4 flex items-center gap-1 z-10">
+        {onDelete && (!canDelete || canDelete(item)) && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onDelete(item) }}
+            aria-label={t('common.delete')}
+            title={t('common.delete')}
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-muted-foreground hover:text-red-400 transition-colors"
+          >
+            <Trash2 size={19} strokeWidth={1.5} />
+          </button>
+        )}
+        <a
+          href={item.url}
+          download={item.original_name}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={t('common.download')}
+          title={t('common.download')}
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <Download size={20} strokeWidth={1.5} />
+        </a>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onClose() }}
+          aria-label={t('media.close')}
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <X size={22} strokeWidth={1.5} />
+        </button>
+      </div>
 
       {/* Prev / Next arrows */}
       {hasMany && (
@@ -140,12 +185,12 @@ export default function Lightbox({
       )}
 
       <div
-        className="relative max-w-5xl w-full max-h-[90vh] flex flex-col"
+        className="relative max-w-5xl w-full max-h-[90dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
       >
-        <div className="flex items-center justify-between mb-3 gap-3 px-10 sm:px-0">
+        <div className="flex items-center justify-between mb-3 gap-3 pr-20 sm:pr-0">
           <div className="min-w-0">
             <p className="font-mono-label text-foreground text-sm truncate">{item.original_name}</p>
             <p className="font-mono-label text-muted-foreground text-[10px] truncate">
@@ -167,7 +212,7 @@ export default function Lightbox({
               key={item.id}
               src={item.url}
               alt={item.original_name}
-              className="max-w-full max-h-[75vh] object-contain"
+              className="max-w-full max-h-[70dvh] sm:max-h-[75dvh] object-contain"
             />
           ) : (
             // key remounts the <video> on navigation so the previous clip stops
@@ -177,7 +222,8 @@ export default function Lightbox({
               src={item.url}
               controls
               autoPlay
-              className="max-w-full max-h-[75vh]"
+              playsInline
+              className="max-w-full max-h-[70dvh] sm:max-h-[75dvh]"
             />
           )}
         </div>
@@ -196,7 +242,7 @@ export default function Lightbox({
                 }}
                 maxLength={500}
                 placeholder={t('media.captionPlaceholder')}
-                className="flex-1 bg-input border border-border px-3 py-1.5 text-sm text-foreground focus:border-accent outline-none"
+                className="flex-1 bg-input border border-border px-3 py-1.5 text-base sm:text-sm text-foreground focus:border-accent outline-none"
               />
               <button
                 onClick={saveCaption}

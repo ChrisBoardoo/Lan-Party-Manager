@@ -14,6 +14,7 @@ const BADGE_EMOJI: Record<string, string> = {
   quartermaster: '📦',
   snack_sponsor: '🍕',
   veteran: '🎖️',
+  crew_colours: '👕',
 }
 
 interface Props {

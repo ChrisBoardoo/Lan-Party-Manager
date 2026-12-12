@@ -232,6 +232,12 @@ function WallTile({
   const floats = bursts
     .filter((b) => b.mediaId === item.id)
     .flatMap((b) => b.emojis.map((emoji, i) => ({ key: `${b.key}-${i}`, emoji, i, seed: b.key * 37 + i * 23 })))
+  // Forget the bursts that are over (their keys never come back): the hero
+  // tile can stay up for hours, one entry per floated emoji would pile up.
+  if (floatDelays.current.size > floats.length) {
+    const live = new Set(floats.map((f) => f.key))
+    for (const key of floatDelays.current.keys()) if (!live.has(key)) floatDelays.current.delete(key)
+  }
 
   return (
     <div
@@ -337,13 +343,9 @@ export function WallMedia({ item, onReady, className }: { item: KioskMedia; onRe
 
   if (playVideo) {
     return (
-      <video
+      <WallVideo
         src={item.url}
         poster={item.thumbnail_url ?? undefined}
-        muted
-        loop
-        autoPlay
-        playsInline
         className={className}
         onLoadedData={onReady}
         onError={() => setVideoFailed(true)}
@@ -354,4 +356,46 @@ export function WallMedia({ item, onReady, className }: { item: KioskMedia; onRe
     return <div className={`${className} bg-muted flex items-center justify-center text-[4vw] text-muted-foreground`}>▶</div>
   }
   return <img src={still} alt="" decoding="async" className={className} onLoad={onReady} onError={onReady} />
+}
+
+/** The wall's muted, looping video. Taken off the wall — a tile swap every few
+ *  seconds, all weekend on the projector PC — it stops and lets go of its
+ *  stream and decoder at once (pause, drop the source, load() the empty one)
+ *  instead of whenever the garbage collector gets to the detached element. */
+function WallVideo({ src, poster, className, onLoadedData, onError }: {
+  src: string
+  poster?: string
+  className?: string
+  onLoadedData: () => void
+  onError: () => void
+}) {
+  const ref = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    const video = ref.current
+    if (!video) return
+    // Same element back after the release below (StrictMode's replayed mount
+    // in development, or a new `src`): give it its source again.
+    if (!video.getAttribute('src')) video.setAttribute('src', src)
+    return () => {
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [src])
+
+  return (
+    <video
+      ref={ref}
+      src={src}
+      poster={poster}
+      muted
+      loop
+      autoPlay
+      playsInline
+      className={className}
+      onLoadedData={onLoadedData}
+      onError={onError}
+    />
+  )
 }

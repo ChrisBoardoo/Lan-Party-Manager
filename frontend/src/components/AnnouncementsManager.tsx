@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { announcementsApi } from '../lib/api'
+import { apiErrorMessage } from '../lib/apiError'
+import { useToast } from '../contexts/ToastContext'
 import { Announcement } from '../types'
 import Button from './ui/Button'
 import { Send, Trash2 } from 'lucide-react'
@@ -12,6 +14,7 @@ import { Send, Trash2 } from 'lucide-react'
  */
 export default function AnnouncementsManager() {
   const { t } = useTranslation()
+  const { push } = useToast()
   const [items, setItems] = useState<Announcement[]>([])
   const [message, setMessage] = useState('')
   const [level, setLevel] = useState<'info' | 'alert'>('info')
@@ -32,14 +35,20 @@ export default function AnnouncementsManager() {
       await announcementsApi.create({ message: message.trim(), level, expires_at, post_to_discord: toDiscord })
       setMessage(''); setLevel('info'); setExpiryHours(''); setToDiscord(false)
       await load()
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
     } finally {
       setBusy(false)
     }
   }
 
   const remove = async (id: number) => {
-    await announcementsApi.delete(id)
-    await load()
+    try {
+      await announcementsApi.delete(id)
+      await load()
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
+    }
   }
 
   const inputCls = 'h-10 px-3 bg-input border border-border text-foreground text-sm focus:border-accent outline-none'

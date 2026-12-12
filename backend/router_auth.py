@@ -10,6 +10,7 @@ from jwt import PyJWTError as JWTError
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -35,6 +36,7 @@ from limiter import limiter
 from router_events import _rsvp_in, lookup_event_invite
 from router_settings import get_setting
 from mailer import send_email, render_template
+import desktop_exchange as desktop_codes
 import oauth_discord
 import oauth_state
 import oauth_steam
@@ -295,12 +297,37 @@ def _complete_redirect(base: str, path: str, st: dict) -> RedirectResponse:
     and simply get no nonce back."""
     desktop_port = st.get("desktop_port")
     if desktop_port:
-        url = f"http://127.0.0.1:{desktop_port}/callback?target={quote(path, safe='')}"
         nonce = st.get("desktop_nonce")
+        code = None
+        # Desktop 1.6.0+ asks for a code instead of the JWT (K-1): this URL ends
+        # up in the system browser's history. Older apps still get the JWT.
+        if nonce and st.get("desktop_exchange") and "#token=" in path:
+            path, jwt_token = path.split("#token=", 1)
+            code = desktop_codes.issue(jwt_token, nonce)
+        url = f"http://127.0.0.1:{desktop_port}/callback?target={quote(path, safe='')}"
         if nonce:
             url += f"&nonce={quote(nonce, safe='')}"
+        if code:
+            url += f"&code={quote(code, safe='')}"
         return RedirectResponse(url=url, status_code=303)
     return _front_redirect(base, path)
+
+
+class DesktopExchangeRequest(BaseModel):
+    code: str = Field(..., min_length=16, max_length=128)
+    nonce: str = Field(..., pattern=DESKTOP_NONCE_PATTERN)
+
+
+@router.post("/desktop/exchange")
+@limiter.limit("10/minute")
+def desktop_exchange_code(request: Request, data: DesktopExchangeRequest):
+    """The desktop app trades the code its loopback listener received (see
+    `_complete_redirect`) for the session token, with the nonce it generated
+    for that attempt. Called from Rust, never from a browser."""
+    token = desktop_codes.redeem(data.code, data.nonce)
+    if token is None:
+        raise HTTPException(400, "This sign-in code is invalid or has expired; sign in again")
+    return {"token": token}
 
 
 # Browser binding for the web OAuth flows. The signed state proves the
@@ -370,17 +397,20 @@ def discord_authorize(
     code: str | None = None,
     desktop_port: int | None = None,
     desktop_nonce: str | None = Query(None, pattern=DESKTOP_NONCE_PATTERN),
+    desktop_exchange: bool = False,
     db: Session = Depends(get_db),
 ):
     """Start the login/registration flow. `code` is an optional event invite
     code, carried through the signed state so the callback can gate account
     creation on it. `desktop_port` is set only by the desktop app (see
-    `_complete_redirect`) — absent for every normal browser caller, as is
-    `desktop_nonce`."""
+    `_complete_redirect`) — absent for every normal browser caller, as are
+    `desktop_nonce` and `desktop_exchange` (desktop 1.6.0+: hand back a
+    one-time code rather than the token)."""
     _require_discord(db)
     state = oauth_discord.sign_state({
         "flow": "login", "invite_code": code,
         "desktop_port": desktop_port, "desktop_nonce": desktop_nonce,
+        "desktop_exchange": bool(desktop_port and desktop_exchange),
         "bind": _bind_browser(request, response, desktop_port),
     })
     url = oauth_discord.build_authorize_url(
@@ -783,5 +813,11 @@ def steam_callback(request: Request, db: Session = Depends(get_db)):
     user.steam_id = steam_id
     user.steam_username = summary.get("personaname")
     user.steam_avatar = summary.get("avatarfull")
+    # Matches of Steam-identified tracked games played before the link
+    # (kept unclaimed in private matches) become theirs.
+    from router_tracking import link_players  # lazy: router_tracking imports auth
+
+    db.flush()
+    link_players(db, user)
     db.commit()
     return _complete_redirect(base, "/profile?steam=linked", st)

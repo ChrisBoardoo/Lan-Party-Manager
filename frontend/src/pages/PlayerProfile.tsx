@@ -3,9 +3,12 @@ import { useParams, useNavigate, Navigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
-import { usersApi, eventsApi, setupApi, trophiesApi } from '../lib/api'
+import { useToast } from '../contexts/ToastContext'
+import { useConfirm } from '../contexts/ConfirmContext'
+import { usersApi, eventsApi, setupApi } from '../lib/api'
+import { apiErrorMessage } from '../lib/apiError'
 import { formatDate } from '../lib/formatDate'
-import { User, LanEvent, BadgeAward, Setup, UserGameStatsLine, UserTrophy } from '../types'
+import { User, LanEvent, BadgeAward, Setup, UserGameStatsLine } from '../types'
 import Badge from '../components/ui/Badge'
 import BadgeList from '../components/BadgeList'
 import XpCard from '../components/xp/XpCard'
@@ -16,7 +19,11 @@ import PhotoLightbox from '../components/ui/PhotoLightbox'
 import Input from '../components/ui/Input'
 import SponsorStrip from '../components/SponsorStrip'
 import { formatWinRate } from '../components/GameStatsTab'
-import TrophyCase from '../components/trophies/TrophyCase'
+import TrophyCase, { TrophyCountLine } from '../components/trophies/TrophyCase'
+import LoadError from '../components/ui/LoadError'
+import { FramedAvatar, StyledName } from '../components/ui/Framed'
+import DuelRecordCard from '../components/duels/DuelRecordCard'
+import { useUserTrophies } from '../hooks/useUserTrophies'
 import { Shield, CalendarDays, ArrowLeft, KeyRound, Pencil, Check, X, Trash2 } from 'lucide-react'
 
 function isUpcoming(end: string) {
@@ -27,12 +34,15 @@ export default function PlayerProfile() {
   const { userId } = useParams<{ userId: string }>()
   const navigate = useNavigate()
   const { user: currentUser, isAdmin } = useAuth()
-  const { recapEnabled, setupEnabled, trophiesEnabled } = useAppConfig()
+  const { recapEnabled, setupEnabled, duelsEnabled } = useAppConfig()
   const { t } = useTranslation()
+  const { push } = useToast()
+  const { confirm, showSecret } = useConfirm()
+  // The admin actions below: a refusal or a lost connection gets said.
+  const fail = (e: unknown) => push(apiErrorMessage(e, t), 'error')
   const [player, setPlayer] = useState<User | null>(null)
   const [badges, setBadges] = useState<BadgeAward[]>([])
   const [gameStats, setGameStats] = useState<UserGameStatsLine[]>([])
-  const [trophies, setTrophies] = useState<UserTrophy[]>([])
   const [setup, setSetup] = useState<Setup | null>(null)
   const [reacting, setReacting] = useState(false)
   const [showAvatar, setShowAvatar] = useState(false)
@@ -45,6 +55,10 @@ export default function PlayerProfile() {
 
   const id = Number(userId)
   const isSelf = currentUser?.id === id
+  // The showcase and the trophy line under the name: no request while
+  // trophies are off, an error shown (with a retry) rather than an empty case.
+  const trophyLoad = useUserTrophies(isSelf ? undefined : id)  // one's own page redirects to /profile
+  const trophies = trophyLoad.data ?? []
 
   const load = async () => {
     try {
@@ -74,12 +88,6 @@ export default function PlayerProfile() {
     }
     usersApi.badges(id).then(setBadges).catch(() => setBadges([]))
   }, [id, recapEnabled])
-
-  // Trophy showcase — feature-gated, so same own-effect pattern as badges.
-  useEffect(() => {
-    if (!trophiesEnabled) { setTrophies([]); return }
-    trophiesApi.forUser(id).then(setTrophies).catch(() => setTrophies([]))
-  }, [id, trophiesEnabled])
 
   // Per-game tournament record — its own effect so a failure never blanks the page.
   useEffect(() => {
@@ -136,6 +144,8 @@ export default function PlayerProfile() {
     try {
       await usersApi.updateRole(id, role)
       await load()
+    } catch (e) {
+      fail(e)
     } finally {
       setUpdating(false)
     }
@@ -147,6 +157,8 @@ export default function PlayerProfile() {
     try {
       await usersApi.update(id, { is_tournament_organizer: !player.is_tournament_organizer })
       await load()
+    } catch (e) {
+      fail(e)
     } finally {
       setUpdating(false)
     }
@@ -154,7 +166,7 @@ export default function PlayerProfile() {
 
   const handleActiveToggle = async () => {
     if (!player) return
-    if (player.is_active && !confirm(t('players.deactivateConfirm', { username: player.username }))) return
+    if (player.is_active && !(await confirm({ message: t('players.deactivateConfirm', { username: player.username }), destructive: true }))) return
     setUpdating(true)
     try {
       if (player.is_active) {
@@ -163,6 +175,8 @@ export default function PlayerProfile() {
         await usersApi.reactivate(id)
       }
       await load()
+    } catch (e) {
+      fail(e)
     } finally {
       setUpdating(false)
     }
@@ -170,11 +184,13 @@ export default function PlayerProfile() {
 
   const handleResetPassword = async () => {
     if (!player) return
-    if (!confirm(t('players.resetPasswordConfirm', { username: player.username }))) return
+    if (!(await confirm({ message: t('players.resetPasswordConfirm', { username: player.username }), destructive: true }))) return
     setUpdating(true)
     try {
       const { temp_password } = await usersApi.resetPassword(id)
-      window.prompt(t('players.tempPasswordShown'), temp_password)
+      await showSecret({ title: t('players.resetPassword'), message: t('players.tempPasswordShown'), secret: temp_password })
+    } catch (e) {
+      fail(e)
     } finally {
       setUpdating(false)
     }
@@ -182,16 +198,18 @@ export default function PlayerProfile() {
 
   const handleDeleteAccount = async () => {
     if (!player) return
-    if (!confirm(t('players.deleteAccountWarning', { username: player.username }))) return
-    const typed = window.prompt(t('players.deleteAccountPrompt', { username: player.username }))
-    if (typed !== player.username) {
-      if (typed !== null) alert(t('players.deleteAccountMismatch'))
-      return
-    }
+    const ok = await confirm({
+      message: t('players.deleteAccountWarning', { username: player.username }),
+      destructive: true,
+      requireText: player.username,
+    })
+    if (!ok) return
     setUpdating(true)
     try {
       await usersApi.deleteAccount(id)
       navigate('/')
+    } catch (e) {
+      fail(e)
     } finally {
       setUpdating(false)
     }
@@ -223,6 +241,7 @@ export default function PlayerProfile() {
       </button>
 
       <div className="flex items-center gap-6 mb-8">
+        <FramedAvatar userId={player.id} large>
         <div className="w-20 h-20 bg-muted border border-border overflow-hidden flex-shrink-0">
           {player.avatar_url ? (
             <button
@@ -242,6 +261,7 @@ export default function PlayerProfile() {
             </div>
           )}
         </div>
+        </FramedAvatar>
         <div>
           {editingUsername ? (
             <div className="mb-2">
@@ -281,7 +301,7 @@ export default function PlayerProfile() {
             </div>
           ) : (
             <div className="flex items-center gap-2 mb-2">
-              <h1 className="text-3xl font-black tracking-tight text-foreground">{player.username}</h1>
+              <h1 className="text-3xl font-black tracking-tight text-foreground"><StyledName userId={player.id}>{player.username}</StyledName></h1>
               {isAdmin && (
                 <button
                   type="button"
@@ -304,6 +324,11 @@ export default function PlayerProfile() {
             {player.clothing_size && <Badge variant="muted">{player.clothing_size}</Badge>}
             {!player.is_active && <Badge variant="danger">{t('dashboard.inactiveBadge')}</Badge>}
           </div>
+          {trophies.length > 0 && (
+            <div className="mt-3">
+              <TrophyCountLine trophies={trophies} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -312,10 +337,20 @@ export default function PlayerProfile() {
         <CollectionLink userId={id} />
       </div>
 
-      {trophies.length > 0 && (
+      {/* After the XP: the XP moves every month, the trophies at each LAN. */}
+      {trophyLoad.error ? (
         <div className="mb-6">
-          <p className="font-mono-label text-accent mb-4">{t('trophies.showcaseTitle')}</p>
+          <LoadError message={trophyLoad.error} onRetry={trophyLoad.retry} />
+        </div>
+      ) : trophies.length > 0 && (
+        <div className="mb-6">
           <TrophyCase trophies={trophies} />
+        </div>
+      )}
+
+      {duelsEnabled && (
+        <div className="mb-6 empty:hidden">
+          <DuelRecordCard userId={id} username={player.username} />
         </div>
       )}
 

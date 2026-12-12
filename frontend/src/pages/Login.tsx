@@ -53,7 +53,7 @@ export default function Login() {
   ]
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="min-h-[100dvh] bg-background flex flex-col">
       <div className="flex justify-end px-6 pt-4">
         <LanguageToggle />
       </div>
@@ -104,6 +104,12 @@ export default function Login() {
                 {t('login.subheading')}
               </p>
             </div>
+
+            {location.state?.registered && (
+              <div className="border border-green-700 bg-green-950/20 px-4 py-3 mb-4">
+                <p className="font-mono-label text-green-400">{t('login.accountCreated')}</p>
+              </div>
+            )}
 
             {location.state?.passwordReset && (
               <div className="border border-green-700 bg-green-950/20 px-4 py-3 mb-4">
@@ -189,7 +195,7 @@ export default function Login() {
                   onChange={(e) => setInviteCode(normalizeInviteCode(e.target.value))}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleInviteCode() } }}
                   placeholder="ABCD234XYZ"
-                  className="flex-1 h-10 px-3 bg-input border border-border text-foreground text-sm font-mono tracking-widest uppercase focus:border-accent outline-none"
+                  className="flex-1 h-10 px-3 bg-input border border-border text-foreground text-base sm:text-sm font-mono tracking-widest uppercase focus:border-accent outline-none"
                 />
                 <Button type="button" variant="outline" size="sm" onClick={handleInviteCode} disabled={!inviteCode.trim()}>
                   {t('login.go')}

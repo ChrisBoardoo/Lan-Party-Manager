@@ -91,6 +91,34 @@ def test_match_referencing_a_removed_team_is_ignored():
     assert all(r.played == 0 for r in team_records(t))
 
 
+def _games(*winner_ids):
+    return [SimpleNamespace(game_number=i, winner_team_id=w) for i, w in enumerate(winner_ids, start=1)]
+
+
+def test_games_break_a_tie_and_scores_without_games_are_not_games():
+    """1.6.0: the games recorded break a tie on points and wins. A match without
+    games (decided before) counts none — its score was often kills."""
+    best_of_3 = [
+        _match(1, 2, 2, 1, winner_id=1), _match(2, 3, 2, 0, winner_id=2), _match(3, 1, 2, 0, winner_id=3),
+    ]
+    for m, games in zip(best_of_3, ([1, 2, 1], [2, 2], [3, 3])):
+        m.games = _games(*games)
+    records = team_records(_rr([_team(1), _team(2), _team(3)], best_of_3))
+    assert [(r.team_id, r.games_won, r.games_lost) for r in records] == [(2, 3, 2), (3, 2, 2), (1, 2, 3)]
+
+    # Same results, kills as scores, no games: the order stays on team_id.
+    kills = [_match(1, 2, 25, 3), _match(2, 3, 11, 10), _match(3, 1, 30, 2)]
+    records = team_records(_rr([_team(1), _team(2), _team(3)], kills))
+    assert [(r.team_id, r.games_won, r.games_lost) for r in records] == [(1, 0, 0), (2, 0, 0), (3, 0, 0)]
+
+
+def test_a_drawn_game_counts_for_nobody():
+    m = _match(1, 2, 0, 0)
+    m.games = _games(None)
+    records = team_records(_rr([_team(1), _team(2)], [m]))
+    assert [(r.draws, r.games_won, r.games_lost) for r in records] == [(1, 0, 0), (1, 0, 0)]
+
+
 # ── The reconciliation ────────────────────────────────────────────────────────
 
 def test_round_robin_champion_is_the_top_of_the_standings():

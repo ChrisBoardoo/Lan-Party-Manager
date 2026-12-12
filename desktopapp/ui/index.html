@@ -82,6 +82,19 @@
       </section>
 
       <section class="settings-section">
+        <span class="settings-label">Game tracking</span>
+        <label class="settings-toggle">
+          <input type="checkbox" id="settings-track-games" />
+          Track my games
+        </label>
+        <label class="settings-toggle settings-toggle-sub">
+          <input type="checkbox" id="settings-track-games-outside-lan" />
+          Also outside a LAN (at home, between LANs)
+        </label>
+        <p class="settings-hint">For the games your crew tracks (World of Warships for now): sends who played what to Games › Game tracking. Reads only a file the game writes itself (World of Warships: replays on, the default) — nothing else. Needs your in-game name in Profile › Game accounts.</p>
+      </section>
+
+      <section class="settings-section">
         <span class="settings-label">Game time</span>
         <label class="settings-toggle">
           <input type="checkbox" id="settings-gametime" />
@@ -96,6 +109,12 @@
           Also outside a LAN (at home, between LANs)
         </label>
         <p class="settings-hint">Recognises games from your Steam and Epic libraries and a list kept by your crew's server, among the programs running on this PC. Only the game's name is sent — never the list of programs. Needs your crew to have Game time on.</p>
+      </section>
+
+      <section class="settings-section">
+        <span class="settings-label">Troubleshooting</span>
+        <button id="settings-open-logs" class="settings-secondary" type="button">Open logs folder</button>
+        <p class="settings-hint">What the app did, newest at the end — send the lpm.log file along with a bug report. It never holds your password or session.</p>
       </section>
 
       <p id="settings-version" class="settings-version"></p>

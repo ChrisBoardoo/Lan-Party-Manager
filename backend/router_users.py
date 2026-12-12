@@ -8,7 +8,7 @@ import secrets
 from database import get_db
 from pydantic import ValidationError
 
-from models import Game, User
+from models import Game, GameAccount, MerchOwned, User
 from schemas import (
     BadgeOut, DeletedUserOut, HubLayout, HubLayoutOut, UserGameStatsLine, UserOut, UserPublic, UserUpdate,
     UserPasswordChange, RESERVED_USERNAME_PREFIX,
@@ -26,6 +26,10 @@ from auth import (
 from activity import add_audit
 from limiter import limiter
 from badges import user_badges
+import bot_games
+import card_trades
+import duels
+import push
 from cards import scrub_faces
 from riot_id import parse_riot_id
 from router_lol import link_captured_players
@@ -195,6 +199,7 @@ def update_user(
         raise HTTPException(404, "User not found")
 
     fields = data.model_dump(exclude_unset=True)
+    was_organizer = bool(user.is_tournament_organizer)
 
     # The organizer role is granted by an admin (D-2 of the 2026-10-20 review):
     # a member who could tick it himself ran a fake tournament during a LAN and
@@ -245,6 +250,14 @@ def update_user(
 
     for field, value in fields.items():
         setattr(user, field, value)
+
+    # Only an admin gets here with the flag still in `fields` (see above). An
+    # organizer decides results, so XP: the grant is an economy lever (D-5).
+    if "is_tournament_organizer" in fields and bool(user.is_tournament_organizer) != was_organizer:
+        add_audit(
+            db, current_user.id, "tournament_organizer_changed",
+            f"User: {user.username} — {'granted' if user.is_tournament_organizer else 'removed'}",
+        )
 
     # Merch size is opt-out — once a crew turns it off, nobody can supply a
     # clothing_size any more, so it can't stay the sole gate on completeness.
@@ -339,13 +352,19 @@ def deactivate_user(
     if current_user.id == user_id:
         raise HTTPException(400, "You cannot deactivate your own account")
 
+    # The write lock before anything is read: their game in progress is closed
+    # below, and a move played at the same instant must see it closed.
+    duels.lock(db)
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(404, "User not found")
 
     user.is_active = False
+    duels.on_member_left(db, user)
     # Reactivating must not bring the old sessions back with it.
     revoke_sessions(user)
+    # Nor their devices' notifications: they subscribe again after signing in.
+    push.remove_devices(db, user.id)
     add_audit(db, current_user.id, "user_deactivated", f"User: {user.username}")
     db.commit()
     db.refresh(user)
@@ -391,6 +410,10 @@ def delete_user(
     if current_user.id == user_id:
         raise HTTPException(400, "You cannot delete your own account")
 
+    # The cards' write lock before anything is read: scrub_faces below clears
+    # card images that the background pass (souvenirs._lighten_one) may be
+    # swapping under the same lock — see router_media.bulk_delete_media.
+    card_trades.lock(db)
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(404, "User not found")
@@ -426,12 +449,27 @@ def delete_user(
     user.steam_avatar = None
     user.riot_id = None
     user.riot_id_key = None
+    # What they wore goes (cosmetics.py); the purchases stay with the account.
+    user.avatar_frame = None
+    user.name_effect = None
     user.is_active = False
     user.deleted_at = datetime.utcnow()
     revoke_sessions(user)
+    push.remove_devices(db, user.id)
     # Their face goes off every card too (photo copies deleted, name anonymized):
     # the cards stay in the others' collections as "departed".
     scrub_faces(db, user)
+    # Their game of chess in progress is lost and their challenges withdrawn.
+    # After the name is scrubbed, on purpose: the line this writes in the
+    # crew's feed must not carry the name the deletion just removed.
+    duels.on_member_left(db, user)
+    # Their games against the computer and their Elo there go with the account.
+    bot_games.on_member_deleted(db, user)
+    # Their in-game names are free again, for another member or for the
+    # same person back under a new account.
+    db.query(GameAccount).filter(GameAccount.user_id == user.id).delete(synchronize_session=False)
+    # Their "I own one" go too: the merch showcase lists who wears an item.
+    db.query(MerchOwned).filter(MerchOwned.user_id == user.id).delete(synchronize_session=False)
 
     add_audit(db, current_user.id, "user_deleted", f"User: {original_username}")
     db.commit()

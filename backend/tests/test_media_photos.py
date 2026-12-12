@@ -5,6 +5,7 @@ place by the startup catch-up — so the tests compare decoded pixels, not just
 "it still opens". And it has to keep what draws the photo right: a phone photo
 stored on its side with an orientation tag must not come out sideways.
 """
+import functools
 import io
 import os
 import struct
@@ -29,7 +30,11 @@ def _exif(orientation=6, gps=True) -> bytes:
     return exif.tobytes()
 
 
+@functools.cache
 def _icc() -> bytes:
+    # Built once: lcms stamps each new profile with its creation time (to the second, header
+    # bytes 24-35), so a profile rebuilt for the comparison differs from the one embedded in the
+    # JPEG whenever the test straddles a second boundary.
     return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
 
 
@@ -188,6 +193,32 @@ def test_no_thumbnail_for_what_cant_be_decoded():
     assert media_photos.make_thumbnail(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64) is None
 
 
+# ── make_card_image (Souvenir cards, 1.6.0) ───────────────────────────────────
+
+def test_a_card_image_is_an_upright_webp_capped_on_its_long_side(monkeypatch):
+    assert media_photos.CARD_LONG_SIDE == 2048  # decided by CrossWax on 2026-11-10
+    monkeypatch.setattr(media_photos, "CARD_LONG_SIDE", 400)
+    # Stored 1200x900 on its side (orientation 6), with a GPS position: displayed 900x1200.
+    with Image.open(io.BytesIO(media_photos.make_card_image(_jpeg(size=(1200, 900))))) as im:
+        assert im.format == "WEBP"
+        assert im.size == (300, 400)
+        assert not im.getexif()
+        assert im.info.get("icc_profile") == _icc()
+
+
+def test_a_card_image_is_only_made_when_it_saves_something(monkeypatch):
+    monkeypatch.setattr(media_photos, "CARD_LONG_SIDE", 400)
+    small = media_photos.make_card_image(_jpeg(size=(320, 200), orientation=1))
+    with Image.open(io.BytesIO(small)) as im:
+        assert im.format == "WEBP" and im.size == (320, 200)  # a JPEG becomes a WebP, never upscaled
+    assert media_photos.make_card_image(small) is None  # done already: an avatar, a second pass
+    frames = [Image.new("RGB", (500, 500), colour) for colour in ("red", "blue")]
+    buf = io.BytesIO()
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:])
+    assert media_photos.make_card_image(buf.getvalue()) is None  # a GIF stays a GIF
+    assert media_photos.make_card_image(b"\xff\xd8\xff not a jpeg") is None
+
+
 # ── Upload ────────────────────────────────────────────────────────────────────
 
 def _upload(client, content, name="photo.jpg", mime="image/jpeg"):
@@ -305,3 +336,97 @@ def test_catch_up_leaves_a_photo_it_cant_decode_untouched():
     assert _row(media_id).thumbnail_url is None
     with open(_disk(_row(media_id).url), "rb") as f:
         assert f.read() == junk
+
+
+# ── Memory: one image at a time, and no progressive JPEG past its ceiling ─────
+
+def test_a_progressive_jpeg_past_its_ceiling_gets_no_thumbnail_and_no_avatar(monkeypatch):
+    """`draft` doesn't spare a progressive JPEG anything: libjpeg holds every
+    coefficient of the full picture whatever size it's decoded at. Past its
+    own ceiling (lower than the other formats'), it isn't decoded at all; a
+    baseline JPEG of the same size still is."""
+    import pytest
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(uploads, "MAX_PROGRESSIVE_JPEG_PIXELS", 96 * 64 - 1)
+    progressive = _jpeg(progressive=True)
+    with Image.open(io.BytesIO(progressive)) as im:
+        assert uploads.is_progressive_jpeg(im)
+    assert media_photos.make_thumbnail(progressive) is None
+    assert media_photos.make_card_image(progressive) is None
+    with pytest.raises(HTTPException) as refused:
+        uploads._decode(progressive, (32, 32))
+    assert refused.value.status_code == 400
+
+    assert media_photos.make_thumbnail(_jpeg()) is not None  # baseline: drafted, fine
+    monkeypatch.setattr(uploads, "MAX_PROGRESSIVE_JPEG_PIXELS", 96 * 64)
+    assert media_photos.make_thumbnail(progressive) is not None
+
+
+def test_images_are_decoded_one_at_a_time(monkeypatch):
+    """Thumbnails asked for at once by several uploads take turns: the peak is
+    one decode, not one per request."""
+    import threading
+    import time
+
+    from conftest import run_concurrently
+
+    lock, inside, peak = threading.Lock(), [0], [0]
+    real = media_photos.ImageOps.exif_transpose
+
+    def counted(img, **kw):  # runs inside the slot, between decode and encode
+        with lock:
+            inside[0] += 1
+            peak[0] = max(peak[0], inside[0])
+        time.sleep(0.05)
+        with lock:
+            inside[0] -= 1
+        return real(img, **kw)
+
+    monkeypatch.setattr(media_photos.ImageOps, "exif_transpose", counted)
+    data = _jpeg(size=(400, 300))
+    results = run_concurrently(*[lambda: media_photos.make_thumbnail(data)] * 4)
+    assert all(r is not None for r in results)
+    assert peak[0] == 1
+
+
+def test_a_request_that_cant_get_an_image_slot_in_time(monkeypatch):
+    """A thumbnail gives up (the grid shows the original, the catch-up makes it
+    at the next start); an avatar or a cover answers 503."""
+    import pytest
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(uploads, "IMAGE_WORK_WAIT", 0.05)
+    with uploads.image_work(wait=None):  # an upload already decoding
+        assert media_photos.make_thumbnail(_jpeg(), wait=0.05) is None
+        with pytest.raises(HTTPException) as busy:  # save_image_upload's worker-thread part
+            uploads._encode_and_store(_jpeg(), None, "t", (50, 50), 80)
+        assert busy.value.status_code == 503
+    assert media_photos.make_thumbnail(_jpeg(), wait=0.05) is not None  # the slot is free again
+
+
+def test_gallery_uploads_are_rate_limited_per_account_not_per_ip(client):
+    """At a LAN the whole crew uploads from one public IP: one member's burst
+    must not lock the others out."""
+    from limiter import limiter
+
+    png = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(png, "PNG")
+    make_user("burst")
+    make_user("other")
+    burst, other = auth_header(login(client, "burst")), auth_header(login(client, "other"))
+
+    def send(headers):
+        return client.post(
+            "/api/media/upload", files={"file": ("p.png", png.getvalue(), "image/png")}, headers=headers,
+        ).status_code
+
+    limiter.reset()
+    limiter.enabled = True
+    try:
+        codes = [send(burst) for _ in range(31)]
+        assert codes[:30] == [200] * 30 and codes[30] == 429
+        assert send(other) == 200
+    finally:
+        limiter.enabled = False
+        limiter.reset()
