@@ -221,7 +221,7 @@ export default function Media() {
           <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none">
             {t('media.heroLine1')}
             <br />
-            <span className="text-accent">{t('media.heroLine2')}</span>
+            <span className="lpm-shimmer">{t('media.heroLine2')}</span>
           </h1>
           <p className="font-mono-label text-muted-foreground mt-3 text-sm">
             {t('media.fileCount', { count: items.length })}

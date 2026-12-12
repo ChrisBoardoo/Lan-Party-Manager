@@ -779,7 +779,7 @@ export default function Dashboard() {
           <h1 className="text-5xl lg:text-7xl font-black tracking-tighter text-foreground leading-none mb-4">
             {t('dashboard.heroLine1')}
             <br />
-            <span className="text-accent">{t('dashboard.heroLine2')}</span>
+            <span className="lpm-shimmer">{t('dashboard.heroLine2')}</span>
           </h1>
           <p className="text-muted-foreground text-base">
             {t('dashboard.welcomeBack')}{' '}

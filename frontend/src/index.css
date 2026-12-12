@@ -137,6 +137,52 @@
     border-bottom: 2px solid #FF3D00;
   }
 
+  /* Subtle editorial metallic shimmer for primary H1 accent words (Linear/Raycast
+     feel — never neon or rainbow). Falls back to flat vermilion when reduced
+     motion is requested. */
+  .lpm-shimmer {
+    display: inline-block;
+    padding-right: 0.14em;
+    margin-right: -0.14em;
+    padding-bottom: 0.08em;
+    margin-bottom: -0.08em;
+    color: #FF3D00;
+    background-image: linear-gradient(
+      110deg,
+      #FF3D00 0%,
+      #FF3D00 36%,
+      #FF8A3D 46%,
+      #FAFAFA 50%,
+      #FF8A3D 54%,
+      #FF3D00 64%,
+      #FF3D00 100%
+    );
+    background-size: 260% 100%;
+    background-position: 100% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: lpm-title-shimmer 7.5s ease-in-out infinite;
+  }
+
+  @keyframes lpm-title-shimmer {
+    0%, 55% {
+      background-position: 100% 0;
+    }
+    100% {
+      background-position: 0% 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lpm-shimmer {
+      animation: none;
+      background-image: none;
+      -webkit-text-fill-color: #FF3D00;
+      color: #FF3D00;
+    }
+  }
+
   .scrollbar-thin {
     scrollbar-width: thin;
     scrollbar-color: #262626 transparent;

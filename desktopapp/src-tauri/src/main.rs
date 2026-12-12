@@ -209,6 +209,7 @@ fn setup_tray_and_window(app: &tauri::App) -> tauri::Result<()> {
         .separator()
         .text("settings", "Settings…")
         .text("switch-server", "Switch Server…")
+        .text("clear-cache", "Clear Cache & Reload")
         .separator()
         .text("quit", "Quit")
         .build()?;
@@ -235,6 +236,13 @@ fn setup_tray_and_window(app: &tauri::App) -> tauri::Result<()> {
             "switch-server" => {
                 show_and_focus(app);
                 let _ = app.emit("lpm-switch-server", ());
+            }
+            "clear-cache" => {
+                show_and_focus(app);
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.clear_all_browsing_data();
+                    let _ = window.eval("window.location.reload()");
+                }
             }
             "quit" => app.exit(0),
             _ => {}

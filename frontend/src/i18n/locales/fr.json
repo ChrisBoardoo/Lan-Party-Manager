@@ -3082,5 +3082,38 @@
       "genericAvg": "Évolution moyenne de {{stat}}",
       "genericPerMatch": "{{stat}} partie par partie"
     }
+  },
+  "wrapped": {
+    "title": "LAN Wrapped",
+    "launch": "LAN Wrapped",
+    "kicker": "// LAN WRAPPED",
+    "progress": "Progression des slides",
+    "slideOf": "Slide {{current}} sur {{total}}",
+    "autoplay": "Lecture auto",
+    "pause": "Pause",
+    "prev": "Précédent",
+    "next": "Suivant",
+    "replay": "Rejouer",
+    "hint": "Flèches clavier ou glissement pour naviguer",
+    "introKicker": "// RÉTROSPECTIVE DU WEEK-END",
+    "introLine": "{{players}} joueurs · {{nights}} nuits de matchs, de brackets et de souvenirs.",
+    "numbersKicker": "// EN CHIFFRES",
+    "numbersTitle": "Le week-end en stats.",
+    "mvpKicker": "// MVP DU WEEK-END",
+    "championsKicker": "// CHAMPIONS D'ARÈNE",
+    "trophiesKicker": "// SALLE DES TROPHÉES",
+    "badgesKicker": "// DISTINCTIONS DE LA CREW",
+    "photoKicker": "// COUP DE CŒUR DU PUBLIC",
+    "finaleKicker": "// C'EST DANS LA BOÎTE",
+    "finaleDesc": "Téléchargez l'affiche PNG à partager sur Discord ou WhatsApp, ou relancez le diaporama sur le projecteur.",
+    "downloadPng": "Télécharger l'affiche PNG",
+    "downloaded": "Affiche téléchargée",
+    "savedToDownloads": "Enregistrée dans Téléchargements ({{filename}})",
+    "cardFooter": "Auto-hébergé avec LAN Party Manager"
+  },
+  "pwaInstall": {
+    "title": "Installer LAN Party Manager",
+    "desc": "Ajoutez l'app à l'écran d'accueil pour le chat plein écran et les alertes push.",
+    "action": "Installer"
   }
 }

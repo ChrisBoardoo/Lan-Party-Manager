@@ -7,7 +7,7 @@
 **Le QG auto-hébergé de vos week-ends LAN.**
 Invitations, brackets, frais partagés, photos, hype sur grand écran — sur une machine à vous.
 
-[![Version](https://img.shields.io/badge/version-1.6.0-FF3D00?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.6.1-FF3D00?style=flat-square)](#)
 [![Licence](https://img.shields.io/badge/licence-AGPL--3.0-4C566A?style=flat-square)](LICENSE)
 [![Plateforme](https://img.shields.io/badge/plateforme-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#)
 [![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/crosswax/lanpartymanager-backend)
@@ -44,7 +44,17 @@ pas d'abonnement.** Le chaos de votre équipe reste chez vous.
 | 🗓️ **Planning** | Proposez des créneaux, votez, verrouillez le programme. Le projecteur affiche le compte à rebours du prochain. |
 | 🎮 **Et le reste** | Streams Twitch, connexion et annonces Discord, checklist matériel (« qui apporte le switch ? »), courses, trophées, récap d'après-LAN… **30+ fonctionnalités**, chacune désactivable. |
 
-Bilingue **FR/EN**, au choix de chaque joueur. Visite complète sur le [site](https://lanpartymanager.com/fr/).
+Bilingue **FR/EN**, au choix de chaque joueur. Visite complète — avec le bot d'échecs intégré jouable en direct — sur le [site](https://lanpartymanager.com/fr/).
+
+## Captures d'écran
+
+<p align="center">
+  <img src="docs/screenshots/lpm-hub-desktop.webp" alt="Hub LAN Party Manager sur desktop" width="100%" />
+</p>
+
+| Desktop — LAN & RSVP | PWA Mobile — LAN & Bot d'échecs |
+|---|---|
+| <img src="docs/screenshots/lpm-lan-event-desktop.webp" alt="Carte LAN sur desktop" width="100%" /> | <img src="docs/screenshots/lpm-lan-event-mobile.webp" alt="Carte LAN sur PWA iOS" width="48%" /> <img src="docs/screenshots/lpm-chess-game-mobile.webp" alt="Bot d'échecs sur PWA iOS" width="48%" /> |
 
 ## Installation (~10 minutes)
 
@@ -111,14 +121,36 @@ Le **premier compte créé devient admin**. Tous les suivants entrent avec un co
 d'invitation que vous générez par événement — partageable en QR, révocable à tout moment.
 Les sauvegardes (base + uploads) se font en un clic dans les Réglages, la restauration aussi.
 
+### Tester avec des données de démo
+
+Envie de découvrir LPM déjà rempli (8 joueurs, 2 LANs, bracket BO3, frais au prorata,
+sondage Craving Chat et courbes LoL multi-LAN) ? Sur une base **vierge** :
+
+```bash
+python scripts/seed_demo.py --db sqlite:///./data/lanparty.db
+```
+
+Connectez-vous avec **`Nova`** (admin) ou **`Mizu`** (trésorier), mot de passe `lanparty-demo`.
+Le script refuse de toucher une base déjà peuplée sauf si `--force` est passé.
+
+### Mettre à jour
+
+1. Téléchargez une sauvegarde en un clic dans **Réglages → Données & Sauvegardes**.
+2. Récupérez les nouvelles images et recréez les conteneurs — les migrations de base s'exécutent automatiquement au démarrage :
+
+```bash
+docker compose pull && docker compose up -d
+```
+
 ## App desktop (Windows) 🖥️
 
 Pour les équipes qui n'ont pas envie de garder un onglet ouvert : un client natif dans la
 barre des tâches qui embarque **votre** instance — même connexion, même tout.
 
 - Pointez-le une fois vers l'URL de votre serveur, comme on choisit un espace Slack.
-- Toasts natifs pour les matchs, annonces et trophées. Un clic, et vous êtes sur la page.
-- Stats **League of Legends** capturées automatiquement pendant la LAN.
+- Toasts natifs pour les matchs, annonces, chat et trophées. Un clic, et vous êtes sur la page.
+- Suivi automatique **League of Legends** et **World of Warships** pendant la LAN.
+- Veille légère dans le tray pour garder une empreinte RAM minimale en jeu (avec une action **Clear Cache & Reload** dans le menu tray).
 - Se met à jour tout seul entre deux éditions.
 
 **[Télécharger l'installeur →](https://lanpartymanager.com/fr/#desktop)** (Windows 10/11, x64, .msi)

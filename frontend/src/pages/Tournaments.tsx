@@ -538,7 +538,7 @@ export default function Tournaments() {
           <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none">
             {t('tournaments.heroLine1')}
             <br />
-            <span className="text-accent">{t('tournaments.heroLine2')}</span>
+            <span className="lpm-shimmer">{t('tournaments.heroLine2')}</span>
           </h1>
         </div>
         {canCreateTournament && tab === 'tournaments' && (

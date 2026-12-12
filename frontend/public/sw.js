@@ -25,10 +25,20 @@ const NAVIGATE = 'lpm-push-navigate'
 const SHARE_CACHE_NAME = 'lpm-share-target-v1'
 const SHARE_META_KEY = '/__lpm_share_meta__'
 const SHARE_FILE_KEY = '/__lpm_share_file__'
+// Minimal offline fallback page ONLY (never caches JS/CSS/API bundles).
+const OFFLINE_CACHE_NAME = 'lpm-offline-v1'
+const OFFLINE_URL = '/offline.html'
 
-// Take over at once: there is no cache to migrate, and an old worker would
-// otherwise keep handling notifications until every LPM tab was closed.
-self.addEventListener('install', () => self.skipWaiting())
+// Take over at once: pre-cache only /offline.html, never app assets.
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(OFFLINE_CACHE_NAME)
+      .then((cache) => cache.add(OFFLINE_URL))
+      .catch(() => {})
+      .then(() => self.skipWaiting()),
+  )
+})
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()))
 
 /** A path inside this app, or '/': a notification never sends anyone to
@@ -142,6 +152,18 @@ function askAppToNavigate(client, path) {
 // instead (syncPushSubscription in src/lib/push.ts).
 
 self.addEventListener('fetch', (event) => {
+  // Navigation fallback ONLY when the network is genuinely unreachable.
+  // Online navigations go straight to the network and are never cached.
+  if (event.request.mode === 'navigate' && event.request.method === 'GET') {
+    event.respondWith(
+      fetch(event.request).catch(async () => {
+        const fallback = await caches.match(OFFLINE_URL)
+        return fallback || Response.error()
+      }),
+    )
+    return
+  }
+
   if (event.request.method !== 'POST') return
   const url = new URL(event.request.url)
   if (url.origin !== self.location.origin || url.pathname !== '/share-chat') return

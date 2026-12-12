@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0A0A0A">
+  <title>Offline — LAN Party Manager</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100dvh;
+      background: #0A0A0A;
+      color: #FAFAFA;
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      border: 1px solid #262626;
+      border-top: 3px solid #FF3D00;
+      background: #0F0F0F;
+      padding: 32px 28px;
+    }
+    .kicker {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 0.7rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #FF3D00;
+      margin-bottom: 14px;
+    }
+    h1 {
+      font-size: 2rem;
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      margin-bottom: 12px;
+    }
+    p {
+      color: #8F8A87;
+      font-size: 0.92rem;
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+    button {
+      width: 100%;
+      padding: 13px 18px;
+      background: #FF3D00;
+      color: #FAFAFA;
+      border: none;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.88; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <p class="kicker" id="kicker">// NO NETWORK</p>
+    <h1 id="title">LAN server unreachable.</h1>
+    <p id="desc">Check your Wi-Fi or local network connection, then try again. Your session is safe.</p>
+    <button type="button" id="retry" onclick="window.location.reload()">Retry</button>
+  </main>
+  <script>
+    if ((navigator.language || '').toLowerCase().startsWith('fr')) {
+      document.documentElement.lang = 'fr';
+      document.title = 'Hors ligne — LAN Party Manager';
+      document.getElementById('kicker').textContent = '// HORS LIGNE';
+      document.getElementById('title').textContent = 'Serveur LAN injoignable.';
+      document.getElementById('desc').textContent = 'Vérifiez votre connexion Wi-Fi ou le réseau local, puis réessayez. Votre session reste intacte.';
+      document.getElementById('retry').textContent = 'Réessayer';
+    }
+  </script>
+</body>
+</html>

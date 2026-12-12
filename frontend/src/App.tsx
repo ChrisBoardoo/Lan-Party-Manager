@@ -19,6 +19,7 @@ import Navbar from './components/Navbar'
 import MobileBottomNav from './components/MobileBottomNav'
 import Footer from './components/Footer'
 import AnnouncementBanner from './components/AnnouncementBanner'
+import PwaInstallBanner from './components/PwaInstallBanner'
 import TrophyVoteModal from './components/trophies/TrophyVoteModal'
 import WhatsNewModal from './components/WhatsNewModal'
 import { markWhatsNewSeen, unseenWhatsNewItems } from './lib/whatsNew'
@@ -225,6 +226,7 @@ function Layout({ children }: { children: ReactNode }) {
     <div className="min-h-[100dvh] bg-background flex flex-col pb-[calc(3.5rem+env(safe-area-inset-bottom))] sm:pb-0">
       <Navbar />
       <AnnouncementBanner />
+      <PwaInstallBanner />
       <div className="flex-1">{children}</div>
       <Footer />
       <MobileBottomNav />

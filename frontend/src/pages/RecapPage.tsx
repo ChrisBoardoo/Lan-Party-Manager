@@ -11,7 +11,8 @@ import TrophyIcon from '../components/trophies/TrophyIcon'
 import Lightbox from '../components/ui/Lightbox'
 import Button from '../components/ui/Button'
 import QRModal from '../components/ui/QRModal'
-import { Trophy, Users, Moon, Camera, Wallet, Link2, Copy, Check, QrCode, Trash2 } from 'lucide-react'
+import LanWrappedModal from '../components/recap/LanWrappedModal'
+import { Trophy, Users, Moon, Camera, Wallet, Link2, Copy, Check, QrCode, Trash2, Sparkles } from 'lucide-react'
 
 // ── Pieces ────────────────────────────────────────────────────────────────────
 
@@ -41,6 +42,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 export function RecapView({ recap }: { recap: Recap }) {
   const { t } = useTranslation()
   const [viewerIndex, setViewerIndex] = useState<number | null>(null)
+  const [showWrapped, setShowWrapped] = useState(false)
 
   const { event, attendance, media, money } = recap
 
@@ -52,14 +54,20 @@ export function RecapView({ recap }: { recap: Recap }) {
         </div>
       )}
 
-      <div className="mb-12">
-        <div className="font-mono-label text-accent mb-3">{t('recap.tagline')}</div>
-        <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none mb-3">
-          {event.title}
-        </h1>
-        <p className="font-mono-label text-muted-foreground">
-          {formatDate(event.start_date)} — {formatDate(event.end_date)}
-        </p>
+      <div className="mb-12 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <div className="font-mono-label text-accent mb-3">{t('recap.tagline')}</div>
+          <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none mb-3">
+            <span className="lpm-shimmer">{event.title}</span>
+          </h1>
+          <p className="font-mono-label text-muted-foreground">
+            {formatDate(event.start_date)} — {formatDate(event.end_date)}
+          </p>
+        </div>
+        <Button onClick={() => setShowWrapped(true)} className="self-start sm:self-end shrink-0">
+          <Sparkles size={14} strokeWidth={2} />
+          {t('wrapped.launch')}
+        </Button>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
@@ -236,6 +244,9 @@ export function RecapView({ recap }: { recap: Recap }) {
       {/* Read-only: no onItemUpdated, so no reacting or editing from a recap. */}
       {viewerIndex !== null && (
         <Lightbox items={media.top} index={viewerIndex} onClose={() => setViewerIndex(null)} />
+      )}
+      {showWrapped && (
+        <LanWrappedModal recap={recap} onClose={() => setShowWrapped(false)} />
       )}
     </>
   )

@@ -355,7 +355,7 @@ export default function Finances() {
           <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none">
             {t('finances.heroLine1')}
             <br />
-            <span className="text-accent">{t('finances.heroLine2')}</span>
+            <span className="lpm-shimmer">{t('finances.heroLine2')}</span>
           </h1>
         </div>
         <div className="sm:text-right">

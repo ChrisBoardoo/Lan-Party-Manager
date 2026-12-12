@@ -858,14 +858,14 @@ export default function Events() {
   const past = events.filter((e) => !isUpcoming(e.end_date)).reverse()
 
   return (
-    <main className="max-w-6xl mx-auto px-6 py-12">
+    <main className="max-w-6xl 2xl:max-w-[1440px] 3xl:max-w-[1600px] 4xl:max-w-[2240px] 5xl:max-w-[2880px] mx-auto px-6 py-12">
       <div className="flex flex-wrap items-start justify-between gap-6 mb-12">
         <div>
           <div className="font-mono-label text-accent mb-3">{t('events.tagline')}</div>
           <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none">
             {t('events.heroLine1')}
             <br />
-            <span className="text-accent">{t('events.heroLine2')}</span>
+            <span className="lpm-shimmer">{t('events.heroLine2')}</span>
           </h1>
         </div>
         {isAdmin && (

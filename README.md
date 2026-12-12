@@ -7,7 +7,7 @@
 **The self-hosted HQ for your LAN party weekends.**
 Invites, brackets, shared costs, photos, big-screen hype — on a box you own.
 
-[![Version](https://img.shields.io/badge/version-1.6.0-FF3D00?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.6.1-FF3D00?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-4C566A?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#)
 [![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/crosswax/lanpartymanager-backend)
@@ -44,7 +44,17 @@ crew's chaos stays on your box.
 | 🗓️ **Planning** | Propose time blocks, vote, lock the schedule. The projector counts down to the next one. |
 | 🎮 **The rest** | Twitch embeds, Discord SSO & announcements, gear checklist ("who brings the switch?"), groceries, trophies, post-event recap… **30+ features**, each one switchable off. |
 
-Bilingual **EN/FR**, per player. Full tour on the [website](https://lanpartymanager.com).
+Bilingual **EN/FR**, per player. Full tour — including a playable demo of LPM's built-in chess bot — on the [website](https://lanpartymanager.com).
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/lpm-hub-desktop.webp" alt="LAN Party Manager Hub on desktop" width="100%" />
+</p>
+
+| Desktop — LAN & RSVP | Mobile PWA — LAN & Chess bot |
+|---|---|
+| <img src="docs/screenshots/lpm-lan-event-desktop.webp" alt="LAN event card on desktop" width="100%" /> | <img src="docs/screenshots/lpm-lan-event-mobile.webp" alt="LAN event card on iOS PWA" width="48%" /> <img src="docs/screenshots/lpm-chess-game-mobile.webp" alt="Chess bot on iOS PWA" width="48%" /> |
 
 ## Get it running (~10 minutes)
 
@@ -110,14 +120,36 @@ The **first account created becomes admin**. Everyone after that joins with an i
 code you generate per event — share it as a QR, revoke it anytime. Backups (database +
 uploads) are one click in Settings, restore too.
 
+### Try with demo data
+
+Want to explore LPM populated with an 8-player crew, two LANs, a BO3 bracket, pro-rata
+expenses, Craving Chat poll and multi-LAN LoL curves right away? On a **fresh** database:
+
+```bash
+python scripts/seed_demo.py --db sqlite:///./data/lanparty.db
+```
+
+Sign in as **`Nova`** (admin) or **`Mizu`** (treasurer) with password `lanparty-demo`.
+The script refuses to touch a non-empty database unless `--force` is passed.
+
+### Upgrading
+
+1. Download a one-click backup from **Settings → Data & Backups**.
+2. Pull the new images and recreate the containers — database migrations run automatically on startup:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
 ## Desktop app (Windows) 🖥️
 
 For crews who'd rather not keep a browser tab open: a native tray client that wraps
 **your** instance — same login, same everything.
 
 - Point it at your server's URL once, like picking a Slack workspace.
-- Native toasts for matches, announcements and trophies. Click one, land on the page.
-- Automatic **League of Legends** stats captured during the LAN.
+- Native toasts for matches, announcements, chat and trophies. Click one, land on the page.
+- Automatic **League of Legends** and **World of Warships** stats captured during the LAN.
+- Quietly hibernates in the tray to keep RAM usage minimal while you play (with a **Clear Cache & Reload** tray action).
 - Auto-updates itself between editions.
 
 **[Download the installer →](https://lanpartymanager.com/#desktop)** (Windows 10/11, x64, .msi)
