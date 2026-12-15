@@ -11,6 +11,9 @@ import {
   Sparkles,
   Trophy,
   X,
+  MessageSquare,
+  ChefHat,
+  Heart,
 } from 'lucide-react'
 import type { Recap } from '../../types'
 import { formatDate } from '../../lib/formatDate'
@@ -26,7 +29,7 @@ interface Props {
   onClose: () => void
 }
 
-type SlideId = 'intro' | 'numbers' | 'mvp' | 'champions' | 'trophies' | 'badges' | 'photo' | 'finale'
+type SlideId = 'intro' | 'numbers' | 'mvp' | 'champions' | 'trophies' | 'badges' | 'chat' | 'culinary' | 'photo' | 'finale'
 
 const AUTOPLAY_MS = 6500
 
@@ -41,6 +44,8 @@ export default function LanWrappedModal({ recap, onClose }: Props) {
     if (recap.tournaments.length > 0) list.push('champions')
     if (recap.trophies.length > 0) list.push('trophies')
     if (recap.badges.length > 0) list.push('badges')
+    if (recap.chat_awards && recap.chat_awards.total_messages > 0) list.push('chat')
+    if (recap.culinary && recap.culinary.meals_count > 0) list.push('culinary')
     if (recap.media.top.length > 0) list.push('photo')
     list.push('finale')
     return list
@@ -347,6 +352,85 @@ export default function LanWrappedModal({ recap, onClose }: Props) {
                 {t('recap.badgesTitle')}
               </h2>
               <BadgeList badges={recap.badges} showWinner />
+            </div>
+          )}
+
+          {current === 'chat' && recap.chat_awards && (
+            <div className="space-y-6">
+              <div>
+                <p className="font-mono-label text-accent mb-3 flex items-center gap-1.5">
+                  <MessageSquare size={12} /> {t('wrapped.chatKicker')}
+                </p>
+                <h2 className="text-3xl sm:text-5xl font-black tracking-tighter">
+                  {t('wrapped.chatMessagesCount', { count: recap.chat_awards.total_messages })}
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {recap.chat_awards.top_chatter && (
+                  <div className="border border-border bg-card p-5 space-y-2">
+                    <p className="font-mono-label text-[10px] text-accent">{t('wrapped.topChatter')}</p>
+                    <p className="text-2xl font-black text-foreground">{recap.chat_awards.top_chatter.username}</p>
+                    <p className="font-mono-label text-xs text-muted-foreground">
+                      {t('wrapped.topChatterCount', { count: recap.chat_awards.top_chatter.count })}
+                    </p>
+                  </div>
+                )}
+                {recap.chat_awards.most_reacted_content && (
+                  <div className="border border-accent/50 bg-card p-5 space-y-2">
+                    <p className="font-mono-label text-[10px] text-accent">
+                      {t('wrapped.topQuote', { count: recap.chat_awards.most_reacted_count })}
+                    </p>
+                    <p className="text-sm text-foreground italic leading-relaxed">
+                      « {recap.chat_awards.most_reacted_content} »
+                    </p>
+                    {recap.chat_awards.most_reacted_author && (
+                      <p className="font-mono-label text-[10px] text-muted-foreground">
+                        — {recap.chat_awards.most_reacted_author}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {current === 'culinary' && recap.culinary && (
+            <div className="space-y-5">
+              <div>
+                <p className="font-mono-label text-accent mb-3 flex items-center gap-1.5">
+                  <ChefHat size={12} /> {t('wrapped.culinaryKicker')}
+                </p>
+                <h2 className="text-3xl sm:text-5xl font-black tracking-tighter">
+                  {t('wrapped.mealsServed', { count: recap.culinary.meals_count })}
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                {recap.culinary.top_chef && (
+                  <div className="border border-accent/50 bg-card p-5 space-y-2">
+                    <p className="font-mono-label text-[10px] text-accent">{t('wrapped.topChef')}</p>
+                    <p className="text-2xl font-black text-foreground">{recap.culinary.top_chef.username}</p>
+                    <p className="font-mono-label text-xs text-muted-foreground inline-flex items-center gap-1.5">
+                      <Heart size={12} className="fill-accent text-accent" />
+                      {t('wrapped.topChefLikes', { count: recap.culinary.top_chef.count })}
+                    </p>
+                  </div>
+                )}
+                {recap.culinary.top_dish_title && (
+                  <div className="border border-border bg-card overflow-hidden">
+                    {recap.culinary.top_dish_photo_url && (
+                      <img
+                        src={recap.culinary.top_dish_photo_url}
+                        alt={recap.culinary.top_dish_title}
+                        className="w-full h-44 object-cover border-b border-border"
+                      />
+                    )}
+                    <div className="p-4">
+                      <p className="font-mono-label text-[10px] text-accent mb-1">{t('wrapped.signatureDish')}</p>
+                      <p className="font-black text-foreground">{recap.culinary.top_dish_title}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

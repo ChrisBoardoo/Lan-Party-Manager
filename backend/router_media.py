@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session, selectinload
 from typing import Optional, List, Sequence
 from pydantic import BaseModel
 from collections import Counter
-import asyncio
 import os
 import uuid
 
@@ -20,7 +19,7 @@ from activity import add_activity, add_audit, clip
 from file_validation import matches_declared
 from limiter import account_key, limiter
 from media_photos import store_thumbnail, strip_metadata
-from media_videos import strip_video_metadata
+from media_videos import generate_video_thumbnail, strip_video_metadata
 from uploads import UPLOAD_DIR, ImageWorkBusy, copy_capped, image_work_or_503, read_capped, remove_upload
 
 router = APIRouter()
@@ -81,23 +80,8 @@ def _remove_quietly(path: str) -> None:
         pass
 
 
-async def _generate_video_thumbnail(video_path: str, upload_dir: str, base_name: str) -> Optional[str]:
-    thumb_dir = os.path.join(upload_dir, "thumbnails")
-    os.makedirs(thumb_dir, exist_ok=True)
-    thumb_name = f"thumb_{base_name}.jpg"
-    thumb_path = os.path.join(thumb_dir, thumb_name)
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-i", video_path, "-ss", "1", "-frames:v", "1", "-q:v", "4", thumb_path, "-y",
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await asyncio.wait_for(proc.wait(), timeout=30)
-        if os.path.exists(thumb_path):
-            return f"/uploads/thumbnails/{thumb_name}"
-    except Exception:
-        pass
-    return None
+def _generate_video_thumbnail(video_path: str, upload_dir: str, base_name: str) -> Optional[str]:
+    return generate_video_thumbnail(video_path, upload_dir, base_name, wait=uploads.IMAGE_WORK_WAIT)
 
 
 def best_media_query(db: Session, event_id: Optional[int] = None):
@@ -237,7 +221,7 @@ async def upload_media(
         await run_in_threadpool(copy_capped, file.file, file_path, MAX_SIZE, truthful)
         await run_in_threadpool(_strip_video, file_path)
         base_name = filename.rsplit(".", 1)[0]
-        thumbnail_url = await _generate_video_thumbnail(file_path, UPLOAD_DIR, base_name)
+        thumbnail_url = await run_in_threadpool(_generate_video_thumbnail, file_path, UPLOAD_DIR, base_name)
     else:
         content = await read_capped(file, MAX_SIZE)
         if not truthful(content):

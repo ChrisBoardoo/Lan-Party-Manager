@@ -226,6 +226,12 @@ def require_admin(current_user: models.User = Depends(get_current_user)) -> mode
     return current_user
 
 
+def require_architect_or_admin(current_user: models.User = Depends(get_current_user)) -> models.User:
+    if current_user.role != "admin" and not current_user.is_architect:
+        raise HTTPException(status_code=403, detail="Architect or admin role required")
+    return current_user
+
+
 # ── WebSocket sessions ─────────────────────────────────────────────────────────
 # A browser can't set an Authorization header on a WebSocket, and a token in
 # the URL lands in nginx's and uvicorn's access logs. So the client connects

@@ -9,7 +9,7 @@ import random
 
 from database import get_db
 from models import (
-    User, Tournament, Team, TeamMember, Match, MatchGame, Game, EventRSVP, ScheduleBlock, UserGameLibrary,
+    User, Tournament, Team, TeamMember, Match, MatchGame, MatchPrediction, Game, EventRSVP, ScheduleBlock, UserGameLibrary,
 )
 from schemas import (
     TournamentCreate, TournamentOut, TournamentUpdate,
@@ -64,9 +64,10 @@ def _check_format(bracket_type: str, best_of: int, final_best_of: Optional[int],
 
 
 def _delete_matches(db: Session, tid: int) -> None:
-    """Every match of a tournament, games first: foreign keys are enforced and
-    the schema has no ON DELETE action, so the games would block the delete."""
+    """Every match of a tournament, games and predictions first: foreign keys are
+    enforced and the schema has no ON DELETE action, so child rows would block the delete."""
     match_ids = select(Match.id).where(Match.tournament_id == tid)
+    db.query(MatchPrediction).filter(MatchPrediction.match_id.in_(match_ids)).delete(synchronize_session=False)
     db.query(MatchGame).filter(MatchGame.match_id.in_(match_ids)).delete(synchronize_session=False)
     db.query(Match).filter(Match.tournament_id == tid).delete(synchronize_session=False)
 
@@ -231,6 +232,7 @@ def _record(
     # First, before anything is written: it may refuse (409).
     _move_to_next_match(db, t, match, winner_id if status == "completed" else None)
 
+    was_started = match.status in ("in_progress", "completed")
     if games is not None:
         _set_games(match, games)
     match.status, match.winner_id, match.score_a, match.score_b = status, winner_id, score_a, score_b
@@ -242,6 +244,9 @@ def _record(
             match.played_at = datetime.utcnow()
     else:
         match.played_at = None  # reopened: it will be decided again
+        if status == "pending" and was_started:
+            # Reopening a live/completed match refunds all prior predictions cleanly.
+            db.query(MatchPrediction).filter(MatchPrediction.match_id == match.id).delete(synchronize_session=False)
     _sync_tournament_status(db, t)
 
     if was_completed:

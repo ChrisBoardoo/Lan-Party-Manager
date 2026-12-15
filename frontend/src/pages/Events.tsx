@@ -438,6 +438,7 @@ function EventCard({
   onAttendanceChanged: () => void
 }) {
   const { t } = useTranslation()
+  const { confirm } = useConfirm()
   const { gearEnabled } = useAppConfig()
   const upcoming = isUpcoming(event.end_date)
   const days = eventDays(event.start_date, event.end_date)
@@ -480,6 +481,14 @@ function EventCard({
 
   const handlePillClick = async () => {
     if (event.my_rsvp === 'in') {
+      const ok = await confirm({
+        title: t('events.card.leaveTitle'),
+        message: t('events.card.leaveConfirm', { title: event.title }),
+        confirmLabel: t('events.card.leaveYes'),
+        cancelLabel: t('events.card.leaveNo'),
+        destructive: true,
+      })
+      if (!ok) return
       setToggling(true)
       try {
         await onRsvpLeave()
@@ -512,7 +521,9 @@ function EventCard({
   return (
     <div
       className={`border bg-card group relative transition-all duration-150 ${
-        upcoming ? 'border-accent/40 bg-accent/5' : 'border-border'
+        upcoming
+          ? 'border-accent/40 bg-accent/5 hover:border-accent hover:shadow-[0_0_14px_rgba(255,61,0,0.2)] transition-[border-color,box-shadow] duration-200'
+          : 'border-border hover:border-accent/80 hover:shadow-[0_0_12px_rgba(255,61,0,0.16)] transition-[border-color,box-shadow] duration-200'
       }`}
     >
       {/* Hidden cover input (shared by cover overlay button or header button when no cover yet) */}
@@ -534,7 +545,7 @@ function EventCard({
             <img
               src={event.cover_image_url}
               alt={event.title}
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+              className="w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-background/80 via-background/15 to-background/40 pointer-events-none" />
           </Link>

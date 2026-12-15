@@ -63,6 +63,9 @@ CAPTURE_RATE = "30/hour"
 MATCHES_PAGE = 100
 # The admin list of declared accounts: a crew has a few dozen, this is a bound.
 MEMBER_ACCOUNTS_MAX = 500
+# Cap unlinked roster rows stored per private match and linked rows scanned by /stats.
+MAX_PRIVATE_UNLINKED = 24
+STATS_LINES_MAX = 20_000
 
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
@@ -429,10 +432,13 @@ def submit_match(
         private=match.private, submitted_by=user.id,
         fingerprint=match.fingerprint, source_started_at=match.source_started_at,
     )
+    unlinked_kept = 0
     for p in match.players:
         user_id = members.get(p.player_key)
-        if user_id is None and not match.private:
-            continue  # a stranger met in matchmaking: never stored
+        if user_id is None:
+            if not match.private or unlinked_kept >= MAX_PRIVATE_UNLINKED:
+                continue  # strangers in public matches are never stored; private lobbies are capped
+            unlinked_kept += 1
         row.players.append(CapturedMatchPlayer(
             user_id=user_id, player_key=p.player_key, player_name=p.name, team=p.team,
             result=p.result, stats=p.stats, pick=p.pick,
@@ -467,8 +473,20 @@ def game_stats(
     user: User = Depends(get_current_user),
 ):
     game = _usable_game(db, game_key, user)
-    matches = _matches(db, game, event_id, category)
-    lines = [line for m in matches for line in m.players]
+    filters = [CapturedMatch.game_key == game.key]
+    if event_id is not None:
+        filters.append(CapturedMatch.event_id == event_id)
+    if category is not None:
+        filters.append(CapturedMatch.category == category)
+    match_count = db.query(func.count(CapturedMatch.id)).filter(*filters).scalar() or 0
+    lines = (
+        db.query(CapturedMatchPlayer)
+        .join(CapturedMatch, CapturedMatch.id == CapturedMatchPlayer.match_id)
+        .filter(*filters, CapturedMatchPlayer.user_id.isnot(None))
+        .order_by(CapturedMatchPlayer.match_id.asc(), CapturedMatchPlayer.id.asc())
+        .limit(STATS_LINES_MAX)
+        .all()
+    )
     boards = tracked_games.player_boards(game, lines)
     best = tracked_games.match_records(game, lines)
     users = _users(db, [b.user_id for b in boards])
@@ -496,7 +514,7 @@ def game_stats(
                 stat=stat.key, value=line.stats[stat.key], user_id=u.id, username=u.username,
                 avatar_url=u.avatar_url, match_id=line.match_id,
             ))
-    return StatsOut(game_key=game.key, matches=len(matches), players=players, records=records)
+    return StatsOut(game_key=game.key, matches=match_count, players=players, records=records)
 
 
 @router.get("/{game_key}/matches", response_model=list[MatchOut])
@@ -540,6 +558,29 @@ def delete_match(match_id: int, db: Session = Depends(get_db), admin: User = Dep
     db.delete(match)  # its players and submitters go with it (ORM cascade)
     db.commit()
     return {"ok": True}
+
+
+@router.delete("/members/{user_id}/matches")
+def purge_member_matches(
+    user_id: int,
+    game_key: Optional[str] = Query(None, max_length=40),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Purge all tracked matches originally submitted by a member (admin, audited)."""
+    if game_key is not None:
+        _game_or_404(game_key)
+    q = db.query(CapturedMatch).filter(CapturedMatch.submitted_by == user_id)
+    if game_key is not None:
+        q = q.filter(CapturedMatch.game_key == game_key)
+    matches = q.all()
+    if matches:
+        for m in matches:
+            db.delete(m)
+        scope = f"{game_key} " if game_key else ""
+        add_audit(db, admin.id, "tracked_matches_purged", clip(f"user {user_id}: {len(matches)} {scope}matches"))
+        db.commit()
+    return {"deleted": len(matches)}
 
 
 # ── Game accounts (games that aren't on Steam) ───────────────────────────────

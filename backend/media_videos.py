@@ -26,7 +26,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from database import SessionLocal
 from models import AppSetting, MediaItem
-from uploads import UPLOAD_DIR, image_work
+from uploads import UPLOAD_DIR, ImageWorkBusy, image_work
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,10 @@ _MUXERS = {"mp4": "mp4", "mov": "mov", "webm": "webm", "avi": "avi"}
 DONE_KEY = "videos_metadata_stripped"
 # How much of ffmpeg's error output goes to the log.
 _STDERR_TAIL = 500
+# Video thumbnailing bounds: 4K (~8.3 MP) cap, single decoder thread, killed on timeout.
+MAX_THUMB_PIXELS = 8_300_000
+FFPROBE_TIMEOUT = 10
+THUMB_TIMEOUT = 30
 
 
 def strip_video_metadata(path: str, wait: Optional[float]) -> bool:
@@ -77,6 +81,85 @@ def strip_video_metadata(path: str, wait: Optional[float]) -> bool:
             return False
     os.replace(tmp, path)
     return True
+
+
+def _probe_video_dimensions(path: str) -> Optional[tuple[int, int]]:
+    """Read (width, height) of the primary video stream via ffprobe, or None."""
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", path,
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+    except (FileNotFoundError, OSError):
+        return None
+    try:
+        out, _ = proc.communicate(timeout=FFPROBE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        logger.warning("ffprobe timed out probing video thumbnail dimensions")
+        return None
+    if proc.returncode != 0 or not out:
+        return None
+    first = out.strip().splitlines()[0].strip()
+    parts = first.split("x")
+    if len(parts) != 2:
+        return None
+    try:
+        w, h = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def generate_video_thumbnail(
+    video_path: str, upload_dir: str, base_name: str, wait: Optional[float],
+) -> Optional[str]:
+    """Extract one scaled JPEG thumbnail under `uploads.image_work`, rejecting
+    oversized frames before launching ffmpeg and killing timed-out processes."""
+    dims = _probe_video_dimensions(video_path)
+    if dims is None:
+        return None
+    w, h = dims
+    if w * h > MAX_THUMB_PIXELS:
+        logger.warning("Refusing video thumbnail for oversized stream (%dx%d = %d px)", w, h, w * h)
+        return None
+
+    thumb_dir = os.path.join(upload_dir, "thumbnails")
+    os.makedirs(thumb_dir, exist_ok=True)
+    thumb_name = f"thumb_{base_name}.jpg"
+    thumb_path = os.path.join(thumb_dir, thumb_name)
+    cmd = [
+        "ffmpeg", "-nostdin", "-v", "error", "-y",
+        "-threads", "1", "-ss", "1", "-i", video_path,
+        "-frames:v", "1", "-vf", "scale=1200:-2", "-q:v", "4", thumb_path,
+    ]
+    try:
+        with image_work(wait):
+            try:
+                proc = subprocess.Popen(
+                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            except (FileNotFoundError, OSError):
+                return None
+            try:
+                proc.wait(timeout=THUMB_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                _remove_quietly(thumb_path)
+                logger.warning("ffmpeg timed out generating video thumbnail")
+                return None
+    except ImageWorkBusy:
+        logger.warning("Skipping video thumbnail: image worker slot busy")
+        return None
+    if proc.returncode == 0 and os.path.exists(thumb_path) and os.path.getsize(thumb_path) > 0:
+        return f"/uploads/thumbnails/{thumb_name}"
+    _remove_quietly(thumb_path)
+    return None
 
 
 # ── Catch-up for videos stored before 1.6.0 ───────────────────────────────────

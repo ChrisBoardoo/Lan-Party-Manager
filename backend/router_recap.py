@@ -19,14 +19,24 @@ from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
 
 import badges as badges_mod
 from auth import require_admin
 from database import get_db
 from event_utils import event_prorata_inputs
-from models import EventRSVP, LanEvent, MediaItem, RecapShare, Tournament, User
+from models import (
+    ChatMessage,
+    ChatMessageReaction,
+    EventMeal,
+    EventRSVP,
+    LanEvent,
+    MediaItem,
+    RecapShare,
+    Tournament,
+    User,
+)
 from prorata import calculate_prorata
 from router_media import best_media_query, hydrate_reactions
 from router_settings import (
@@ -40,7 +50,10 @@ from schemas import (
     MediaItemOut,
     RecapAttendance,
     RecapChampion,
+    RecapChatAwards,
+    RecapCulinary,
     RecapEvent,
+    RecapHighlightPerson,
     RecapMedia,
     RecapMoney,
     RecapOut,
@@ -242,6 +255,106 @@ def _merch_owners(db: Session, event: LanEvent) -> List[RecapPerson]:
     return [RecapPerson(user_id=u.id, username=u.username, avatar_url=u.avatar_url) for u in owners_among(db, attending)]
 
 
+def _chat_awards(db: Session, event_id: int) -> Optional[RecapChatAwards]:
+    """Craving Chat records for this LAN (member-only, never exposed on shared links)."""
+    if not is_feature_enabled(db, "craving_chat"):
+        return None
+    total = db.query(func.count(ChatMessage.id)).filter(ChatMessage.event_id == event_id).scalar() or 0
+    if total == 0:
+        return None
+
+    top_row = (
+        db.query(ChatMessage.user_id, func.count(ChatMessage.id).label("cnt"))
+        .filter(ChatMessage.event_id == event_id)
+        .group_by(ChatMessage.user_id)
+        .order_by(func.count(ChatMessage.id).desc())
+        .first()
+    )
+    top_chatter = None
+    if top_row:
+        u = db.query(User).filter(User.id == top_row[0]).first()
+        if u:
+            top_chatter = RecapHighlightPerson(
+                user_id=u.id, username=u.username, avatar_url=u.avatar_url, count=top_row[1]
+            )
+
+    best_react = (
+        db.query(ChatMessage, func.count(ChatMessageReaction.id).label("rc"))
+        .join(ChatMessageReaction, ChatMessageReaction.message_id == ChatMessage.id)
+        .options(selectinload(ChatMessage.user))
+        .filter(ChatMessage.event_id == event_id)
+        .group_by(ChatMessage.id)
+        .order_by(func.count(ChatMessageReaction.id).desc(), ChatMessage.id.desc())
+        .first()
+    )
+    mr_content = None
+    mr_author = None
+    mr_count = 0
+    if best_react:
+        msg, rc = best_react
+        text_body = (msg.content or "").strip()
+        mr_content = (text_body[:137] + "…") if len(text_body) > 140 else (text_body or None)
+        mr_author = msg.user.username if msg.user else None
+        mr_count = rc
+
+    return RecapChatAwards(
+        total_messages=total,
+        top_chatter=top_chatter,
+        most_reacted_content=mr_content,
+        most_reacted_author=mr_author,
+        most_reacted_count=mr_count,
+    )
+
+
+def _culinary(db: Session, event_id: int) -> Optional[RecapCulinary]:
+    """Meals & Chefs highlights for LAN Wrapped v2."""
+    if not is_feature_enabled(db, "meals"):
+        return None
+    meals = (
+        db.query(EventMeal)
+        .options(selectinload(EventMeal.chef), selectinload(EventMeal.likes))
+        .filter(EventMeal.event_id == event_id)
+        .all()
+    )
+    if not meals:
+        return None
+
+    chef_likes: dict[int, int] = {}
+    chef_objs: dict[int, User] = {}
+    total_likes = 0
+    top_dish = None
+    top_dish_likes = -1
+
+    for m in meals:
+        likes_n = len(m.likes or [])
+        total_likes += likes_n
+        if m.chef_user_id and m.chef:
+            chef_likes[m.chef_user_id] = chef_likes.get(m.chef_user_id, 0) + likes_n
+            chef_objs[m.chef_user_id] = m.chef
+        # Prefer a meal with a photo and highest likes
+        score = likes_n * 10 + (1 if m.photo_url else 0)
+        if score > top_dish_likes:
+            top_dish_likes = score
+            top_dish = m
+
+    top_chef = None
+    if chef_likes:
+        best_uid = max(chef_likes, key=lambda uid: chef_likes[uid])
+        if chef_likes[best_uid] > 0:
+            cu = chef_objs[best_uid]
+            top_chef = RecapHighlightPerson(
+                user_id=cu.id, username=cu.username, avatar_url=cu.avatar_url, count=chef_likes[best_uid]
+            )
+
+    return RecapCulinary(
+        meals_count=len(meals),
+        total_likes=total_likes,
+        top_chef=top_chef,
+        top_dish_title=top_dish.title if top_dish else None,
+        top_dish_photo_url=top_dish.photo_url if top_dish else None,
+    )
+
+
 def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shared: bool) -> RecapOut:
     include_financial = not shared
     return RecapOut(
@@ -270,6 +383,8 @@ def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shar
         ],
         trophies=_trophies(db, event),
         merch_owners=_merch_owners(db, event),
+        chat_awards=None if shared else _chat_awards(db, event.id),
+        culinary=_culinary(db, event.id),
         generated_at=datetime.utcnow(),
         shared=shared,
     )

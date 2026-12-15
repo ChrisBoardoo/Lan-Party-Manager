@@ -48,6 +48,14 @@ interface AppConfigContextType {
   /** At least one tracked game (backend tracked_games.py) is switched on —
    *  Games > Game tracking. False while the server's registry is empty. */
   trackingEnabled: boolean
+  /** Tournament XP predictions (requires xp_enabled). */
+  predictionsEnabled: boolean
+  /** Event Meals, Chefs & Culinary Memory on the LAN page. */
+  mealsEnabled: boolean
+  /** Interactive 3D Floorplan & Seat Booking on the LAN page. */
+  floorplanEnabled: boolean
+  /** Kiosk Soundboard (requires kiosk_enabled). */
+  soundboardEnabled: boolean
   /** False until the first /public-config response lands. Route guards for opt-in
    *  features must wait for this: their flags start false, so deciding before the
    *  config arrives bounces a legitimate deep link straight back to the hub. */
@@ -89,6 +97,10 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   const [merchHasItems, setMerchHasItems] = useState(false)
   const [duelsEnabled, setDuelsEnabled] = useState(false)
   const [trackingEnabled, setTrackingEnabled] = useState(false)
+  const [predictionsEnabled, setPredictionsEnabled] = useState(false)
+  const [mealsEnabled, setMealsEnabled] = useState(false)
+  const [floorplanEnabled, setFloorplanEnabled] = useState(false)
+  const [soundboardEnabled, setSoundboardEnabled] = useState(false)
   const [configLoaded, setConfigLoaded] = useState(false)
 
   const refreshConfig = useCallback(async () => {
@@ -123,6 +135,10 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setMerchHasItems(!!data.merch_has_items)
       setDuelsEnabled(!!data.duels_enabled)
       setTrackingEnabled(!!data.tracking_enabled)
+      setPredictionsEnabled(!!data.predictions_enabled)
+      setMealsEnabled(!!data.meals_enabled)
+      setFloorplanEnabled(!!data.floorplan_enabled)
+      setSoundboardEnabled(!!data.soundboard_enabled)
     } catch {
       setCurrency(DEFAULT_CURRENCY)
       setTreasuryEnabled(true)
@@ -152,6 +168,10 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setMerchHasItems(false)
       setDuelsEnabled(false)
       setTrackingEnabled(false)
+      setPredictionsEnabled(false)
+      setMealsEnabled(false)
+      setFloorplanEnabled(false)
+      setSoundboardEnabled(false)
     } finally {
       // Set even on failure: a guard that waits forever is worse than one that
       // falls back to defaults and lets the user move.
@@ -166,7 +186,7 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   }, [user, refreshConfig])
 
   return (
-    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, avatarFramesEnabled, pushEnabled, serversEnabled, merchEnabled, merchHasItems, duelsEnabled, trackingEnabled, configLoaded, refreshConfig }}>
+    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, avatarFramesEnabled, pushEnabled, serversEnabled, merchEnabled, merchHasItems, duelsEnabled, trackingEnabled, predictionsEnabled, mealsEnabled, floorplanEnabled, soundboardEnabled, configLoaded, refreshConfig }}>
       {children}
     </AppConfigContext.Provider>
   )

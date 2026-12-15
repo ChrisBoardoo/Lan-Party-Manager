@@ -148,7 +148,7 @@ REGISTRY: dict[str, TrackedGame] = {}
 
 
 # Fixed segments of router_tracking's routes: a game can't be called that.
-RESERVED_KEYS = {"games", "accounts", "matches", "wargaming"}
+RESERVED_KEYS = {"games", "accounts", "matches", "members", "wargaming"}
 
 
 def register(game: TrackedGame) -> TrackedGame:

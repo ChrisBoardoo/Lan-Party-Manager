@@ -3,9 +3,10 @@ import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import QRCode from 'react-qr-code'
 import { kioskApi } from '../lib/api'
-import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem } from '../types'
+import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem, KioskSoundEvent } from '../types'
 import { connectString } from '../lib/servers'
 import { playAnnouncementChime, playChampionFanfare } from '../lib/kioskSound'
+import { SOUNDBOARD_CUES, playSoundboardJingle, unlockSoundboardAudio } from '../lib/soundboardSynth'
 import Confetti from '../components/kiosk/Confetti'
 import LoveWall, { type ReactionBurst } from '../components/kiosk/LoveWall'
 import LiveDrop from '../components/kiosk/LiveDrop'
@@ -65,6 +66,11 @@ export default function Kiosk() {
   // first load, only things that appear while the kiosk is running.
   const seenAnnouncementsRef = useRef<Set<number> | null>(null)
   const lastChampionIdRef = useRef<number | null | undefined>(undefined)
+  const lastSoundIdRef = useRef<string | null | undefined>(undefined)
+  const [soundFlash, setSoundFlash] = useState<{ ev: KioskSoundEvent; until: number } | null>(null)
+  const [audioEnabled, setAudioEnabled] = useState(false)
+  const audioEnabledRef = useRef(false)
+  audioEnabledRef.current = audioEnabled
   // Trophy editions already on screen. Anything new is queued for a ceremony —
   // an admin revealing several in a row gets them one after the other.
   const seenTrophiesRef = useRef<Set<number> | null>(null)
@@ -183,6 +189,18 @@ export default function Kiosk() {
           lastChampionIdRef.current = champId
         }
 
+        // Soundboard → play jingle + show flash when a new trigger lands.
+        const sbEv = data.soundboard_event ?? null
+        if (lastSoundIdRef.current === undefined) {
+          lastSoundIdRef.current = sbEv?.id ?? null
+        } else if (sbEv && sbEv.id !== lastSoundIdRef.current) {
+          lastSoundIdRef.current = sbEv.id
+          setSoundFlash({ ev: sbEv, until: Date.now() + 5000 })
+          if (audioEnabledRef.current) {
+            playSoundboardJingle(sbEv.sound_id)
+          }
+        }
+
         setSummary(data)
       } catch (e: any) {
         if (cancelled) return
@@ -250,6 +268,7 @@ export default function Kiosk() {
   // Expire the celebration / flash timers via the 1s clock re-render.
   const celebrating = celebrateUntil > Date.now() && !!summary?.champion
   const flashing = flash && flash.until > Date.now() ? flash : null
+  const activeSoundFlash = soundFlash && soundFlash.until > Date.now() ? soundFlash.ev : null
 
   // #LoveWall drop, on the 1s clock: the next queued post takes the screen once
   // nothing louder (announcement, trophy ceremony, champion) is on and the
@@ -302,7 +321,15 @@ export default function Kiosk() {
   return (
     <KioskShell>
       {/* Ambient header — always visible so the room always has context. */}
-      <KioskHeader summary={summary} live={summary.arrivals.online} />
+      <KioskHeader
+        summary={summary}
+        live={summary.arrivals.online}
+        audioEnabled={audioEnabled}
+        onToggleAudio={() => {
+          if (!audioEnabled) unlockSoundboardAudio()
+          setAudioEnabled((v) => !v)
+        }}
+      />
 
       <div key={activeScene + (celebrating ? '-celebrate' : '')} className="kiosk-scene flex-1 flex items-center justify-center px-[6vw] py-[3vh] relative">
         {activeScene === 'hero' && <HeroScene summary={summary} countdownMs={liveCountdown(polledAtRef, countdownAtPollRef)} />}
@@ -343,6 +370,19 @@ export default function Kiosk() {
       )}
       {ceremony && <TrophyCeremony key={ceremony.trophy.edition_id} trophy={ceremony.trophy} />}
       {flashing && <AnnouncementFlash message={flashing.message} level={flashing.level} />}
+      {activeSoundFlash && (
+        <div className="fixed bottom-[4vh] left-1/2 -translate-x-1/2 z-50 px-[2.4vw] py-[1.4vh] bg-background/95 border-2 border-accent shadow-[0_0_24px_rgba(255,61,0,0.45)] flex items-center gap-[1.2vw]">
+          <span className="text-[2.2vw] leading-none">
+            {SOUNDBOARD_CUES.find((c) => c.id === activeSoundFlash.sound_id)?.emoji ?? '🔊'}
+          </span>
+          <div className="font-mono-kiosk">
+            <span className="text-[1.1vw] text-accent">{activeSoundFlash.triggered_by}</span>
+            <span className="text-[1.4vw] text-foreground font-black ml-3">
+              {t(`soundboard.cue.${activeSoundFlash.sound_id}`)}
+            </span>
+          </div>
+        </div>
+      )}
     </KioskShell>
   )
 }
@@ -362,7 +402,17 @@ function KioskShell({ children }: { children: React.ReactNode }) {
   )
 }
 
-function KioskHeader({ summary, live }: { summary: KioskSummary; live: number }) {
+function KioskHeader({
+  summary,
+  live,
+  audioEnabled,
+  onToggleAudio,
+}: {
+  summary: KioskSummary
+  live: number
+  audioEnabled: boolean
+  onToggleAudio: () => void
+}) {
   const { t } = useTranslation()
   return (
     <div className="flex items-center justify-between px-[4vw] pt-[3vh] shrink-0">
@@ -370,6 +420,17 @@ function KioskHeader({ summary, live }: { summary: KioskSummary; live: number })
         {summary.event ? summary.event.title : t('kiosk.title')}
       </div>
       <div className="flex items-center gap-[2vw] font-mono-kiosk text-[1.2vw]">
+        <button
+          type="button"
+          onClick={onToggleAudio}
+          className={`px-3 py-1 border text-[0.95vw] transition-colors ${
+            audioEnabled
+              ? 'border-accent/60 bg-accent/15 text-accent'
+              : 'border-border bg-card/70 text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          {audioEnabled ? `🔊 ${t('soundboard.kioskAudioOn')}` : `🔇 ${t('soundboard.kioskAudioOff')}`}
+        </button>
         <span className="flex items-center gap-2">
           <span className="w-[0.9vw] h-[0.9vw] bg-green-400 rounded-full kiosk-pulse" />
           {t('kiosk.online', { count: live })}
@@ -466,20 +527,66 @@ function MatchesScene({ matches }: { matches: KioskMatch[] }) {
           {feature.tournament} · {t(`roundLabels.${feature.round}`, feature.round)}
         </span>
       </div>
-      <div className="flex items-center gap-[4vw] mb-[5vh]">
-        <TeamChip {...feature.team_a} />
+      <div className="flex items-center gap-[4vw] mb-[3vh]">
+        <div className="flex-1 space-y-[1vh]">
+          <TeamChip {...feature.team_a} />
+          {feature.seats_a && feature.seats_a.length > 0 && (
+            <p className="font-mono-kiosk text-[1.1vw] text-muted-foreground">
+              {t('floorplan.kioskSeats', { seats: feature.seats_a.map((n) => `#${n}`).join(', ') })}
+            </p>
+          )}
+        </div>
         <span className="text-[3vw] font-black text-muted-foreground">{t('kiosk.vs')}</span>
-        <TeamChip {...feature.team_b} />
+        <div className="flex-1 space-y-[1vh]">
+          <TeamChip {...feature.team_b} />
+          {feature.seats_b && feature.seats_b.length > 0 && (
+            <p className="font-mono-kiosk text-[1.1vw] text-muted-foreground">
+              {t('floorplan.kioskSeats', { seats: feature.seats_b.map((n) => `#${n}`).join(', ') })}
+            </p>
+          )}
+        </div>
       </div>
+      {feature.predictions && (
+        <div className="mb-[4vh] space-y-[1vh]">
+          <div className="flex items-center justify-between font-mono-kiosk text-[1.2vw]">
+            <span className="text-foreground tabular-nums">
+              {feature.team_a.name || t('kiosk.tbd')} {feature.predictions.team_a_pct}%
+            </span>
+            <span className="text-accent tabular-nums">
+              {t('predictions.kioskOdds', { xp: feature.predictions.total_xp, count: feature.predictions.count })}
+            </span>
+            <span className="text-foreground tabular-nums">
+              {feature.predictions.team_b_pct}% {feature.team_b.name || t('kiosk.tbd')}
+            </span>
+          </div>
+          <div className="h-[1vh] w-full bg-muted flex overflow-hidden border border-border">
+            <div
+              className="h-full bg-accent transition-[width] duration-500"
+              style={{ width: `${feature.predictions.team_a_pct}%` }}
+            />
+            <div
+              className="h-full bg-sky-500/80 transition-[width] duration-500"
+              style={{ width: `${feature.predictions.team_b_pct}%` }}
+            />
+          </div>
+        </div>
+      )}
       {rest.length > 0 && (
         <div className="border-t border-border pt-[2vh] space-y-[1.4vh]">
           {rest.map((m, i) => (
-            <div key={i} className="flex items-center justify-between text-[1.4vw]">
+            <div key={i} className="flex items-center justify-between gap-4 text-[1.4vw]">
               <span className="font-mono-kiosk text-muted-foreground">
                 {m.tournament} · {t(`roundLabels.${m.round}`, m.round)}
               </span>
-              <span className="font-black">
-                {m.team_a.name || t('kiosk.tbd')} <span className="text-muted-foreground mx-3">{t('kiosk.vs')}</span> {m.team_b.name || t('kiosk.tbd')}
+              <span className="font-black flex items-center gap-4">
+                <span>
+                  {m.team_a.name || t('kiosk.tbd')} <span className="text-muted-foreground mx-3">{t('kiosk.vs')}</span> {m.team_b.name || t('kiosk.tbd')}
+                </span>
+                {m.predictions && (
+                  <span className="font-mono-kiosk text-[1vw] text-accent border border-accent/40 px-2 py-0.5 tabular-nums">
+                    {m.predictions.team_a_pct}/{m.predictions.team_b_pct} · {m.predictions.total_xp} XP
+                  </span>
+                )}
               </span>
             </div>
           ))}

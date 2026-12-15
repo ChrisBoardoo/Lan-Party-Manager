@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from event_utils import local_day_start_utc, local_today
 from models import (
-    ChatMessage, EventRSVP, EventTrophy, EventTrophyWinner, LanEvent, MediaItem, Tournament, User,
+    ChatMessage, EventMeal, EventMealLike, EventRSVP, EventTrophy, EventTrophyWinner, LanEvent, MediaItem, Tournament, User,
 )
 from router_settings import is_feature_enabled
 from tournament_stats import decided_at, decided_matches, match_result, stats_load_options, winning_user_ids
@@ -83,6 +83,11 @@ CHAT_MIN_CHARS = 3
 # Having a profile picture at all. "Once a year" would need the avatar's upload
 # date, which isn't stored; that's a migration left for after the LAN.
 AVATAR_XP = 10
+# Chef gratitude bonus (1.7.0, router_meals.py): +5 XP per "Thanks chef!" like
+# received on a meal you cooked, capped per meal and per LAN to prevent farming.
+CHEF_THANKS_XP = 5
+CHEF_THANKS_PER_MEAL_CAP = 6
+CHEF_THANKS_PER_EVENT_CAP = 18
 
 # Total XP at which each level starts: level 1 at 0, level 10 at 3000, then one
 # level every LEVEL_STEP_AFTER. Early levels come fast (the first evening), later
@@ -105,6 +110,7 @@ SOURCE_ORDER = (
     "duel_win",
     "trade",
     "trophy",
+    "chef_thanks",
     "photo",
     "chat",
     "avatar",
@@ -349,6 +355,48 @@ def _build_ledger(db: Session) -> _Ledger:
 
     for (uid,) in db.query(User.id).filter(User.avatar_url.isnot(None), User.avatar_url != "").all():
         ledger.add(uid, "avatar", AVATAR_XP)
+
+    if is_feature_enabled(db, "meals"):
+        meal_windows = lan_windows(db, PHOTO_DAYS_AFTER_END)
+        in_rsvps = {
+            (eid, uid)
+            for eid, uid in db.query(EventRSVP.event_id, EventRSVP.user_id)
+            .filter(EventRSVP.status == "in")
+            .all()
+        }
+        meal_rows = (
+            db.query(
+                EventMeal.chef_user_id,
+                EventMeal.event_id,
+                EventMeal.id,
+                EventMeal.meal_date,
+                LanEvent.start_date,
+                LanEvent.end_date,
+                EventMealLike.user_id,
+                EventMealLike.created_at,
+            )
+            .join(LanEvent, LanEvent.id == EventMeal.event_id)
+            .join(EventMealLike, EventMealLike.meal_id == EventMeal.id)
+            .filter(EventMeal.chef_user_id.isnot(None), EventMealLike.user_id != EventMeal.chef_user_id)
+            .all()
+        )
+        per_meal: Counter = Counter()
+        for chef_id, event_id, meal_id, meal_date, start_d, end_d, liker_id, like_at in meal_rows:
+            if not (start_d <= meal_date <= end_d):
+                continue
+            if (event_id, liker_id) not in in_rsvps or (event_id, chef_id) not in in_rsvps:
+                continue
+            window = meal_windows.get(event_id)
+            if not (window and like_at and window[0] <= like_at < window[1]):
+                continue
+            per_meal[(chef_id, event_id, meal_id)] += 1
+        by_chef_event: Counter = Counter()
+        for (chef_id, event_id, _meal_id), n_likes in per_meal.items():
+            by_chef_event[(chef_id, event_id)] += min(n_likes, CHEF_THANKS_PER_MEAL_CAP)
+        for (chef_id, _event_id), n_capped in by_chef_event.items():
+            counted = min(n_capped, CHEF_THANKS_PER_EVENT_CAP)
+            if counted > 0:
+                ledger.add(chef_id, "chef_thanks", counted * CHEF_THANKS_XP, counted)
 
     return ledger
 

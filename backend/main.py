@@ -53,6 +53,10 @@ from router_trophies import router as trophies_router
 from router_lol import router as lol_router
 from router_gametime import router as gametime_router
 from router_xp import router as xp_router
+from router_predictions import router as predictions_router
+from router_meals import router as meals_router
+from router_floorplan import router as floorplan_router
+from router_soundboard import router as soundboard_router
 from router_cards import router as cards_router
 from router_quests import router as quests_router
 from router_tracking import router as tracking_router
@@ -169,7 +173,7 @@ async def lifespan(app: FastAPI):
     scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="LAN Party Manager API", version="1.6.1", lifespan=lifespan)
+app = FastAPI(title="LAN Party Manager API", version="1.7.0", lifespan=lifespan)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -212,6 +216,10 @@ app.include_router(trophies_router,    prefix="/api/trophies",    tags=["Trophie
 app.include_router(lol_router,         prefix="/api/lol",         tags=["LoL"])
 app.include_router(gametime_router,    prefix="/api/gametime",    tags=["Game time"])
 app.include_router(xp_router,          prefix="/api/xp",          tags=["XP"])
+app.include_router(predictions_router, prefix="/api/predictions", tags=["Predictions"])
+app.include_router(meals_router,       prefix="/api/meals",       tags=["Meals"])
+app.include_router(floorplan_router,   prefix="/api/floorplan",   tags=["Floorplan"])
+app.include_router(soundboard_router,  prefix="/api/soundboard",  tags=["Soundboard"])
 app.include_router(cards_router,       prefix="/api/cards",       tags=["Cards"])
 app.include_router(quests_router,      prefix="/api/quests",      tags=["Quests"])
 app.include_router(tracking_router,    prefix="/api/tracking",    tags=["Tracking"])

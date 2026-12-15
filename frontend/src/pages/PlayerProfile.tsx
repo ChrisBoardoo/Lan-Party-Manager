@@ -164,6 +164,19 @@ export default function PlayerProfile() {
     }
   }
 
+  const handleArchitectToggle = async () => {
+    if (!player) return
+    setUpdating(true)
+    try {
+      await usersApi.update(id, { is_architect: !player.is_architect })
+      await load()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setUpdating(false)
+    }
+  }
+
   const handleActiveToggle = async () => {
     if (!player) return
     if (player.is_active && !(await confirm({ message: t('players.deactivateConfirm', { username: player.username }), destructive: true }))) return
@@ -321,6 +334,7 @@ export default function PlayerProfile() {
             </Badge>
             {player.is_meal_prep_volunteer && <Badge variant="muted">🍕 {t('dashboard.chef')}</Badge>}
             {player.is_tournament_organizer && <Badge variant="muted">🏆 {t('dashboard.organizer')}</Badge>}
+            {player.is_architect && <Badge variant="muted">📐 {t('dashboard.architect')}</Badge>}
             {player.clothing_size && <Badge variant="muted">{player.clothing_size}</Badge>}
             {!player.is_active && <Badge variant="danger">{t('dashboard.inactiveBadge')}</Badge>}
           </div>
@@ -477,6 +491,20 @@ export default function PlayerProfile() {
                 }`}
               >
                 {player.is_tournament_organizer ? t('players.revokeOrganizer') : t('players.grantOrganizer')}
+              </button>
+            </div>
+            <div>
+              <label className="font-mono-label text-muted-foreground block mb-1.5">{t('players.architectLabel')}</label>
+              <button
+                onClick={handleArchitectToggle}
+                disabled={updating}
+                className={`h-10 px-4 font-mono-label text-xs border transition-colors disabled:opacity-50 ${
+                  player.is_architect
+                    ? 'border-accent text-accent bg-accent/10'
+                    : 'border-border text-muted-foreground hover:border-foreground hover:text-foreground'
+                }`}
+              >
+                {player.is_architect ? t('players.revokeArchitect') : t('players.grantArchitect')}
               </button>
             </div>
             <div>

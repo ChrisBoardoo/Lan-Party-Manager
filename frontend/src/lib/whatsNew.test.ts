@@ -17,6 +17,11 @@ const allOff = {
   cravingChatEnabled: false,
   avatarFramesEnabled: false,
   gamesEnabled: false,
+  floorplanEnabled: false,
+  predictionsEnabled: false,
+  mealsEnabled: false,
+  soundboardEnabled: false,
+  recapEnabled: false,
 } as unknown as Config
 const keys = (items: { key: string }[]) => items.map((i) => i.key)
 
@@ -125,8 +130,30 @@ describe("what's new", () => {
   })
 
   it('every item has both languages', () => {
-    for (const item of whatsNewItems({ ...allOff, trackingEnabled: true, planningEnabled: true, cardsEnabled: true, trophiesEnabled: true, pushEnabled: true, serversEnabled: true, merchEnabled: true, merchHasItems: true, duelsEnabled: true, cravingChatEnabled: true, avatarFramesEnabled: true, gamesEnabled: true } as Config, '1.6.0')) {
-      expect(item.fr.title && item.fr.text && item.en.title && item.en.text, item.key).toBeTruthy()
+    const allOn = {
+      ...allOff,
+      trackingEnabled: true,
+      planningEnabled: true,
+      cardsEnabled: true,
+      trophiesEnabled: true,
+      pushEnabled: true,
+      serversEnabled: true,
+      merchEnabled: true,
+      merchHasItems: true,
+      duelsEnabled: true,
+      cravingChatEnabled: true,
+      avatarFramesEnabled: true,
+      gamesEnabled: true,
+      floorplanEnabled: true,
+      predictionsEnabled: true,
+      mealsEnabled: true,
+      soundboardEnabled: true,
+      recapEnabled: true,
+    } as Config
+    for (const version of ['1.6.0', '1.7.0']) {
+      for (const item of whatsNewItems(allOn, version)) {
+        expect(item.fr.title && item.fr.text && item.en.title && item.en.text, `${version}:${item.key}`).toBeTruthy()
+      }
     }
   })
 })

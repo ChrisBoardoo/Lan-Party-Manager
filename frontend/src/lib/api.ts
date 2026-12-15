@@ -25,6 +25,8 @@ import type {
   MerchItem, MerchItemInput,
   Duel, DuelAction, DuelLeaderboardEntry, DuelMember, DuelRecord, DuelsOverview,
   BotEnd, BotFinishResult, BotLeaderboardEntry, BotMe, BotRating, BotStartResult,
+  MatchPredictionSummary, TournamentPredictionsOut, EventMeal, MealSlot,
+  EventFloorplanData, FloorplanTable, FloorplanMarker, SoundboardStatus,
 } from '../types'
 
 const client = axios.create({ baseURL: '/api' })
@@ -146,6 +148,7 @@ export const usersApi = {
       phone: string
       is_meal_prep_volunteer: boolean
       is_tournament_organizer: boolean
+      is_architect: boolean
       riot_id: string | null  // null clears it; 422 malformed, 409 taken
     }>
   ) => client.put<User>(`/users/${id}`, data).then((r) => r.data),
@@ -642,6 +645,10 @@ export const settingsApi = {
         merch_has_items: boolean
         duels_enabled: boolean
         tracking_enabled: boolean
+        predictions_enabled?: boolean
+        meals_enabled?: boolean
+        floorplan_enabled?: boolean
+        soundboard_enabled?: boolean
       }>('/settings/public-config')
       .then((r) => r.data),
 
@@ -1362,4 +1369,82 @@ export const botApi = {
   /** Every move from the start (UCI); the server replays them. */
   finish: (id: number, moves: string[], end: BotEnd) =>
     client.post<BotFinishResult>(`/duels/bot/${id}/finish`, { moves, end }).then((r) => r.data),
+}
+
+// ── Tournament XP Predictions (1.7.0) ─────────────────────────────────────────
+
+export const predictionsApi = {
+  forTournament: (tournamentId: number) =>
+    client.get<TournamentPredictionsOut>(`/predictions/tournament/${tournamentId}`).then((r) => r.data),
+  place: (matchId: number, data: { predicted_team_id: number; wager_xp: number }) =>
+    client
+      .post<{ prediction: MatchPredictionSummary; xp_balance: number }>(`/predictions/match/${matchId}`, data)
+      .then((r) => r.data),
+  cancel: (matchId: number) =>
+    client
+      .delete<{ prediction: MatchPredictionSummary; xp_balance: number }>(`/predictions/match/${matchId}`)
+      .then((r) => r.data),
+}
+
+// ── Event Meals, Chefs & Culinary Memory (1.7.0) ──────────────────────────────
+
+export const mealsApi = {
+  forEvent: (eventId: number) =>
+    client.get<EventMeal[]>(`/meals/event/${eventId}`).then((r) => r.data),
+  create: (
+    eventId: number,
+    data: { meal_date: string; slot: MealSlot; title: string; description?: string | null; chef_user_id?: number | null },
+  ) => client.post<EventMeal>(`/meals/event/${eventId}`, data).then((r) => r.data),
+  update: (
+    mealId: number,
+    data: { meal_date?: string; slot?: MealSlot; title?: string; description?: string | null; chef_user_id?: number | null },
+  ) => client.put<EventMeal>(`/meals/${mealId}`, data).then((r) => r.data),
+  delete: (mealId: number) => client.delete(`/meals/${mealId}`).then((r) => r.data),
+  uploadPhoto: (mealId: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return client
+      .post<EventMeal>(`/meals/${mealId}/photo`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then((r) => r.data)
+  },
+  deletePhoto: (mealId: number) => client.delete<EventMeal>(`/meals/${mealId}/photo`).then((r) => r.data),
+  toggleLike: (mealId: number) => client.post<EventMeal>(`/meals/${mealId}/like`).then((r) => r.data),
+  pushToGroceries: (mealId: number, items: { name: string; quantity?: string | null }[]) =>
+    client.post<{ created: number }>(`/meals/${mealId}/to-groceries`, { items }).then((r) => r.data),
+}
+
+// ── Interactive 3D Floorplan & Seat Booking (1.7.0 Lot 3) ─────────────────────
+
+export const floorplanApi = {
+  forEvent: (eventId: number) =>
+    client.get<EventFloorplanData>(`/floorplan/event/${eventId}`).then((r) => r.data),
+  save: (
+    eventId: number,
+    data: {
+      room_width_m: number
+      room_depth_m: number
+      room_height_m: number
+      seat_width_m: number
+      tables: FloorplanTable[]
+      markers: FloorplanMarker[]
+    },
+  ) => client.put<EventFloorplanData>(`/floorplan/event/${eventId}`, data).then((r) => r.data),
+  copyFrom: (eventId: number, sourceEventId: number) =>
+    client.post<EventFloorplanData>(`/floorplan/event/${eventId}/copy-from/${sourceEventId}`).then((r) => r.data),
+  bookSeat: (eventId: number, seatKey: string) =>
+    client.post<EventFloorplanData>(`/floorplan/event/${eventId}/seats/${encodeURIComponent(seatKey)}`).then((r) => r.data),
+  releaseMySeat: (eventId: number) =>
+    client.delete<EventFloorplanData>(`/floorplan/event/${eventId}/seats/me`).then((r) => r.data),
+  assignSeat: (eventId: number, seatKey: string, userId: number | null) =>
+    client
+      .put<EventFloorplanData>(`/floorplan/event/${eventId}/seats/${encodeURIComponent(seatKey)}/assign`, { user_id: userId })
+      .then((r) => r.data),
+}
+
+// ── Kiosk Soundboard (1.7.0 Lot 4.1) ──────────────────────────────────────────
+
+export const soundboardApi = {
+  status: () => client.get<SoundboardStatus>('/soundboard/status').then((r) => r.data),
+  play: (soundId: string) =>
+    client.post<SoundboardStatus>(`/soundboard/play/${encodeURIComponent(soundId)}`).then((r) => r.data),
 }

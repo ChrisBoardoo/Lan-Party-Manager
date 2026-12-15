@@ -1,10 +1,10 @@
 import { useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Bell, CalendarClock, Cpu, Dices, Gamepad2, Layers, Medal, MessageCircle, Server, Shirt, Sparkles, Swords, Trophy, X,
+  Bell, Box, CalendarClock, Coins, Cpu, Dices, Gamepad2, Layers, Medal, MessageCircle, Server, Shirt, Sparkles, Swords, Trophy, Utensils, Volume2, X,
   type LucideIcon,
 } from 'lucide-react'
-import { milestoneTitle } from '../lib/milestone'
+import { APP_VERSION, milestoneTitle } from '../lib/milestone'
 import type { WhatsNewItem } from '../lib/whatsNew'
 import Button from './ui/Button'
 
@@ -21,6 +21,11 @@ const ICONS: Record<string, LucideIcon> = {
   chat: MessageCircle,
   draw: Dices,
   chessBot: Cpu,
+  floorplan: Box,
+  predictions: Coins,
+  meals: Utensils,
+  soundboard: Volume2,
+  wrapped: Sparkles,
 }
 
 // "What's new" in this milestone version (lib/whatsNew.ts): what a device
@@ -54,7 +59,7 @@ export default function WhatsNewModal({ items, onClose }: { items: WhatsNewItem[
               <Sparkles size={12} aria-hidden="true" /> {t('whatsNew.title')}
             </p>
             <h2 id={titleId} className="text-2xl font-black tracking-tight text-foreground mt-2 break-words">
-              {milestoneTitle()}
+              {milestoneTitle() ?? `v${APP_VERSION}`}
             </h2>
           </div>
           <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground p-1" aria-label={t('common.close')}>

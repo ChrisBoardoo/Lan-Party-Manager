@@ -8,7 +8,7 @@ import secrets
 from database import get_db
 from pydantic import ValidationError
 
-from models import Game, GameAccount, MerchOwned, User
+from models import EventFloorplanSeat, Game, GameAccount, MerchOwned, User
 from schemas import (
     BadgeOut, DeletedUserOut, HubLayout, HubLayoutOut, UserGameStatsLine, UserOut, UserPublic, UserUpdate,
     UserPasswordChange, RESERVED_USERNAME_PREFIX,
@@ -200,6 +200,7 @@ def update_user(
 
     fields = data.model_dump(exclude_unset=True)
     was_organizer = bool(user.is_tournament_organizer)
+    was_architect = bool(user.is_architect)
 
     # The organizer role is granted by an admin (D-2 of the 2026-10-20 review):
     # a member who could tick it himself ran a fake tournament during a LAN and
@@ -209,6 +210,13 @@ def update_user(
         if bool(fields["is_tournament_organizer"]) != bool(user.is_tournament_organizer):
             raise HTTPException(403, "Only an admin can grant the tournament organizer role")
         fields.pop("is_tournament_organizer")
+
+    # Venue architect flag: likewise admin-only so a member can't self-grant
+    # floorplan editing or seat reassignment rights.
+    if "is_architect" in fields and current_user.role != "admin":
+        if bool(fields["is_architect"]) != bool(user.is_architect):
+            raise HTTPException(403, "Only an admin can grant the architect role")
+        fields.pop("is_architect")
 
     # Username is unique and used as the login identifier — validate before applying.
     if "username" in fields:
@@ -257,6 +265,11 @@ def update_user(
         add_audit(
             db, current_user.id, "tournament_organizer_changed",
             f"User: {user.username} — {'granted' if user.is_tournament_organizer else 'removed'}",
+        )
+    if "is_architect" in fields and bool(user.is_architect) != was_architect:
+        add_audit(
+            db, current_user.id, "architect_changed",
+            f"User: {user.username} — {'granted' if user.is_architect else 'removed'}",
         )
 
     # Merch size is opt-out — once a crew turns it off, nobody can supply a
@@ -365,6 +378,8 @@ def deactivate_user(
     revoke_sessions(user)
     # Nor their devices' notifications: they subscribe again after signing in.
     push.remove_devices(db, user.id)
+    # Free their physical seat bookings so another member can sit there.
+    db.query(EventFloorplanSeat).filter(EventFloorplanSeat.user_id == user.id).delete(synchronize_session=False)
     add_audit(db, current_user.id, "user_deactivated", f"User: {user.username}")
     db.commit()
     db.refresh(user)
@@ -452,6 +467,7 @@ def delete_user(
     # What they wore goes (cosmetics.py); the purchases stay with the account.
     user.avatar_frame = None
     user.name_effect = None
+    user.is_architect = False
     user.is_active = False
     user.deleted_at = datetime.utcnow()
     revoke_sessions(user)
@@ -470,6 +486,8 @@ def delete_user(
     db.query(GameAccount).filter(GameAccount.user_id == user.id).delete(synchronize_session=False)
     # Their "I own one" go too: the merch showcase lists who wears an item.
     db.query(MerchOwned).filter(MerchOwned.user_id == user.id).delete(synchronize_session=False)
+    # Free any physical LAN seat reservations.
+    db.query(EventFloorplanSeat).filter(EventFloorplanSeat.user_id == user.id).delete(synchronize_session=False)
 
     add_audit(db, current_user.id, "user_deleted", f"User: {original_username}")
     db.commit()

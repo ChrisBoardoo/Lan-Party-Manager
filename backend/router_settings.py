@@ -76,6 +76,15 @@ ALLOWED_KEYS = {
     "merch_kiosk_enabled",
     # Duels, chess between two members (duels.py): off by default.
     "duels_enabled",
+    # Tournament XP predictions (predictions.py): off by default, requires XP.
+    "predictions_enabled",
+    # Event meals, chefs & culinary memory (router_meals.py): off by default.
+    "meals_enabled",
+    # Interactive 3D floorplan & seat booking (router_floorplan.py): off by default.
+    "floorplan_enabled",
+    # Kiosk Soundboard (router_soundboard.py): off by default, requires kiosk_enabled.
+    "soundboard_enabled",
+    "soundboard_cooldown_s",
     # The day cards started counting (ISO date): boosters are earned from it,
     # nothing before (no backfill). Set when cards are first switched on; an
     # admin may move it back to pay out a past LAN.
@@ -218,6 +227,14 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
         return get_setting(db, "merch_enabled") == "true"
     if feature == "duels":
         return get_setting(db, "duels_enabled") == "true" and get_setting(db, "minigames_enabled") == "true"
+    if feature == "predictions":
+        return get_setting(db, "predictions_enabled") == "true" and get_setting(db, "xp_enabled") == "true"
+    if feature == "meals":
+        return get_setting(db, "meals_enabled") == "true"
+    if feature == "floorplan":
+        return get_setting(db, "floorplan_enabled") == "true"
+    if feature == "soundboard":
+        return get_setting(db, "soundboard_enabled") == "true" and get_setting(db, "kiosk_enabled") == "true"
     if feature.startswith("tracking_"):
         # A tracked game (tracked_games.py): opt-in, default OFF, one flag per game.
         return get_setting(db, f"{feature}_enabled") == "true"
@@ -372,6 +389,10 @@ def get_public_config(db: Session = Depends(get_db), _: User = Depends(get_curre
         # The footer's "Merch" link shows only when there's something to see.
         "merch_has_items": db.query(MerchItem.id).first() is not None,
         "duels_enabled": is_feature_enabled(db, "duels"),
+        "predictions_enabled": is_feature_enabled(db, "predictions"),
+        "meals_enabled": is_feature_enabled(db, "meals"),
+        "floorplan_enabled": is_feature_enabled(db, "floorplan"),
+        "soundboard_enabled": is_feature_enabled(db, "soundboard"),
         "tracking_enabled": any_tracking_enabled(db),
     }
 

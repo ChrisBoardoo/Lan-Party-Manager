@@ -686,7 +686,14 @@ def xp_balance(db: Session, user: User, ledger=None) -> Optional[int]:
     for the level (CrossWax, 2026-11-25)."""
     if not is_feature_enabled(db, "xp"):
         return None
-    return user_xp(db, user.id, ledger).total + recycled_xp(db, user.id) - xp_spent(db, user.id)
+    import predictions
+
+    return (
+        user_xp(db, user.id, ledger).total
+        + recycled_xp(db, user.id)
+        + predictions.user_prediction_net_xp(db, user.id)
+        - xp_spent(db, user.id)
+    )
 
 
 # ── Recycling ─────────────────────────────────────────────────────────────────

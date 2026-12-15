@@ -9,7 +9,9 @@ from database import get_db
 from models import (
     AppSetting, LanEvent, EventRSVP, EventInvite, Expense, SettlementPayment, SettlementPlan, Transfer,
     Announcement, CapturedMatch, Card, CardBooster, CardFace, CardListing, ChatMessage, ChatMessageMention,
-    ChatMessageReaction, ChatPollOption, ChatPollVote, EventChecklist, EventChecklistField, EventReminderSent,
+    ChatMessageReaction, ChatPollOption, ChatPollVote, EventChecklist, EventChecklistField, EventFloorplan,
+    EventFloorplanSeat, EventMeal,
+    EventMealLike, EventReminderSent,
     GameServer, GameSession, GearItem,
     EventTrophy, EventTrophyWinner, GroceryItem, LanCountdownSent, LolMatch, MediaItem, RecapShare,
     SouvenirDeck, SouvenirWithdrawalRequest, Tournament,
@@ -24,6 +26,7 @@ from limiter import limiter
 from discord_notify import send_event_announcement
 from uploads import remove_upload, rotate_image_file, save_image_upload
 from router_chat import PIN_KEY as CHAT_PIN_KEY, UPLOAD_SUBDIR as CHAT_UPLOAD_SUBDIR, thread_event
+from router_meals import UPLOAD_SUBDIR as MEAL_UPLOAD_SUBDIR
 import models
 
 router = APIRouter()
@@ -216,6 +219,9 @@ def update_event(
                     rsvp.arrival_date += shift
                 if rsvp.departure_date:
                     rsvp.departure_date += shift
+            for meal in db.query(EventMeal).filter(EventMeal.event_id == event.id).all():
+                if meal.meal_date:
+                    meal.meal_date += shift
         add_audit(
             db, current_user.id, "event_dates_changed",
             f"Event: {event.title} — {old_start}→{old_end} became {new_start}→{new_end}",
@@ -302,14 +308,16 @@ def delete_event(
             "their winners. Undo their reveal first.",
         )
     add_audit(db, current_user.id, "event_deleted", f"Event: {event.title}")
-    chat_images = _clear_event_children(db, event)
+    chat_images, meal_images = _clear_event_children(db, event)
     db.delete(event)  # the ORM cascades: RSVPs, sponsors, prizes, planning blocks, trophy editions
     db.commit()
     for url in chat_images:  # after the commit: a failed delete keeps its files
         remove_upload(url, CHAT_UPLOAD_SUBDIR)
+    for url in meal_images:
+        remove_upload(url, MEAL_UPLOAD_SUBDIR)
     from xp import invalidate_ledger  # lazy: xp imports router_settings
 
-    invalidate_ledger()  # its chat messages counted in the XP ledger
+    invalidate_ledger()  # its chat messages and chef likes counted in the XP ledger
     return {"ok": True}
 
 
@@ -330,7 +338,7 @@ _DETACHED = (Expense, MediaItem, Tournament, LolMatch, GameSession, CapturedMatc
 _DELETED = (
     SettlementPayment, Transfer, SettlementPlan, Announcement, EventInvite, EventReminderSent,
     LanCountdownSent, GearItem, GroceryItem, RecapShare, EventChecklist, CardFace, SouvenirDeck,
-    GameServer,
+    GameServer, EventFloorplanSeat, EventFloorplan,
 )
 
 
@@ -374,10 +382,10 @@ def _payments_recorded(db: Session, event_id: int) -> bool:
     )
 
 
-def _clear_event_children(db: Session, event: LanEvent) -> list[str]:
+def _clear_event_children(db: Session, event: LanEvent) -> tuple[list[str], list[str]]:
     """Detach or delete what points at the event, children before parents.
     Bulk statements: they run now, in this order, before the ORM's flush.
-    Returns the chat's images to delete once committed (the last LAN only)."""
+    Returns (chat_images, meal_images) to delete once committed."""
     for model in _DETACHED:
         db.query(model).filter(model.event_id == event.id).update(
             {model.event_id: None}, synchronize_session=False
@@ -416,9 +424,17 @@ def _clear_event_children(db: Session, event: LanEvent) -> list[str]:
     db.query(EventChecklistField).filter(EventChecklistField.checklist_id.in_(checklists)).delete(
         synchronize_session=False
     )
+    meals = select(EventMeal.id).where(EventMeal.event_id == event.id)
+    db.query(EventMealLike).filter(EventMealLike.meal_id.in_(meals)).delete(synchronize_session=False)
+    meal_images = [
+        url for (url,) in db.query(EventMeal.photo_url).filter(
+            EventMeal.event_id == event.id, EventMeal.photo_url.isnot(None),
+        ).all()
+    ]
+    db.query(EventMeal).filter(EventMeal.event_id == event.id).delete(synchronize_session=False)
     for model in _DELETED:
         db.query(model).filter(model.event_id == event.id).delete(synchronize_session=False)
-    return chat_images
+    return chat_images, meal_images
 
 
 # ── RSVP ──────────────────────────────────────────────────────────────────────

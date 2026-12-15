@@ -1,13 +1,15 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronUp } from 'lucide-react'
-import { Tournament, Match } from '../types'
+import { ChevronDown, ChevronUp, Coins } from 'lucide-react'
+import { Tournament, Match, MatchPredictionSummary } from '../types'
 import { useAuth } from '../contexts/AuthContext'
-import { tournamentsApi } from '../lib/api'
+import { useAppConfig } from '../contexts/AppConfigContext'
+import { predictionsApi, tournamentsApi } from '../lib/api'
 import { useToast } from '../contexts/ToastContext'
 import { apiErrorMessage } from '../lib/apiError'
 import { gamesOfMatch, seriesState } from '../lib/matchSeries'
 import MatchResultDialog, { GameLines, roundName } from './MatchResultDialog'
+import MatchPredictionsBar from './tournaments/MatchPredictionsBar'
 
 interface TournamentBracketProps {
   tournament: Tournament
@@ -20,11 +22,25 @@ interface MatchCardProps {
   onEnter: (match: Match, mode: 'save' | 'report') => void
   onConfirm: (matchId: number) => void
   onReject: (matchId: number) => void
+  predictionSummary?: MatchPredictionSummary
+  xpBalance?: number
+  wagerPresets?: number[]
+  onPredictionUpdated?: (summary: MatchPredictionSummary, newBalance: number) => void
 }
 
 const actionBtn = 'w-full min-h-[40px] text-xs font-mono-label transition-colors'
 
-function MatchCard({ match, canEdit, onEnter, onConfirm, onReject }: MatchCardProps) {
+function MatchCard({
+  match,
+  canEdit,
+  onEnter,
+  onConfirm,
+  onReject,
+  predictionSummary,
+  xpBalance,
+  wagerPresets,
+  onPredictionUpdated,
+}: MatchCardProps) {
   const { t } = useTranslation()
   const { user } = useAuth()
   const [showGames, setShowGames] = useState(false)
@@ -187,6 +203,16 @@ function MatchCard({ match, canEdit, onEnter, onConfirm, onReject }: MatchCardPr
           </span>
         </div>
       )}
+
+      {predictionSummary && onPredictionUpdated && (
+        <MatchPredictionsBar
+          match={match}
+          summary={predictionSummary}
+          xpBalance={xpBalance ?? 0}
+          presets={wagerPresets ?? [10, 25, 50]}
+          onUpdated={onPredictionUpdated}
+        />
+      )}
     </div>
   )
 }
@@ -194,11 +220,42 @@ function MatchCard({ match, canEdit, onEnter, onConfirm, onReject }: MatchCardPr
 export default function TournamentBracket({ tournament, onUpdate }: TournamentBracketProps) {
   const { t } = useTranslation()
   const { user } = useAuth()
+  const { predictionsEnabled } = useAppConfig()
   const { push } = useToast()
   const canEdit = user?.id === tournament.organizer_id || user?.role === 'admin'
   // By id, so the dialog follows the match through a reload.
   const [entry, setEntry] = useState<{ matchId: number; mode: 'save' | 'report' } | null>(null)
   const entryMatch = entry ? tournament.matches.find((m) => m.id === entry.matchId) : undefined
+
+  const [predByMatch, setPredByMatch] = useState<Record<number, MatchPredictionSummary>>({})
+  const [xpBalance, setXpBalance] = useState<number>(0)
+  const [wagerPresets, setWagerPresets] = useState<number[]>([10, 25, 50])
+
+  const loadPredictions = useCallback(() => {
+    if (!predictionsEnabled) {
+      setPredByMatch({})
+      return
+    }
+    predictionsApi
+      .forTournament(tournament.id)
+      .then((data) => {
+        const map: Record<number, MatchPredictionSummary> = {}
+        for (const m of data.matches) map[m.match_id] = m
+        setPredByMatch(map)
+        setXpBalance(data.xp_balance)
+        setWagerPresets(data.presets)
+      })
+      .catch(() => setPredByMatch({}))
+  }, [predictionsEnabled, tournament.id])
+
+  useEffect(() => {
+    loadPredictions()
+  }, [loadPredictions, tournament.matches])
+
+  const handlePredictionUpdated = (summary: MatchPredictionSummary, newBalance: number) => {
+    setPredByMatch((prev) => ({ ...prev, [summary.match_id]: summary }))
+    setXpBalance(newBalance)
+  }
 
   const isRoundRobin = tournament.bracket_type === 'round_robin'
   const rounds = Array.from(new Set(tournament.matches.map((m) => m.round_number))).sort((a, b) => a - b)
@@ -236,7 +293,18 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
   }
 
   return (
-    <div className="overflow-x-auto scrollbar-thin pb-4">
+    <div className="space-y-4">
+      {predictionsEnabled && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border border-border bg-card">
+          <span className="font-mono-label text-[10px] text-accent flex items-center gap-1.5">
+            <Coins size={12} strokeWidth={1.6} /> {t('predictions.bannerTitle')}
+          </span>
+          <span className="font-mono text-xs text-foreground tabular-nums">
+            {t('predictions.balanceLabel', { xp: xpBalance })}
+          </span>
+        </div>
+      )}
+      <div className="overflow-x-auto scrollbar-thin pb-4">
       <div className="flex gap-8 items-start min-w-max">
         {rounds.map((rn) => {
           const roundMatches = matchesByRound(rn)
@@ -263,6 +331,10 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
                     onEnter={(m, mode) => setEntry({ matchId: m.id, mode })}
                     onConfirm={handleConfirm}
                     onReject={handleReject}
+                    predictionSummary={predictionsEnabled ? predByMatch[match.id] : undefined}
+                    xpBalance={xpBalance}
+                    wagerPresets={wagerPresets}
+                    onPredictionUpdated={handlePredictionUpdated}
                   />
                 ))}
               </div>
@@ -280,6 +352,7 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
           onDone={onUpdate}
         />
       )}
+      </div>
     </div>
   )
 }

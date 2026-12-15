@@ -288,15 +288,25 @@ def load_config(db: Session) -> Config:
             remote = parse_remote(raw_remote)
         except CloudBackupError:
             logger.warning("Stored cloud backup remote no longer parses; treated as not configured")
+    raw_path = _get(db, KEY_PATH)
+    path = DEFAULT_PATH
+    enabled = _get(db, KEY_ENABLED) == "true"
+    if raw_path:
+        try:
+            path = check_path(raw_path)
+        except CloudBackupError:
+            logger.warning("Stored cloud backup path is invalid; treated as not configured")
+            remote = None
+            enabled = False
     try:
         keep = check_keep_days(int(_get(db, KEY_KEEP_DAYS) or DEFAULT_KEEP_DAYS))
     except (ValueError, CloudBackupError):
         keep = DEFAULT_KEEP_DAYS
     return Config(
-        enabled=_get(db, KEY_ENABLED) == "true",
+        enabled=enabled,
         remote=remote,
         password=_get(db, KEY_PASSWORD) or None,
-        path=_get(db, KEY_PATH) or DEFAULT_PATH,
+        path=path,
         keep_days=keep,
     )
 
@@ -431,13 +441,25 @@ def _obscure(password: str, workdir: str) -> str:
     return obscured
 
 
+def _no_ini_breaks(value: str, what: str) -> str:
+    if "\n" in value or "\r" in value or "\x00" in value:
+        raise CloudBackupError(f"{what} contains an invalid newline or control character")
+    return value
+
+
 def _write_config(workdir: str, cfg: Config) -> str:
-    obscured = _obscure(cfg.password, workdir)
-    remote = Remote(name=_REMOTE, type=cfg.remote.type, options=cfg.remote.options)
+    safe_path = _no_ini_breaks(check_path(cfg.path), "folder path")
+    obscured = _no_ini_breaks(_obscure(cfg.password, workdir), "obscured password")
+    remote_type = _no_ini_breaks(cfg.remote.type, "remote type")
+    safe_opts = {
+        _no_ini_breaks(str(k), "remote option key"): _no_ini_breaks(str(v), "remote option")
+        for k, v in cfg.remote.options.items()
+    }
+    remote = Remote(name=_REMOTE, type=remote_type, options=safe_opts)
     text = remote.to_text() + "\n" + "\n".join([
         f"[{_CRYPT}]",
         "type = crypt",
-        f"remote = {_REMOTE}:{cfg.path}",
+        f"remote = {_REMOTE}:{safe_path}",
         f"password = {obscured}",
         "filename_encryption = standard",
         "directory_name_encryption = true",

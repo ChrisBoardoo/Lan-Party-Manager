@@ -528,6 +528,64 @@ def test_a_restored_export_comes_back_with_cloud_copy_off(client, admin, monkeyp
         engine.dispose()
 
 
+def test_p2_1_rejects_malformed_stored_path_and_disables_cloud_backup_on_restore(client, admin, monkeypatch, tmp_path, db):
+    """P2-1: stored cloud_backup_path is re-validated on load/_write_config, and
+    restoring a raw backup forces cloud_backup_enabled = 'false'."""
+    _configure(client, admin, enabled=True, path="Backups/LPM")
+
+    row = db.query(AppSetting).filter(AppSetting.key == "cloud_backup_path").first()
+    row.value = "Backups\n[lpmcrypt]\ntype = local"
+    db.commit()
+
+    cfg = cloud_backup.load_config(db)
+    assert cfg.enabled is False and cfg.remote is None and cfg.path == cloud_backup.DEFAULT_PATH
+
+    bad_cfg = cloud_backup.Config(
+        enabled=True,
+        remote=cloud_backup.parse_remote(DRIVE),
+        password=PASSWORD,
+        path="Backups\n[injected]",
+        keep_days=30,
+    )
+    with pytest.raises(cloud_backup.CloudBackupError):
+        cloud_backup._write_config(str(tmp_path), bad_cfg)
+
+    # Even if a backup archive contained cloud_backup_enabled='true', restore forces 'false'.
+    tar_bytes = _export(client, admin, monkeypatch)
+    raw_buf = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tar:
+        db_bytes = tar.extractfile("lanparty.db").read()
+    tmp_db = tmp_path / "tampered.db"
+    tmp_db.write_bytes(db_bytes)
+    conn = sqlite3.connect(str(tmp_db))
+    try:
+        conn.execute("UPDATE app_settings SET value = 'true' WHERE key = 'cloud_backup_enabled'")
+        conn.commit()
+    finally:
+        conn.close()
+    with tarfile.open(fileobj=raw_buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("lanparty.db")
+        data = tmp_db.read_bytes()
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+
+    other = tmp_path / "restored_tampered" / "lanparty.db"
+    other.parent.mkdir()
+    monkeypatch.setattr(router_backup, "DB_PATH", str(other))
+    monkeypatch.setattr(router_backup, "UPLOAD_DIR", str(tmp_path / "restored_tampered" / "uploads"))
+    monkeypatch.setattr(router_backup, "_schedule_restart", lambda: None)
+    r = client.post("/api/backup/import", content=raw_buf.getvalue(), headers={**admin, "Content-Type": "application/gzip"})
+    assert r.status_code == 200, r.text
+
+    check = sqlite3.connect(str(other))
+    try:
+        val = check.execute("SELECT value FROM app_settings WHERE key = 'cloud_backup_enabled'").fetchone()
+        assert val is not None and val[0] == "false"
+    finally:
+        check.close()
+
+
+
 # ── The real rclone, against a local WebDAV server ────────────────────────────
 
 def _real_rclone():

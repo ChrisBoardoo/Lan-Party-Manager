@@ -6,7 +6,8 @@ import { useUpcomingEvent } from '../contexts/UpcomingEventContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
-import CravingChatSection from '../components/CravingChatSection'
+import { usersApi } from '../lib/api'
+import CravingChatSection, { type ChatOnlineMember } from '../components/CravingChatSection'
 import EventCountdown from '../components/ui/EventCountdown'
 import { formatDate } from '../lib/formatDate'
 
@@ -25,8 +26,36 @@ export default function CravingChatPage() {
   const isDesktop = useMediaQuery('(min-width: 640px)')
   const mobileFullScreen = !isDesktop && cravingChatEnabled
   const [viewportStyle, setViewportStyle] = useState<{ top: number; height: number } | null>(null)
+  const [onlineUsers, setOnlineUsers] = useState<ChatOnlineMember[]>([])
 
   useBodyScrollLock(mobileFullScreen)
+
+  // Fetch online crew presence for the mobile Discord/WhatsApp-style header.
+  useEffect(() => {
+    if (!mobileFullScreen) return
+    let stale = false
+    const loadOnline = () => {
+      if (document.visibilityState === 'hidden') return
+      usersApi.getAll()
+        .then((list) => {
+          if (stale) return
+          setOnlineUsers(
+            list
+              .filter((u) => u.is_online)
+              .map((u) => ({ id: u.id, username: u.username, avatar_url: u.avatar_url ?? null })),
+          )
+        })
+        .catch(() => {})
+    }
+    loadOnline()
+    const id = window.setInterval(loadOnline, 60_000)
+    document.addEventListener('visibilitychange', loadOnline)
+    return () => {
+      stale = true
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', loadOnline)
+    }
+  }, [mobileFullScreen])
 
   // Keep the mobile messenger frame locked to the visual viewport when the
   // virtual keyboard opens/closes on iOS Safari and Android Chrome.
@@ -58,13 +87,16 @@ export default function CravingChatPage() {
       <div
         className={`fixed inset-x-0 top-0 z-50 bg-background flex flex-col pt-[env(safe-area-inset-top)] ${
           keyboardOpen ? 'pb-0' : 'pb-[env(safe-area-inset-bottom)]'
-        } overflow-hidden`}
+        } overflow-hidden overscroll-none`}
         style={viewportStyle ? { top: `${viewportStyle.top}px`, height: `${viewportStyle.height}px` } : { bottom: 0 }}
       >
         <CravingChatSection
           mode="page"
           onBack={goBack}
           subtitle={nextEvent ? <EventCountdown startDate={nextEvent.start_date} format="compact" /> : undefined}
+          onlineUsers={onlineUsers}
+          keyboardOpen={keyboardOpen}
+          viewportHeight={viewportStyle?.height ?? null}
           heightClassName="flex-1 min-h-0"
           activeEventId={nextEvent?.id ?? null}
           duelsEnabled={minigamesEnabled && duelsEnabled}

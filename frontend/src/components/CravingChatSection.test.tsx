@@ -737,4 +737,57 @@ describe('CravingChatSection: the message menu', () => {
     fireEvent.click(ticker)
     expect(ticker).toBeInTheDocument()
   })
+
+  it('uses a unified + composer sheet, hides the ticker while the keyboard is open, and shows online presence on mobile page mode', async () => {
+    vi.mocked(chatApi.getPinned).mockResolvedValue(null)
+    vi.mocked(chatApi.getThread).mockResolvedValueOnce({
+      messages: [message(30, '🔥🔥', '2026-11-26T09:00:00'), message(31, 'salut le crew', '2026-11-26T09:01:00')],
+      has_more: false, lans: [], members: [], can_write: true, last_read_id: 0, seen_by: null,
+    })
+    await act(async () => {
+      render(
+        <MemoryRouter>
+          <ToastProvider>
+            <CravingChatSection
+              mode="page"
+              onBack={() => {}}
+              keyboardOpen
+              onlineUsers={[
+                { id: 1, username: 'CrossWax', avatar_url: null },
+                { id: 2, username: 'Powet', avatar_url: null },
+              ]}
+            />
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    expect(screen.getByText('2 online')).toBeInTheDocument()
+    // Matrix ticker hides while keyboard is open on mobile to save reading space.
+    expect(screen.queryByLabelText('Next line')).toBeNull()
+    // Emoji-only message renders large.
+    expect(screen.getByText('🔥🔥')).toHaveClass('text-3xl')
+    // Single + button opens the unified mobile composer sheet.
+    fireEvent.click(screen.getByLabelText('Add to message'))
+    expect(screen.getByRole('dialog', { name: 'Add to message' })).toBeInTheDocument()
+    // Opening Poll on mobile opens the dedicated poll bottom sheet.
+    fireEvent.click(screen.getByText('Create a poll'))
+    expect(screen.getByRole('dialog', { name: 'Create a poll' })).toBeInTheDocument()
+  })
+
+  it('highlights search matches in-context and navigates matches with prev/next buttons', async () => {
+    await setup([
+      message(40, 'pizza ce soir ?', '2026-11-26T09:00:00'),
+      message(41, 'message normal entre les deux', '2026-11-26T09:01:00'),
+      message(42, 'oui pizza 4 fromages', '2026-11-26T09:02:00'),
+    ])
+    const searchInput = screen.getByPlaceholderText('Search in chat…')
+    fireEvent.change(searchInput, { target: { value: 'pizza' } })
+    // Context message between matches remains visible.
+    expect(screen.getByText('message normal entre les deux')).toBeInTheDocument()
+    expect(screen.getByText('2/2')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Previous match'))
+    expect(screen.getByText('1/2')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Next match'))
+    expect(screen.getByText('2/2')).toBeInTheDocument()
+  })
 })

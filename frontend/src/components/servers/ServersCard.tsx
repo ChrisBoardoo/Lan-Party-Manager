@@ -8,17 +8,32 @@ import { serversApi } from '../../lib/api'
 import { connectString, steamConnectUrl } from '../../lib/servers'
 import type { GameServer } from '../../types'
 import LoadError from '../ui/LoadError'
+import CollapsibleCard from '../ui/CollapsibleCard'
 
 // The crew's game servers on a LAN's page: the permanent ones and this LAN's
 // (backend router_servers.py, servers_enabled). What to type in the game, a
 // copy button, the server's password for signed-in members, and a "Join" link
 // for the games an admin marked as joinable through Steam — hidden on a phone,
 // where steam:// leads nowhere. Nothing at all while there's no server.
-export default function ServersCard({ eventId }: { eventId: number }) {
+export default function ServersCard({
+  eventId,
+  defaultOpen = true,
+  onCountChange,
+}: {
+  eventId: number
+  defaultOpen?: boolean
+  onCountChange?: (count: number) => void
+}) {
   const { t } = useTranslation()
   const { serversEnabled } = useAppConfig()
   const { data, error, retry } = useLoad<GameServer[]>(
-    () => (serversEnabled ? serversApi.forEvent(eventId) : Promise.resolve([])),
+    () =>
+      serversEnabled
+        ? serversApi.forEvent(eventId).then((list) => {
+            onCountChange?.(list.length)
+            return list
+          })
+        : Promise.resolve([]),
     [eventId, serversEnabled],
   )
 
@@ -33,17 +48,21 @@ export default function ServersCard({ eventId }: { eventId: number }) {
   if (!data || data.length === 0) return null
 
   return (
-    <div className="border border-border bg-card p-6 mb-6">
-      <p className="font-mono-label text-accent flex items-center gap-1.5 mb-4">
-        <Server size={12} strokeWidth={1.5} /> {t('servers.title')}
-      </p>
-      <ul className="space-y-3">
+    <CollapsibleCard
+      storageKey={`event_${eventId}_servers`}
+      defaultOpen={defaultOpen}
+      icon={<Server size={12} strokeWidth={1.5} />}
+      title={t('servers.title')}
+      summary={`${data.length}`}
+      className="mb-6"
+    >
+      <ul className="space-y-3 mt-3">
         {data.map((s) => (
           <ServerRow key={s.id} server={s} />
         ))}
       </ul>
       <p className="text-xs text-muted-foreground mt-4">{t('servers.hint')}</p>
-    </div>
+    </CollapsibleCard>
   )
 }
 

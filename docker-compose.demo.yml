@@ -1,0 +1,52 @@
+# LAN Party Manager — 1-command Demo Stack (1.7.0)
+#
+# Launches a fully populated, throwaway instance pre-seeded by scripts/seed_demo.py
+# without ever touching your real ./data or ./uploads folders.
+#
+# Usage:
+#   docker compose -f docker-compose.demo.yml up --build
+#   -> Open http://localhost:3001
+#   -> Demo login: admin / demo1234  (or player1..player6 / demo1234)
+#
+# Tear down and wipe the demo database:
+#   docker compose -f docker-compose.demo.yml down -v
+
+services:
+  backend:
+    build: ./backend
+    # To pull published images instead of building locally, replace `build:` with:
+    # image: crosswax/lanpartymanager-backend:latest
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - demo_data:/app/data
+      - demo_uploads:/app/uploads
+      - ./scripts/seed_demo.py:/app/seed_demo.py:ro
+    environment:
+      SECRET_KEY: demo-only-secret-key-do-not-use-in-production-0000
+      DATABASE_URL: sqlite:///./data/lanparty.db
+      UPLOAD_DIR: /app/uploads
+      BACKUP_ENABLED: "false"
+    command: >
+      sh -c "python /app/seed_demo.py --db /app/data/lanparty.db && exec uvicorn main:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  frontend:
+    build: ./frontend
+    # Or: image: crosswax/lanpartymanager-frontend:latest
+    ports:
+      - "3001:80"
+    volumes:
+      - demo_uploads:/app/uploads
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  demo_data:
+  demo_uploads:

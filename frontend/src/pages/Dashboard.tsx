@@ -23,6 +23,7 @@ import CravingChatSection from '../components/CravingChatSection'
 import TrophyVoteBanner from '../components/trophies/TrophyVoteBanner'
 import { BoosterBanner } from '../components/cards/CardsEntry'
 import MonthlyContract from '../components/quests/MonthlyContract'
+import SoundboardCard from '../components/kiosk/SoundboardCard'
 import { openTrophyBallot } from '../components/trophies/TrophyVoteModal'
 import XpCoin from '../components/xp/XpCoin'
 import XpLeaderboard from '../components/xp/XpLeaderboard'
@@ -79,7 +80,7 @@ const LOCALIZED_ACTIONS: Record<string, string> = {
 
 export default function Dashboard() {
   const { user } = useAuth()
-  const { currency, treasuryEnabled, minigamesEnabled, duelsEnabled, trophiesEnabled, xpEnabled, questsEnabled, cravingChatEnabled, serversEnabled } = useAppConfig()
+  const { currency, treasuryEnabled, minigamesEnabled, duelsEnabled, trophiesEnabled, xpEnabled, questsEnabled, cravingChatEnabled, serversEnabled, soundboardEnabled } = useAppConfig()
   const { nextEvent } = useUpcomingEvent()
   const { t, i18n } = useTranslation()
   const [users, setUsers] = useState<User[]>([])
@@ -434,6 +435,7 @@ export default function Dashboard() {
                       )}
                       {u.is_meal_prep_volunteer && <Badge variant="muted">🍕 {t('dashboard.chef')}</Badge>}
                       {u.is_tournament_organizer && <Badge variant="muted">🏆 {t('dashboard.organizer')}</Badge>}
+                      {u.is_architect && <Badge variant="muted">📐 {t('dashboard.architect')}</Badge>}
                       {!u.is_active && <Badge variant="danger">{t('dashboard.inactiveBadge')}</Badge>}
                     </div>
                   </Link>
@@ -697,7 +699,7 @@ export default function Dashboard() {
                 <button
                   key={item.id}
                   onClick={() => setViewer({ items: recentMedia, index: i })}
-                  className="aspect-square border border-border bg-card overflow-hidden group relative"
+                  className="aspect-square border border-border hover:border-accent hover:shadow-[0_0_12px_rgba(255,61,0,0.22)] bg-card overflow-hidden relative transition-[border-color,box-shadow] duration-200"
                 >
                   {item.file_type === 'image' ? (
                     <img
@@ -705,7 +707,7 @@ export default function Dashboard() {
                       alt={item.original_name}
                       loading="lazy"
                       decoding="async"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      className="w-full h-full object-cover"
                     />
                   ) : item.thumbnail_url ? (
                     <img
@@ -713,7 +715,7 @@ export default function Dashboard() {
                       alt={item.original_name}
                       loading="lazy"
                       decoding="async"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      className="w-full h-full object-cover"
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
@@ -873,6 +875,12 @@ export default function Dashboard() {
           ),
         )}
       </div>
+
+      {soundboardEnabled && (
+        <div className="mb-10">
+          <SoundboardCard />
+        </div>
+      )}
 
       {viewer && <Lightbox items={viewer.items} index={viewer.index} onClose={() => setViewer(null)} />}
     </main>

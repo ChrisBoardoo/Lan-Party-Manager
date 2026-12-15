@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type TouchEvent as ReactTouchEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Copy, CornerUpLeft, Pencil, Pin, PinOff, Plus, Trash2, X } from 'lucide-react'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
@@ -42,7 +42,22 @@ export default function ChatActionSheet({
 }: Props) {
   const { t } = useTranslation()
   const [showAllEmojis, setShowAllEmojis] = useState(false)
+  const [dragY, setDragY] = useState(0)
+  const dragStartY = useRef<number | null>(null)
   useBodyScrollLock(true)
+
+  const onDragStart = (e: ReactTouchEvent) => {
+    dragStartY.current = e.touches[0].clientY
+  }
+  const onDragMove = (e: ReactTouchEvent) => {
+    if (dragStartY.current === null) return
+    setDragY(Math.max(0, e.touches[0].clientY - dragStartY.current))
+  }
+  const onDragEnd = () => {
+    if (dragY >= 80) onClose()
+    else setDragY(0)
+    dragStartY.current = null
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -68,27 +83,36 @@ export default function ChatActionSheet({
         role="dialog"
         aria-modal="true"
         aria-label={t('cravingChat.messageActions')}
-        className="relative bg-card border-t border-border max-h-[85dvh] overflow-y-auto pb-[calc(0.75rem+env(safe-area-inset-bottom))] overscroll-contain"
+        style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+        className={`relative bg-card border-t border-border max-h-[85dvh] overflow-y-auto pb-[calc(0.75rem+env(safe-area-inset-bottom))] overscroll-contain lpm-sheet-up ${
+          dragY === 0 ? 'transition-transform duration-150' : ''
+        }`}
       >
-        {/* Drag handle visual cue */}
-        <div className="flex justify-center pt-2 pb-1" aria-hidden="true">
-          <span className="w-10 h-1 bg-border rounded-full" />
-        </div>
-
-        {/* Message preview header */}
-        <div className="flex items-start justify-between gap-3 px-4 py-2.5 border-b border-border bg-muted/40">
-          <div className="min-w-0 flex-1">
-            <p className="font-mono-label text-[10px] text-accent truncate">{message.username}</p>
-            <p className="text-xs text-muted-foreground truncate mt-0.5">{preview}</p>
+        {/* Interactive swipe-down handle + message preview header */}
+        <div
+          onTouchStart={onDragStart}
+          onTouchMove={onDragMove}
+          onTouchEnd={onDragEnd}
+          onTouchCancel={onDragEnd}
+        >
+          <div className="flex justify-center pt-2.5 pb-1" aria-hidden="true">
+            <span className="w-10 h-1 bg-border rounded-full" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="min-w-[40px] min-h-[40px] -m-2 flex items-center justify-center text-muted-foreground active:text-foreground"
-          >
-            <X size={18} strokeWidth={1.5} />
-          </button>
+
+          <div className="flex items-start justify-between gap-3 px-4 py-2.5 border-b border-border bg-muted/40">
+            <div className="min-w-0 flex-1">
+              <p className="font-mono-label text-[10px] text-accent truncate">{message.username}</p>
+              <p className="text-xs text-muted-foreground truncate mt-0.5">{preview}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t('common.close')}
+              className="min-w-[40px] min-h-[40px] -m-2 flex items-center justify-center text-muted-foreground active:text-foreground"
+            >
+              <X size={18} strokeWidth={1.5} />
+            </button>
+          </div>
         </div>
 
         {/* Quick reactions strip (available on ALL messages) + "+" full emoji palette */}

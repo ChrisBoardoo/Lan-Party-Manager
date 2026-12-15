@@ -394,6 +394,18 @@ def _schedule_restart() -> None:
     threading.Thread(target=_delayed_exit, daemon=True).start()
 
 
+def _disable_cloud_backup_on_restore(db_file: str) -> None:
+    """Ensure a manually restored database never starts with cloud sync enabled."""
+    conn = sqlite3.connect(db_file)
+    try:
+        conn.execute("UPDATE app_settings SET value = 'false' WHERE key = 'cloud_backup_enabled'")
+        conn.commit()
+    except sqlite3.Error as e:
+        logger.warning("Could not reset cloud_backup_enabled on restored DB: %s", e)
+    finally:
+        conn.close()
+
+
 def _restore_from(archive: str, tmp: str) -> None:
     """Check, extract and swap in a backup archive. Blocking (disk and CPU for
     the length of the archive): run off the event loop. Nothing is touched until
@@ -413,6 +425,7 @@ def _restore_from(archive: str, tmp: str) -> None:
     with open(new_db, "rb") as f:
         if f.read(16) != SQLITE_MAGIC:
             raise HTTPException(400, "lanparty.db in the archive is not a valid SQLite database")
+    _disable_cloud_backup_on_restore(new_db)
 
     # Drop pooled connections before touching the file on disk.
     engine.dispose()

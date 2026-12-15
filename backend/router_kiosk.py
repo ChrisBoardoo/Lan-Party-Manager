@@ -35,6 +35,9 @@ from router_trophies import revealed_editions, vote_turnout
 from router_media import best_media_query, hydrate_reactions
 from router_servers import servers_for
 from cosmetics import crew_styles
+import predictions as predictions_svc
+from router_floorplan import kiosk_seats_by_user
+from router_soundboard import kiosk_last_sound
 from router_merch import KIOSK_OWNERS, KIOSK_SETTING as MERCH_KIOSK_KEY, kiosk_items as merch_kiosk_items
 
 router = APIRouter()
@@ -145,12 +148,23 @@ class KioskTeamSide(BaseModel):
     score: int
 
 
+class KioskMatchPredictions(BaseModel):
+    """Anonymous live odds for the big screen — never individual bettors."""
+    total_xp: int
+    count: int
+    team_a_pct: int
+    team_b_pct: int
+
+
 class KioskMatch(BaseModel):
     tournament: str
     round: str
     status: str
     team_a: KioskTeamSide
     team_b: KioskTeamSide
+    predictions: Optional[KioskMatchPredictions] = None
+    seats_a: list[int] = []
+    seats_b: list[int] = []
 
 
 class KioskStanding(BaseModel):
@@ -295,6 +309,14 @@ class KioskMerchItem(BaseModel):
     owners_total: int
 
 
+class KioskSoundEvent(BaseModel):
+    """Latest soundboard jingle triggered by a crew member (fresh < 60 s)."""
+    id: str
+    sound_id: str
+    triggered_by: str
+    triggered_at: datetime
+
+
 class KioskSummary(BaseModel):
     server_time: datetime
     event: Optional[KioskEvent]
@@ -329,6 +351,8 @@ class KioskSummary(BaseModel):
     servers: list[KioskServer] = []
     # The crew's merch (merch_enabled AND its kiosk switch, merch_kiosk_enabled).
     merch: list[KioskMerchItem] = []
+    # Latest soundboard trigger (soundboard_enabled AND kiosk_enabled).
+    soundboard_event: Optional[KioskSoundEvent] = None
 
 
 # ── Helpers for the summary ───────────────────────────────────────────────────
@@ -390,23 +414,45 @@ def kiosk_summary(
         tournaments = db.query(Tournament).options(*tournament_load_options()).all()
 
     # Matches: live ones first, then the next pending matches with both teams set.
-    live: list[KioskMatch] = []
-    upcoming: list[KioskMatch] = []
+    live_rows: list[tuple[Tournament, object]] = []
+    upcoming_rows: list[tuple[Tournament, object]] = []
     for t in tournaments:
         for m in t.matches:
             if m.status == "in_progress":
-                live.append(KioskMatch(
-                    tournament=t.game_name, round=m.round, status="in_progress",
-                    team_a=_team_side(m.team_a, m.score_a),
-                    team_b=_team_side(m.team_b, m.score_b),
-                ))
+                live_rows.append((t, m))
             elif m.status == "pending" and m.team_a_id and m.team_b_id:
-                upcoming.append(KioskMatch(
-                    tournament=t.game_name, round=m.round, status="pending",
-                    team_a=_team_side(m.team_a, m.score_a),
-                    team_b=_team_side(m.team_b, m.score_b),
-                ))
-    matches = (live + upcoming)[:6]
+                upcoming_rows.append((t, m))
+    selected_rows = (live_rows + upcoming_rows)[:6]
+    odds_by_match = (
+        predictions_svc.kiosk_odds_by_match(db, [m for _, m in selected_rows])
+        if is_feature_enabled(db, "predictions") and selected_rows
+        else {}
+    )
+    seats_by_user = kiosk_seats_by_user(db, event.id if event else None)
+
+    def _team_seats(team: Optional[Team]) -> list[int]:
+        if not team or not seats_by_user:
+            return []
+        nums = {seats_by_user[mem.user_id] for mem in team.members if mem.user_id in seats_by_user}
+        return sorted(nums)
+
+    matches = [
+        KioskMatch(
+            tournament=t.game_name,
+            round=m.round,
+            status=m.status,
+            team_a=_team_side(m.team_a, m.score_a),
+            team_b=_team_side(m.team_b, m.score_b),
+            predictions=(
+                KioskMatchPredictions(**odds_by_match[m.id])
+                if m.id in odds_by_match
+                else None
+            ),
+            seats_a=_team_seats(m.team_a),
+            seats_b=_team_seats(m.team_b),
+        )
+        for t, m in selected_rows
+    ]
 
     # Standings: the round-robin tournament with the most completed matches.
     standings: list[KioskStanding] = []
@@ -665,4 +711,7 @@ def kiosk_summary(
         live_drop=get_setting(db, KIOSK_LIVE_DROP_KEY) != "false",
         servers=servers,
         merch=merch,
+        soundboard_event=(
+            KioskSoundEvent(**sb) if (sb := kiosk_last_sound(db)) is not None else None
+        ),
     )

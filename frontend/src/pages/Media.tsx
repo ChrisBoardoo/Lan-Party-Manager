@@ -37,8 +37,10 @@ function MediaCard({
 
   return (
     <div
-      className={`group relative border overflow-hidden aspect-square transition-all ${
-        selected ? 'border-accent' : 'border-border bg-card'
+      className={`group relative border overflow-hidden aspect-square transition-[border-color,box-shadow] duration-200 ${
+        selected
+          ? 'border-accent shadow-[0_0_12px_rgba(255,61,0,0.28)]'
+          : 'border-border bg-card hover:border-accent hover:shadow-[0_0_12px_rgba(255,61,0,0.22)]'
       }`}
     >
       <button
@@ -53,7 +55,7 @@ function MediaCard({
             alt={item.original_name}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+            className="w-full h-full object-cover"
           />
         ) : thumb ? (
           <img
@@ -61,7 +63,7 @@ function MediaCard({
             alt={item.original_name}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+            className="w-full h-full object-cover"
           />
         ) : (
           <div className="w-full h-full bg-muted flex items-center justify-center">

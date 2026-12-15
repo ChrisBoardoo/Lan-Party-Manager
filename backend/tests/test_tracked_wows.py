@@ -382,3 +382,36 @@ def test_ships_show_by_name_when_the_list_knows_them(client, crew):
         "label": "Testship", "tier": 8, "class": "Destroyer", "nation": "japan",
     }}]
     assert boards["alice"]["top_picks"] == [{"pick": str(SHIP_B), "games": 2, "info": None}]
+
+
+def test_p2_4_caps_private_unlinked_rows_skips_them_in_stats_and_allows_admin_purge(client, admin, crew, db, monkeypatch):
+    """P2-4: private match unlinked rows are capped; /stats reads only linked
+    rows without calling _matches(); admins can purge a member's captures."""
+    import router_tracking
+
+    bob, _alice = crew
+    strangers = [_v((5000 + i, f"Stranger_{i}"), 2, SHIP_C) for i in range(30)]
+    room = training_room(_v(BOB, 0, SHIP_A), *strangers)
+    r = _send(client, bob, room)
+    assert r.status_code == 201
+    match = db.get(models.CapturedMatch, r.json()["match_id"])
+    unlinked = [p for p in match.players if p.user_id is None]
+    assert len(unlinked) == router_tracking.MAX_PRIVATE_UNLINKED
+    assert any(p.player_name == BOB[1] and p.user_id is not None for p in match.players)
+
+    # /stats must never load full ORM matches with unlinked rows via _matches.
+    monkeypatch.setattr(router_tracking, "_matches", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("_matches called")))
+    stats = client.get("/api/tracking/wows/stats", headers=bob).json()
+    assert stats["matches"] == 1
+    assert [p["username"] for p in stats["players"]] == ["bob"]
+
+    # Non-admin cannot purge; admin can purge and it writes an audit entry.
+    bob_id = db.query(models.User.id).filter(models.User.username == "bob").scalar()
+    assert client.delete(f"/api/tracking/members/{bob_id}/matches", headers=bob).status_code == 403
+    purged = client.delete(f"/api/tracking/members/{bob_id}/matches?game_key=wows", headers=admin)
+    assert purged.status_code == 200 and purged.json() == {"deleted": 1}
+    assert db.query(models.CapturedMatch).count() == 0
+    assert db.query(models.CapturedMatchPlayer).count() == 0
+    audit = db.query(models.AuditLog).filter(models.AuditLog.action == "tracked_matches_purged").first()
+    assert audit is not None
+

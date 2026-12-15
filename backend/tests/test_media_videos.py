@@ -274,3 +274,78 @@ def test_a_refused_video_leaves_no_partial_file(client, monkeypatch, case):
         resp = _upload(client, content=b"<html><script>alert(1)</script></html>")
     assert resp.status_code == 400
     assert _count_media() == 0 and _media_files() == [] and calls == []
+
+
+# ── Video thumbnail hardening (P2-3) ──────────────────────────────────────────
+
+def test_p2_3_video_thumbnail_rejects_oversized_resolution_and_kills_on_timeout(tmp_path, monkeypatch):
+    """P2-3: ffprobe rejects >8.3 MP streams before launching ffmpeg; ffmpeg runs
+    under image_work with -threads 1 + scale=1200:-2 and is killed on timeout."""
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(MP4)
+    seen = []
+
+    class _FakeProc:
+        def __init__(self, cmd, *, out="", rc=0, timeout_on_wait=False):
+            self.cmd = cmd
+            self._out = out
+            self.returncode = rc
+            self._timeout_on_wait = timeout_on_wait
+            self.killed = False
+            self.waited = 0
+
+        def communicate(self, timeout=None):
+            return self._out, ""
+
+        def wait(self, timeout=None):
+            self.waited += 1
+            if self._timeout_on_wait and not self.killed:
+                raise subprocess.TimeoutExpired(self.cmd, timeout)
+            if self.cmd[0] == "ffmpeg" and self.returncode == 0 and not self.killed:
+                with open(self.cmd[-1], "wb") as f:
+                    f.write(b"jpeg-thumb")
+            return self.returncode
+
+        def kill(self):
+            self.killed = True
+
+    # Case 1: 4000x3000 (12 MP > 8.3 MP) is rejected at ffprobe before ffmpeg starts.
+    def popen_huge(cmd, **kw):
+        seen.append(cmd)
+        if cmd[0] == "ffprobe":
+            return _FakeProc(cmd, out="4000x3000\n")
+        raise AssertionError("ffmpeg must not start for >8.3 MP video")
+
+    monkeypatch.setattr(media_videos.subprocess, "Popen", popen_huge)
+    assert media_videos.generate_video_thumbnail(str(video), str(tmp_path), "huge", wait=0.1) is None
+    assert [c[0] for c in seen] == ["ffprobe"]
+
+    # Case 2: 1920x1080 waits on image_work, passes -threads 1 and scale=1200:-2, kills on timeout.
+    seen.clear()
+    procs = []
+
+    def popen_timeout(cmd, **kw):
+        seen.append(cmd)
+        if cmd[0] == "ffprobe":
+            return _FakeProc(cmd, out="1920x1080\n")
+        p = _FakeProc(cmd, timeout_on_wait=True)
+        procs.append(p)
+        return p
+
+    monkeypatch.setattr(media_videos.subprocess, "Popen", popen_timeout)
+    assert media_videos.generate_video_thumbnail(str(video), str(tmp_path), "slow", wait=0.1) is None
+    assert len(procs) == 1 and procs[0].killed is True and procs[0].waited == 2
+    ff_cmd = procs[0].cmd
+    assert ff_cmd[ff_cmd.index("-threads") + 1] == "1"
+    assert ff_cmd[ff_cmd.index("-vf") + 1] == "scale=1200:-2"
+
+    # Case 3: blocked image_work slot skips thumbnail cleanly without waiting forever.
+    monkeypatch.setattr(media_videos.subprocess, "Popen", lambda cmd, **kw: _FakeProc(cmd, out="1920x1080\n"))
+    with uploads.image_work(wait=None):
+        assert media_videos.generate_video_thumbnail(str(video), str(tmp_path), "busy", wait=0.02) is None
+
+    # Case 4: valid 1920x1080 produces /uploads/thumbnails/thumb_<name>.jpg.
+    thumb = media_videos.generate_video_thumbnail(str(video), str(tmp_path), "ok", wait=0.1)
+    assert thumb == "/uploads/thumbnails/thumb_ok.jpg"
+    assert (tmp_path / "thumbnails" / "thumb_ok.jpg").read_bytes() == b"jpeg-thumb"
+

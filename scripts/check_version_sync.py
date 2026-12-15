@@ -33,8 +33,8 @@ BADGE = re.compile(rf"badge/version-{re.escape(full.replace('-', '--'))}-")
 CHECKS = [
     ("frontend/package.json", f'"version": "{full}"'),
     ("backend/main.py", f'version="{full}"'),
-    ("frontend/src/components/Footer.tsx", f"{core}"),
-    ("frontend/src/components/ui/AboutModal.tsx", f"{core}"),
+    ("frontend/src/components/Footer.tsx", f"{full}"),
+    ("frontend/src/components/ui/AboutModal.tsx", f"{full}"),
     ("frontend/src/pages/Settings.tsx", f":{full}"),
     # Anchored to the badge, which is the one place README *claims* a version.
     # This used to be a bare `core` substring check — i.e. "does '1.0.0' appear

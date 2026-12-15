@@ -178,6 +178,68 @@ export const WHATS_NEW: Record<string, WhatsNewItem[]> = {
       },
     },
   ],
+  '1.7': [
+    {
+      key: 'floorplan',
+      when: (c) => c.floorplanEnabled,
+      fr: {
+        title: 'Plan de salle 3D & réservation de poste',
+        text: 'Visualise la salle en 2D ou en 3D plein écran, choisis ton siège à côté de ton duo et retrouve ton numéro de poste directement sur la page de la LAN.',
+      },
+      en: {
+        title: '3D venue floorplan & seat booking',
+        text: 'Explore the room in 2D or fullscreen 3D, pick your seat next to your duo, and see your station number right on the LAN page.',
+      },
+    },
+    {
+      key: 'predictions',
+      when: (c) => c.predictionsEnabled,
+      fr: {
+        title: 'Pronostics en XP sur les tournois',
+        text: "Avant le début d'un match, mise 10 à 50 XP sur ton favori. Les cotes défilent en direct sur le kiosque et le pot est redistribué automatiquement au score final.",
+      },
+      en: {
+        title: 'Tournament XP predictions',
+        text: 'Before a match begins, bet 10 to 50 XP on your favorite. Live odds show up on the kiosk and the pot is paid out automatically on final score.',
+      },
+    },
+    {
+      key: 'meals',
+      when: (c) => c.mealsEnabled,
+      fr: {
+        title: 'Menus, Chefs & remerciements',
+        text: "Consulte les repas prévus sur le week-end, porte-toi volontaire en cuisine, partage la photo du plat et remercie les chefs d'un clic.",
+      },
+      en: {
+        title: 'Meals, Chefs & appreciation',
+        text: 'See the weekend meal schedule, volunteer to cook, share a photo of the dish, and thank the chefs in one click.',
+      },
+    },
+    {
+      key: 'soundboard',
+      when: (c) => c.soundboardEnabled,
+      fr: {
+        title: 'Soundboard Kiosque',
+        text: 'Déclenche les jingles de la crew en direct sur le vidéoprojecteur depuis ton téléphone pendant la LAN.',
+      },
+      en: {
+        title: 'Kiosk Soundboard',
+        text: "Trigger the crew's jingles live on the projector straight from your phone during the LAN.",
+      },
+    },
+    {
+      key: 'wrapped',
+      when: (c) => c.recapEnabled,
+      fr: {
+        title: 'LAN Wrapped & Mission Control',
+        text: "Revivez chaque édition avec une story animée téléchargeable en poster PNG, et retrouvez la page LAN repensée en 4 onglets fluides sur mobile comme sur desktop.",
+      },
+      en: {
+        title: 'LAN Wrapped & Mission Control',
+        text: 'Relive each LAN with an animated story recap you can download as a PNG poster, alongside a redesigned 4-tab LAN page built for mobile and desktop.',
+      },
+    },
+  ],
 }
 
 // Until 1.6.0-rc1 a device kept only the milestone whose screen it closed

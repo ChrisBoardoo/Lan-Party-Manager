@@ -95,7 +95,6 @@ def test_the_whole_chain_from_an_empty_file_down_to_0059_and_back(monkeypatch):
         assert "poll_expires_at" not in {c["name"] for c in inspect(eng).get_columns("chat_messages")}
         command.upgrade(cfg, "head")
         head = ScriptDirectory.from_config(cfg).get_current_head()
-        assert head == "0060_chat_poll_expires"
         with eng.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).all() == [(head,)]
     finally:
