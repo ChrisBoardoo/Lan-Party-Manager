@@ -261,7 +261,7 @@ class BoosterBuy(BaseModel):
     deck_id: Optional[int] = None
 
 
-FrameKey = Literal["holo", "gold", "rainbow"]
+FrameKey = Literal["holo", "gold", "rainbow", "damascus", "chroma_tron"]
 # cosmetics.NAME_COLORS (and frontend/src/lib/nameColors.ts).
 NameColorKey = Literal["gold", "coral", "rose", "lilac", "sky", "cyan", "mint", "lime"]
 

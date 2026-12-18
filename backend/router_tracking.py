@@ -31,10 +31,10 @@ here too, by an admin: /wargaming. It is write-only.
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -101,6 +101,11 @@ class CaptureIn(BaseModel):
 class CaptureResultOut(BaseModel):
     match_id: int
     created: bool
+
+
+class PlayerResultIn(BaseModel):
+    result: Optional[Literal["win", "loss", "draw"]] = None
+    stats: dict[str, float] = Field(default_factory=dict)
 
 
 class TopPickOut(BaseModel):
@@ -447,6 +452,11 @@ def submit_match(
     try:
         db.flush()
         db.add(CapturedMatchSubmitter(match_id=row.id, user_id=user.id))
+        import achievements
+
+        linked_uids = {p.user_id for p in row.players if p.user_id is not None} | {user.id}
+        for u in db.query(User).filter(User.id.in_(linked_uids)).all():
+            achievements.sync_user_achievements(db, u, notify=True)
         db.commit()
     except IntegrityError:
         # Every player's app sends the match at the same moment: another one
@@ -459,6 +469,12 @@ def submit_match(
         _note_submitter(db, existing.id, user.id)
         response.status_code = 200
         return CaptureResultOut(match_id=existing.id, created=False)
+    if game.key == "wows":
+        wargaming.schedule_battle_enrichment(
+            row.id,
+            row.category,
+            [(p.id, p.player_name, p.pick) for p in row.players if p.user_id is not None and p.pick],
+        )
     return CaptureResultOut(match_id=row.id, created=True)
 
 
@@ -548,6 +564,64 @@ def list_matches(
     ]
 
 
+@router.patch("/{game_key}/matches/{match_id}/players/{user_id}", response_model=MatchOut)
+def update_player_result(
+    game_key: str,
+    match_id: int,
+    user_id: int,
+    data: PlayerResultIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record or update one player's result and stats on a tracked match (self or admin).
+    Used for WoWS training rooms, hidden WG profiles, or past battles captured before Level 2."""
+    game = _usable_game(db, game_key, current_user)
+    if current_user.id != user_id and current_user.role != "admin":
+        raise HTTPException(403, "You can only update your own match stats")
+    match = (
+        db.query(CapturedMatch)
+        .options(selectinload(CapturedMatch.players))
+        .filter(CapturedMatch.id == match_id, CapturedMatch.game_key == game.key)
+        .first()
+    )
+    if not match:
+        raise HTTPException(404, "Match not found")
+    player = next((p for p in match.players if p.user_id == user_id), None)
+    if not player:
+        raise HTTPException(404, "Player not found in this match")
+
+    validated_stats: dict[str, float] = {}
+    for key, val in data.stats.items():
+        stat = game.stat(key)
+        if stat is None:
+            raise HTTPException(422, f"Unknown stat: {key}")
+        try:
+            validated_stats[key] = tracked_games._number(val, stat, key)
+        except CaptureError as e:
+            raise HTTPException(422, str(e))
+
+    player.result = data.result
+    player.stats = validated_stats
+    db.commit()
+    db.refresh(match)
+
+    users = _users(db, [match.submitted_by, *(ln.user_id for ln in match.players)])
+    info = _labels(game, "pick", {ln.pick for ln in match.players if ln.pick})
+    return MatchOut(
+        id=match.id, event_id=match.event_id, category=match.category, mode=match.mode, map=match.map,
+        duration_s=match.duration_s, private=match.private, played_at=match.created_at,
+        submitted_by=users[match.submitted_by].username if match.submitted_by in users else None,
+        players=[
+            MatchPlayerOut(
+                user_id=ln.user_id, username=users[ln.user_id].username if ln.user_id in users else None,
+                player_name=ln.player_name, team=ln.team, result=ln.result, stats=ln.stats or {},
+                pick=ln.pick, pick_info=info.get(ln.pick) if ln.pick else None,
+            )
+            for ln in sorted(match.players, key=lambda ln: (ln.team if ln.team is not None else 0, ln.id))
+        ],
+    )
+
+
 @router.delete("/matches/{match_id}")
 def delete_match(match_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
     """Removes a match that shouldn't count (a test, a joke run)."""
@@ -623,6 +697,9 @@ def set_account(game_key: str, data: AccountIn, db: Session = Depends(get_db), u
         db.rollback()
         raise HTTPException(409, "Another member already uses this account")
     link_players(db, user, [game.key])
+    import achievements
+
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     return AccountOut(game_key=game.key, account_name=name, region=region)
 

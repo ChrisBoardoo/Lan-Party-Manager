@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from typing import Optional
 from datetime import date, datetime
 from riot_id import parse_riot_id
@@ -118,6 +118,21 @@ class UserOut(BaseModel):
     has_password: bool = True
     last_seen: Optional[datetime] = None
     is_online: bool = False  # computed (last_seen within the online window); set by the router
+    login_streak: int = 0
+    best_login_streak: int = 0
+    live_status: Optional[str] = None
+    live_status_note: Optional[str] = None
+    live_status_until: Optional[datetime] = None
+    last_nudge_email_at: Optional[datetime] = None
+    weekly_digest_opt_in: bool = False
+
+    @model_validator(mode="after")
+    def _expire_live_status(self):
+        if not self.live_status or not self.live_status_until or datetime.utcnow() >= self.live_status_until:
+            self.live_status = None
+            self.live_status_note = None
+            self.live_status_until = None
+        return self
 
 
 class DeletedUserOut(BaseModel):
@@ -153,6 +168,19 @@ class UserPublic(BaseModel):
     created_at: datetime
     last_seen: Optional[datetime] = None
     is_online: bool = False  # computed (last_seen within the online window); set by the router
+    login_streak: int = 0
+    best_login_streak: int = 0
+    live_status: Optional[str] = None
+    live_status_note: Optional[str] = None
+    live_status_until: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def _expire_live_status(self):
+        if not self.live_status or not self.live_status_until or datetime.utcnow() >= self.live_status_until:
+            self.live_status = None
+            self.live_status_note = None
+            self.live_status_until = None
+        return self
 
 
 class UserUpdate(BaseModel):
@@ -176,3 +204,33 @@ class UserUpdate(BaseModel):
         if v is None or not v.strip():
             return None
         return parse_riot_id(v)[0]
+
+
+class NudgePreviewOut(BaseModel):
+    user_id: int
+    username: str
+    email: str
+    days_inactive: int
+    last_nudge_email_at: Optional[datetime] = None
+    cooldown_active: bool = False
+    smtp_configured: bool = False
+    subject: str
+    plain_body: str
+    html_body: str
+    highlights: list[str] = []
+
+
+class NudgeSendIn(BaseModel):
+    lang: str = Field("fr", pattern="^(fr|en)$")
+    custom_note: Optional[str] = Field(None, max_length=400)
+    force: bool = False
+
+
+class NudgeSendOut(BaseModel):
+    sent: bool
+    last_nudge_email_at: datetime
+    subject: str
+
+
+class DigestPreferenceIn(BaseModel):
+    enabled: bool

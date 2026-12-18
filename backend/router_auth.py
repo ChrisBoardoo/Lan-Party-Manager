@@ -36,6 +36,7 @@ from limiter import limiter
 from router_events import _rsvp_in, lookup_event_invite
 from router_settings import get_setting
 from mailer import send_email, render_template
+import achievements
 import desktop_exchange as desktop_codes
 import oauth_discord
 import oauth_state
@@ -132,6 +133,8 @@ def login(request: Request, data: UserLogin, db: Session = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account deactivated")
 
+    achievements.record_daily_visit(db, user)
+    db.commit()
     token = create_access_token(user)
     return {
         "access_token": token,
@@ -591,6 +594,9 @@ def discord_callback(
         user.discord_id = discord_id
         user.discord_username = discord_username
         user.discord_avatar = discord_avatar
+        db.flush()
+        achievements.unlock(db, user, "discord_linked")
+        achievements.sync_user_achievements(db, user, notify=True)
         db.commit()
         return _complete_redirect(base, "/profile?discord=linked", st)
 
@@ -620,6 +626,8 @@ def discord_callback(
     if not user.is_active:
         return _complete_redirect(base, "/login?discord=deactivated", st)
 
+    achievements.record_daily_visit(db, user)
+    db.commit()
     jwt_token = create_access_token(user)
     # Hand the JWT to the SPA via the URL fragment (never sent to the server, so
     # it can't leak into access logs); a small front-end page reads and stores it.
@@ -819,5 +827,7 @@ def steam_callback(request: Request, db: Session = Depends(get_db)):
 
     db.flush()
     link_players(db, user)
+    achievements.unlock(db, user, "steam_linked")
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     return _complete_redirect(base, "/profile?steam=linked", st)

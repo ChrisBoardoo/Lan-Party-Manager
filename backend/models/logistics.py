@@ -263,6 +263,10 @@ class EventFloorplanSeat(Base):
     seat_number = Column(Integer, nullable=False, default=1, server_default="1")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     booked_at = Column(DateTime, server_default=func.now())
+    # Custom monitor setup JSON: {"monitors":[{"size_in":27,"orientation":"horizontal"}]} (1.9.0-rc2)
+    monitor_config = Column(Text, nullable=True)
+    # Day-D physical arrival check-in timestamp (1.9.0-rc2 Jalon 2.3)
+    checked_in_at = Column(DateTime, nullable=True)
 
     event = relationship("LanEvent")
     user = relationship("User")
@@ -271,3 +275,55 @@ class EventFloorplanSeat(Base):
         UniqueConstraint("event_id", "seat_key", name="uq_floorplan_seat_key"),
         UniqueConstraint("event_id", "user_id", name="uq_floorplan_seat_user"),
     )
+
+
+class FloorplanTemplate(Base):
+    """Reusable room floorplan template saved by an Architect or Admin (1.9.0-rc2)."""
+    __tablename__ = "floorplan_templates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(80), nullable=False)
+    room_width_m = Column(Float, nullable=False, default=8.0, server_default="8.0")
+    room_depth_m = Column(Float, nullable=False, default=6.0, server_default="6.0")
+    room_height_m = Column(Float, nullable=False, default=2.8, server_default="2.8")
+    seat_width_m = Column(Float, nullable=False, default=0.85, server_default="0.85")
+    layout_json = Column(Text, nullable=False, default='{"tables":[],"markers":[]}', server_default='{"tables":[],"markers":[]}')
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    creator = relationship("User", foreign_keys=[created_by])
+
+
+class EventCarpool(Base):
+    """Driver-offered ride to a LAN event with passenger & PC trunk capacity (1.9.0-rc2)."""
+    __tablename__ = "event_carpools"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=False, index=True)
+    driver_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    origin = Column(String(100), nullable=False)
+    departure_time = Column(String(60), nullable=False)
+    passenger_seats = Column(Integer, nullable=False, default=3, server_default="3")
+    trunk_slots = Column(Integer, nullable=False, default=2, server_default="2")
+    note = Column(String(200), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    event = relationship("LanEvent")
+    driver = relationship("User", foreign_keys=[driver_id])
+    passengers = relationship("EventCarpoolPassenger", back_populates="carpool", cascade="all, delete-orphan")
+
+
+class EventCarpoolPassenger(Base):
+    """One crew member riding in a carpool, with optional PC/monitor trunk slot."""
+    __tablename__ = "event_carpool_passengers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    carpool_id = Column(Integer, ForeignKey("event_carpools.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    needs_trunk = Column(Boolean, nullable=False, default=True, server_default="1")
+    joined_at = Column(DateTime, server_default=func.now())
+
+    carpool = relationship("EventCarpool", back_populates="passengers")
+    user = relationship("User", foreign_keys=[user_id])
+
+    __table_args__ = (UniqueConstraint("carpool_id", "user_id", name="uq_carpool_passenger"),)

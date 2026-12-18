@@ -27,12 +27,17 @@ import EventFloorplanSection from '../components/floorplan/EventFloorplanSection
 import ChecklistSection from '../components/ChecklistSection'
 import WifiCard from '../components/WifiCard'
 import ServersCard from '../components/servers/ServersCard'
+import ServersModal from '../components/servers/ServersModal'
+import AddToCalendarModal from '../components/ui/AddToCalendarModal'
 import EventTrophiesSection from '../components/trophies/EventTrophiesSection'
 import SouvenirDeckSection from '../components/cards/SouvenirDeckSection'
+import FlashLanModal from '../components/media/FlashLanModal'
+import EventBingoSection from '../components/bingo/EventBingoSection'
+import CarpoolSection from '../components/events/CarpoolSection'
 import {
   ArrowLeft, MapPin, Clock, ImagePlus, Trophy, DollarSign,
   Plus, Play, MessageCircle, Gift, Package, ShoppingCart, Sparkles, ChevronRight,
-  ListChecks, Zap, Users, Box, LayoutGrid, Camera, Server, CheckCircle2,
+  ListChecks, Zap, Users, Box, LayoutGrid, Camera, Server, CheckCircle2, CalendarPlus,
 } from 'lucide-react'
 
 type LanTab = 'overview' | 'floorplan' | 'logistics' | 'media'
@@ -60,7 +65,7 @@ export default function EventDetailPage() {
   const {
     currency, treasuryEnabled, prizesEnabled, gearEnabled, groceriesEnabled,
     mealsEnabled, floorplanEnabled, recapEnabled, sponsorsEnabled,
-    checklistEnabled, trophiesEnabled, cardsEnabled,
+    checklistEnabled, trophiesEnabled, cardsEnabled, kioskEnabled, bingoEnabled, carpoolEnabled,
   } = useAppConfig()
   const { t } = useTranslation()
   const { push } = useToast()
@@ -81,12 +86,15 @@ export default function EventDetailPage() {
   const [viewer, setViewer] = useState<{ items: MediaItem[]; index: number } | null>(null)
   const [showTournamentModal, setShowTournamentModal] = useState(false)
   const [showQuickTournament, setShowQuickTournament] = useState(false)
+  const [flashLanOpen, setFlashLanOpen] = useState(false)
+  const [serversModalOpen, setServersModalOpen] = useState(false)
+  const [calendarModalOpen, setCalendarModalOpen] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadStatus, setUploadStatus] = useState<{ done: number; total: number; progress: number } | null>(null)
   const [groceriesRefreshKey, setGroceriesRefreshKey] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const hasLogistics = gearEnabled || groceriesEnabled || mealsEnabled || checklistEnabled
+  const hasLogistics = gearEnabled || groceriesEnabled || mealsEnabled || checklistEnabled || carpoolEnabled
 
   const initialTab = useMemo<LanTab>(() => {
     const hash = location.hash.replace('#', '')
@@ -351,11 +359,23 @@ export default function EventDetailPage() {
           {serverCount > 0 && (
             <button
               type="button"
-              onClick={() => setActiveTab('overview')}
+              onClick={() => setServersModalOpen(true)}
               className="px-2.5 py-1 border border-border bg-card hover:border-accent font-mono-label text-[10px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 transition-colors"
             >
               <Server size={11} className="text-accent" />
               {serverCount} {t('eventDetail.kpiServers')}
+            </button>
+          )}
+
+          {upcoming && (
+            <button
+              type="button"
+              onClick={() => setCalendarModalOpen(true)}
+              className="px-2.5 py-1 border border-border bg-card hover:border-accent font-mono-label text-[10px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 transition-colors"
+              title={t('calendar.addToCalendar')}
+            >
+              <CalendarPlus size={11} className="text-accent" />
+              {t('calendar.addShort')}
             </button>
           )}
 
@@ -367,6 +387,16 @@ export default function EventDetailPage() {
             >
               <Camera size={11} className="text-accent" />
               {media.length} {t('eventDetail.kpiMedia')}
+            </button>
+          )}
+          {kioskEnabled && upcoming && (
+            <button
+              type="button"
+              onClick={() => setFlashLanOpen(true)}
+              className="px-2.5 py-1 border border-accent/60 bg-accent/10 hover:bg-accent/20 font-mono-label text-[10px] text-accent inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Camera size={11} />
+              {t('flashLan.ctaButton')}
             </button>
           )}
         </div>
@@ -546,6 +576,8 @@ export default function EventDetailPage() {
 
               {trophiesEnabled && <EventTrophiesSection event={event} isAdmin={isAdmin} currentUserId={user?.id} />}
 
+              {bingoEnabled && <EventBingoSection eventId={eventId} isAdmin={isAdmin} />}
+
               {recapEnabled && !upcoming && (
                 <Link
                   to={`/events/${eventId}/recap`}
@@ -641,6 +673,7 @@ export default function EventDetailPage() {
                 </div>
               </CollapsibleCard>
             )}
+            {carpoolEnabled && <CarpoolSection eventId={eventId} />}
           </div>
         </div>
       )}
@@ -740,6 +773,36 @@ export default function EventDetailPage() {
           onOpen={(tid) => navigate(`/tournaments?t=${tid}`)}
         />
       )}
+      {flashLanOpen && (
+        <FlashLanModal
+          eventId={eventId}
+          onClose={() => setFlashLanOpen(false)}
+          onUploaded={(item) => setMedia((prev) => [item, ...prev])}
+        />
+      )}
+      {serversModalOpen && (
+        <ServersModal
+          eventId={eventId}
+          onClose={() => setServersModalOpen(false)}
+        />
+      )}
+      {calendarModalOpen && (() => {
+        const myAttendee = event.attendees.find((a) => a.user_id === user?.id)
+        const startDate = myAttendee?.arrival_date || event.start_date
+        const endDate = myAttendee?.departure_date || event.end_date
+        const safeSlug = event.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `lan-${event.id}`
+        return (
+          <AddToCalendarModal
+            title={event.title}
+            timing={{ allDay: true, startDate, endDate }}
+            location={event.location}
+            description={event.description}
+            url={typeof window !== 'undefined' ? window.location.href : undefined}
+            onDownloadIcs={() => eventsApi.downloadIcs(event.id, `${safeSlug}.ics`)}
+            onClose={() => setCalendarModalOpen(false)}
+          />
+        )
+      })()}
     </main>
   )
 }

@@ -181,17 +181,16 @@ def test_attendance_booster_once_per_lan_and_drawn_from_the_others(client, lan):
     first = _me(client, lan, "alice")["boosters"]
     assert len(first) == 1
     b = first[0]
-    # 9 attendees, alice excluded: a pool of 8 → 2 cards. Content never shown before opening.
+    # 10 active accounts (9 attendees + nina), alice excluded: a pool of 9 → 2 cards.
     assert b["source_type"] == "attendance" and b["size"] == 2 and b["epic_rate"] == EPIC_RATES["attendance"]
     assert "cards" not in b
     assert _me(client, lan, "alice")["boosters"] == first  # idempotent
-    # nina wasn't there.
+    # nina wasn't at the LAN, so she earns no attendance booster (though her card IS in the pool).
     assert _me(client, lan, "nina")["boosters"] == []
 
     opened = _open(client, lan, "alice", b["id"]).json()
     members = [c["face"]["user_id"] for c in opened["cards"]]
     assert len(set(members)) == 2 and lan["ids"]["alice"] not in members
-    assert lan["ids"]["nina"] not in members
     assert [c["slot"] for c in opened["cards"]] == [1, 2]
     assert sorted(opened["new_member_ids"]) == sorted(members)
 
@@ -454,7 +453,7 @@ def test_face_is_a_copy_that_outlives_an_avatar_change(client, lan, monkeypatch)
     face = _collection(client, lan, "alice", "alice")["members"]
     bob = next(m for m in face if m["user_id"] == lan["ids"]["bob"])
     assert bob["cards"][0]["face"]["image_url"] == url
-    assert card["face"]["event_title"] == "LAN #2" and card["face"]["edition_size"] == 9
+    assert card["face"]["event_title"] == "LAN #2" and card["face"]["edition_size"] == 10
 
 
 def test_there_is_no_opt_out(client, lan, monkeypatch):
@@ -474,6 +473,38 @@ def test_deletion_takes_the_photo_off(client, lan, monkeypatch):
     assert not os.path.exists(os.path.join(uploads.UPLOAD_DIR, "cards", os.path.basename(url)))
     bob = next(m for m in _collection(client, lan, "alice", "alice")["members"] if m["user_id"] == lan["ids"]["bob"])
     assert bob["departed"] is True and bob["image_url"] is None and bob["username"].startswith("deleted_user_")
+
+
+def test_non_attendee_active_account_is_drawable_and_deactivation_hides_card(client, lan, monkeypatch):
+    # nina never RSVP'd to the LAN, yet her active account IS in the Players draw pool.
+    nina_id = lan["ids"]["nina"]
+
+    class Rng(_Rng):
+        def sample(self, pool, k):
+            return [u for u in pool if u.id == nina_id][:1] + [u for u in pool if u.id != nina_id][: k - 1]
+
+    monkeypatch.setattr(cards, "_rng", Rng(0.99))
+    [b] = _me(client, lan, "alice")["boosters"]
+    opened = _open(client, lan, "alice", b["id"]).json()
+    pulled_ids = {c["face"]["user_id"] for c in opened["cards"]}
+    assert nina_id in pulled_ids
+
+    before = _collection(client, lan, "alice", "alice")
+    assert before["crew_size"] == 9  # 10 active accounts minus alice
+    assert any(m["user_id"] == nina_id for m in before["members"])
+
+    # Deactivating nina removes her card from players' decks and reduces crew_size by 1.
+    assert client.put(f"/api/users/{nina_id}/deactivate", headers=_h(lan, "founder")).status_code == 200
+    after = _collection(client, lan, "alice", "alice")
+    assert after["crew_size"] == 8
+    assert not any(m["user_id"] == nina_id for m in after["members"])
+    assert after["collected"] == before["collected"] - 1
+
+    # Reactivating restores her card and crew_size cleanly.
+    assert client.put(f"/api/users/{nina_id}/reactivate", headers=_h(lan, "founder")).status_code == 200
+    restored = _collection(client, lan, "alice", "alice")
+    assert restored["crew_size"] == 9
+    assert any(m["user_id"] == nina_id for m in restored["members"])
 
 
 # ── Races: a double click, two tabs (D-1, D-7 of the 2026-10-20 review) ───────

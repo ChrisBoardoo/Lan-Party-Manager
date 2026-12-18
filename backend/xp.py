@@ -18,9 +18,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from bingo_utils import bingo_lines, completed_line_indices
 from event_utils import local_day_start_utc, local_today
 from models import (
-    ChatMessage, EventMeal, EventMealLike, EventRSVP, EventTrophy, EventTrophyWinner, LanEvent, MediaItem, Tournament, User,
+    ChatMessage, EventBingoCell, EventMeal, EventMealLike, EventRSVP, EventTrophy, EventTrophyWinner,
+    LanEvent, MediaItem, Tournament, User, UserAchievement,
 )
 from router_settings import is_feature_enabled
 from tournament_stats import decided_at, decided_matches, match_result, stats_load_options, winning_user_ids
@@ -88,6 +90,9 @@ AVATAR_XP = 10
 CHEF_THANKS_XP = 5
 CHEF_THANKS_PER_MEAL_CAP = 6
 CHEF_THANKS_PER_EVENT_CAP = 18
+# Collaborative LAN Bingo (1.8.0-rc2, router_bingo.py): validated cell + line bonus.
+BINGO_CELL_XP = 25
+BINGO_LINE_BONUS_XP = 50
 
 # Total XP at which each level starts: level 1 at 0, level 10 at 3000, then one
 # level every LEVEL_STEP_AFTER. Early levels come fast (the first evening), later
@@ -95,7 +100,17 @@ CHEF_THANKS_PER_EVENT_CAP = 18
 LEVEL_THRESHOLDS = (0, 50, 150, 300, 500, 800, 1200, 1700, 2300, 3000)
 LEVEL_STEP_AFTER = 800
 # (first level of the band, title code) — i18n `xp.title.<code>`.
-LEVEL_TITLES = ((1, "recruit"), (3, "regular"), (5, "pillar"), (7, "veteran"), (10, "legend"))
+LEVEL_TITLES = (
+    (1, "recruit"),
+    (3, "regular"),
+    (5, "pillar"),
+    (7, "veteran"),
+    (10, "legend"),
+    (20, "lan_elite"),
+    (30, "rj45_masturu"),
+    (40, "lan_master"),
+    (50, "lan_god"),
+)
 
 # Display order of the breakdown, best-paying sources first.
 SOURCE_ORDER = (
@@ -110,6 +125,8 @@ SOURCE_ORDER = (
     "duel_win",
     "trade",
     "trophy",
+    "bingo",
+    "achievements",
     "chef_thanks",
     "photo",
     "chat",
@@ -238,8 +255,9 @@ def add_tournament_xp(ledger: _Ledger, tournaments: Sequence[Any], windows: Dict
             if winner is None or not roster.get(winner) or not roster.get(loser):
                 continue
             both_sides = set(roster[winner]) & set(roster[loser])
-            stage = m.round if m.round in MATCH_WIN_XP else "other"
-            xp = MATCH_WIN_XP.get(m.round, OTHER_MATCH_WIN_XP)
+            r_name = "final" if m.round in ("final", "grand_final_reset") else m.round
+            stage = r_name if r_name in MATCH_WIN_XP else "other"
+            xp = MATCH_WIN_XP.get(r_name, OTHER_MATCH_WIN_XP)
             for uid in roster[winner]:
                 if uid not in both_sides:
                     ledger.add(uid, f"match_{stage}", xp)
@@ -397,6 +415,38 @@ def _build_ledger(db: Session) -> _Ledger:
             counted = min(n_capped, CHEF_THANKS_PER_EVENT_CAP)
             if counted > 0:
                 ledger.add(chef_id, "chef_thanks", counted * CHEF_THANKS_XP, counted)
+
+    if is_feature_enabled(db, "bingo"):
+        bingo_cells = db.query(EventBingoCell).all()
+        by_event: Dict[int, List[EventBingoCell]] = defaultdict(list)
+        for cell in bingo_cells:
+            by_event[cell.event_id].append(cell)
+            if cell.status == "validated" and cell.claimed_by is not None:
+                ledger.add(cell.claimed_by, "bingo", BINGO_CELL_XP, 1)
+        for event_cells in by_event.values():
+            if not event_cells:
+                continue
+            lines = bingo_lines(event_cells[0].grid_size or 4)
+            by_pos = {c.position: c for c in event_cells}
+            for line_idx in completed_line_indices(event_cells):
+                contributors = {
+                    by_pos[p].claimed_by
+                    for p in lines[line_idx]
+                    if p in by_pos and by_pos[p].claimed_by is not None
+                }
+                for uid in contributors:
+                    ledger.add(uid, "bingo", BINGO_LINE_BONUS_XP, 0)
+
+    if is_feature_enabled(db, "achievements"):
+        ach_rows = (
+            db.query(UserAchievement.user_id, func.coalesce(func.sum(UserAchievement.xp_awarded), 0), func.count())
+            .filter(UserAchievement.xp_awarded > 0)
+            .group_by(UserAchievement.user_id)
+            .all()
+        )
+        for uid, total_xp, cnt in ach_rows:
+            if total_xp > 0:
+                ledger.add(uid, "achievements", int(total_xp), int(cnt))
 
     return ledger
 

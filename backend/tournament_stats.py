@@ -34,6 +34,8 @@ class TeamRecord:
     played: int
     games_won: int = 0
     games_lost: int = 0
+    buchholz: int = 0
+    group_index: Optional[int] = None
 
 
 def decided_matches(matches: Sequence[Any]) -> List[Any]:
@@ -62,27 +64,73 @@ def match_result(m: Any) -> tuple[Optional[int], Optional[int]]:
     return None, None
 
 
-def team_records(t: Any) -> List[TeamRecord]:
+def team_records(t: Any, group_index: Optional[int] = None) -> List[TeamRecord]:
     """Every team's record, ranked best-first.
 
-    Order is (points desc, wins desc, game difference desc, losses asc,
-    team_id asc). Games only count for matches recorded game by game (1.6.0):
-    the score of an older match is often kills, not games, so a tournament
-    without games keeps the order it always had. The trailing team_id is what
-    keeps a full tie deterministic — without it the order fell out of however
-    the teams happened to be loaded.
-
-    Reads `m.games` when the match has the attribute: load them with the
-    matches (tournament_load_options) or this costs a query per match.
+    Supports `round_robin`, `groups_then_knockout` (overall or per `group_index`),
+    `swiss` (points + Buchholz tie-breaker), and `ffa_points` (cumulative Grand Prix points).
     """
+    if getattr(t, "bracket_type", None) == "ffa_points":
+        ffa_rows = getattr(t, "ffa_results", None) or ()
+        pts: dict[int, int] = {tm.id: 0 for tm in t.teams}
+        wins_cnt: dict[int, int] = {tm.id: 0 for tm in t.teams}
+        played_cnt: dict[int, int] = {tm.id: 0 for tm in t.teams}
+        best_place: dict[int, int] = {tm.id: 9999 for tm in t.teams}
+        for r in ffa_rows:
+            if r.team_id not in pts:
+                continue
+            pts[r.team_id] += r.points or 0
+            played_cnt[r.team_id] += 1
+            if r.placement == 1:
+                wins_cnt[r.team_id] += 1
+            if r.placement is not None and r.placement < best_place[r.team_id]:
+                best_place[r.team_id] = r.placement
+        records = [
+            TeamRecord(
+                team_id=tm.id,
+                team_name=tm.team_name,
+                color=tm.color,
+                seed=tm.seed,
+                wins=wins_cnt[tm.id],
+                losses=0,
+                draws=0,
+                points=pts[tm.id],
+                played=played_cnt[tm.id],
+                games_won=0,
+                games_lost=0,
+            )
+            for tm in t.teams
+        ]
+        records.sort(key=lambda r: (-r.points, -r.wins, best_place[r.team_id], r.team_id))
+        return records
+
+    matches = decided_matches(t.matches)
+    if group_index is not None:
+        matches = [m for m in matches if getattr(m, "stage", "main") == "group" and getattr(m, "group_index", None) == group_index]
+        group_team_ids = {m.team_a_id for m in matches if m.team_a_id} | {m.team_b_id for m in matches if m.team_b_id}
+        if not group_team_ids:
+            # Include pending group matches so 0-0 teams appear in empty group tables
+            for m in t.matches:
+                if getattr(m, "stage", "main") == "group" and getattr(m, "group_index", None) == group_index:
+                    if m.team_a_id:
+                        group_team_ids.add(m.team_a_id)
+                    if m.team_b_id:
+                        group_team_ids.add(m.team_b_id)
+        teams = [tm for tm in t.teams if tm.id in group_team_ids]
+    else:
+        teams = list(t.teams)
+
     tally: dict[int, dict] = {
-        tm.id: {"wins": 0, "losses": 0, "draws": 0, "games_won": 0, "games_lost": 0} for tm in t.teams
+        tm.id: {"wins": 0, "losses": 0, "draws": 0, "games_won": 0, "games_lost": 0, "opponents": []}
+        for tm in teams
     }
 
-    for m in decided_matches(t.matches):
+    for m in matches:
         if m.team_a_id not in tally or m.team_b_id not in tally:
             continue  # match points at a team that's since been removed
         winner, loser = match_result(m)
+        tally[m.team_a_id]["opponents"].append(m.team_b_id)
+        tally[m.team_b_id]["opponents"].append(m.team_a_id)
         if winner is None:
             tally[m.team_a_id]["draws"] += 1
             tally[m.team_b_id]["draws"] += 1
@@ -96,9 +144,17 @@ def team_records(t: Any) -> List[TeamRecord]:
             tally[g.winner_team_id]["games_won"] += 1
             tally[other]["games_lost"] += 1
 
+    # Also credit Swiss byes (+1 win / +3 pts)
+    if getattr(t, "bracket_type", None) == "swiss":
+        for m in t.matches:
+            if m.status == "completed" and m.team_a_id in tally and m.team_b_id is None and m.winner_id == m.team_a_id:
+                tally[m.team_a_id]["wins"] += 1
+
+    pts_map = {tid: s["wins"] * 3 + s["draws"] for tid, s in tally.items()}
     records = []
-    for tm in t.teams:
+    for tm in teams:
         s = tally[tm.id]
+        buchholz = sum(pts_map.get(opp_id, 0) for opp_id in s["opponents"])
         records.append(TeamRecord(
             team_id=tm.id,
             team_name=tm.team_name,
@@ -107,42 +163,69 @@ def team_records(t: Any) -> List[TeamRecord]:
             wins=s["wins"],
             losses=s["losses"],
             draws=s["draws"],
-            points=s["wins"] * 3 + s["draws"],
+            points=pts_map[tm.id],
             played=s["wins"] + s["losses"] + s["draws"],
             games_won=s["games_won"],
             games_lost=s["games_lost"],
+            buchholz=buchholz,
+            group_index=group_index,
         ))
 
-    records.sort(key=lambda r: (-r.points, -r.wins, r.games_lost - r.games_won, r.losses, r.team_id))
+    if getattr(t, "bracket_type", None) == "swiss":
+        records.sort(key=lambda r: (-r.points, -r.buchholz, -r.wins, r.games_lost - r.games_won, r.losses, r.team_id))
+    else:
+        records.sort(key=lambda r: (-r.points, -r.wins, r.games_lost - r.games_won, r.losses, r.team_id))
     return records
 
 
 def winning_team_id(t: Any) -> Optional[int]:
-    """The champion's team id, or None if the tournament hasn't produced one.
-
-    Round-robin: the top of the standings table. A table topped by a team with
-    no wins at all — every match drawn — has no champion; that preserves the old
-    behaviour, where an empty win tally returned None rather than crowning a
-    team that never won anything.
-
-    Single-elimination: the winner of the completed final.
-    """
-    if t.bracket_type == "round_robin":
+    """The champion's team id, or None if the tournament hasn't produced one."""
+    btype = getattr(t, "bracket_type", "single_elimination")
+    if btype in ("round_robin", "swiss", "ffa_points"):
         records = team_records(t)
-        if not records or records[0].wins < 1:
+        if not records:
+            return None
+        if btype == "round_robin" and records[0].wins < 1:
+            return None
+        if btype in ("swiss", "ffa_points") and records[0].played < 1:
             return None
         return records[0].team_id
 
-    max_rn = max((m.round_number for m in t.matches), default=0)
-    finals = [m for m in t.matches if m.round_number == max_rn and m.status == "completed"]
-    return finals[0].winner_id if finals else None
+    if btype == "double_elimination":
+        reset = [m for m in t.matches if getattr(m, "stage", "main") == "grand_final_reset" and m.status == "completed"]
+        if reset:
+            return reset[0].winner_id
+        gf = [m for m in t.matches if getattr(m, "stage", "main") == "grand_final" and m.status == "completed"]
+        if not gf:
+            return None
+        gf_m = gf[0]
+        if gf_m.winner_id == gf_m.team_b_id and getattr(t, "allow_bracket_reset", True):
+            # Bracket reset required & undecided
+            return None
+        return gf_m.winner_id
+
+    # single_elimination & groups_then_knockout
+    finals = [
+        m for m in t.matches
+        if getattr(m, "stage", "main") != "third_place" and getattr(m, "round", None) == "final" and m.status == "completed"
+    ]
+    if finals:
+        return finals[0].winner_id
+    non_third = [m for m in t.matches if getattr(m, "stage", "main") != "third_place"]
+    max_rn = max((m.round_number for m in non_third), default=0)
+    legacy_finals = [m for m in non_third if m.round_number == max_rn and m.status == "completed"]
+    return legacy_finals[0].winner_id if legacy_finals else None
 
 
 def decided_at(t: Any) -> Optional[datetime]:
-    """When the tournament was settled — its latest played match. None for
-    legacy tournaments whose matches predate played_at being recorded."""
+    """When the tournament was settled — its latest played match, or creation
+    time for matchless FFA / Grand Prix tournaments."""
     stamps = [m.played_at for m in t.matches if m.played_at]
-    return max(stamps) if stamps else None
+    if stamps:
+        return max(stamps)
+    if getattr(t, "bracket_type", None) == "ffa_points":
+        return getattr(t, "created_at", None)
+    return None
 
 
 def winning_user_ids(t: Any) -> List[int]:
@@ -289,6 +372,7 @@ def tournament_load_options():
         selectinload(Tournament.matches).selectinload(Match.team_a).selectinload(Team.members),
         selectinload(Tournament.matches).selectinload(Match.team_b).selectinload(Team.members),
         selectinload(Tournament.matches).selectinload(Match.games),
+        selectinload(Tournament.ffa_results),
     ]
 
 
@@ -299,4 +383,5 @@ def stats_load_options():
     return [
         selectinload(Tournament.teams).selectinload(Team.members),
         selectinload(Tournament.matches).selectinload(Match.games),
+        selectinload(Tournament.ffa_results),
     ]

@@ -181,6 +181,105 @@
       -webkit-text-fill-color: #FF3D00;
       color: #FF3D00;
     }
+    .lpm-tron-sweep::before {
+      animation: none !important;
+      opacity: 0 !important;
+    }
+  }
+
+  /* Tron Legacy subtle reactive border spotlight + slow OLED top-edge sweep.
+     Uses CSS vars (--mx, --my) set on desktop mousemove; zero layout work. */
+  .lpm-tron-card {
+    position: relative;
+    isolation: isolate;
+    --mx: -999px;
+    --my: -999px;
+  }
+
+  .lpm-tron-card::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: 20;
+    pointer-events: none;
+    padding: 1px;
+    background: radial-gradient(
+      260px circle at var(--mx) var(--my),
+      rgba(255, 61, 0, 0.72),
+      rgba(255, 138, 61, 0.22) 38%,
+      transparent 70%
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 280ms ease;
+  }
+
+  @media (hover: hover) {
+    .lpm-tron-card:hover::after {
+      opacity: 1;
+    }
+  }
+
+  .lpm-tron-surface {
+    pointer-events: none;
+    background: radial-gradient(
+      340px circle at var(--mx) var(--my),
+      rgba(255, 61, 0, 0.055),
+      transparent 68%
+    );
+    opacity: 0;
+    transition: opacity 280ms ease;
+  }
+
+  @media (hover: hover) {
+    .lpm-tron-card:hover .lpm-tron-surface {
+      opacity: 1;
+    }
+  }
+
+  @keyframes lpm-tron-edge-sweep {
+    0%, 62% {
+      transform: translateX(-110%);
+      opacity: 0;
+    }
+    70% {
+      opacity: 0.85;
+    }
+    92% {
+      opacity: 0.7;
+    }
+    100% {
+      transform: translateX(220%);
+      opacity: 0;
+    }
+  }
+
+  .lpm-tron-sweep {
+    position: relative;
+  }
+
+  .lpm-tron-sweep::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 42%;
+    height: 1px;
+    z-index: 25;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255, 61, 0, 0.9), rgba(255, 210, 175, 0.95), transparent);
+    animation: lpm-tron-edge-sweep 11s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+
+  /* Crisp OLED micro-dot grid background for the Hub Player HUD */
+  .lpm-hud-grid {
+    background-image: radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+    background-size: 16px 16px;
   }
 
   .scrollbar-thin {
@@ -1038,8 +1137,79 @@
 .lpm-frame[data-frame='rainbow'] {
   --lpm-foil: conic-gradient(#ff0055, #ff9900, #ffee00, #33ff88, #00ccff, #7733ff, #ff0055);
 }
+/* Damascus forged steel mastery frame: obsidian-cobalt steel folded with
+   iridescent cyan, electric blue and molten crimson topographic wave bands. */
+.lpm-frame[data-frame='damascus'] {
+  --lpm-foil:
+    repeating-radial-gradient(
+      circle at 28% 32%,
+      rgba(0, 229, 255, 0.92) 0px,
+      rgba(37, 99, 235, 0.85) 3px,
+      rgba(10, 16, 38, 0.95) 6px,
+      rgba(255, 31, 107, 0.92) 9px,
+      rgba(124, 58, 237, 0.8) 12px,
+      rgba(12, 20, 44, 0.95) 15px
+    ),
+    conic-gradient(
+      from 40deg,
+      #0b132b,
+      #1d4ed8,
+      #00e5ff,
+      #0f172a,
+      #ff1f6b,
+      #7c3aed,
+      #00e5ff,
+      #0b132b
+    );
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.2), 0 0 18px rgba(255, 31, 107, 0.14);
+}
+.lpm-frame[data-frame='damascus'] .lpm-frame__foil > span {
+  background-blend-mode: screen, normal;
+  animation-duration: 14s;
+}
+/* Chroma Tron Legacy signature frame (1.9.0-rc1): razor-sharp cybernetic neon
+   chroma circuit sweeping cyan Grid light, Tron orange and electric violet. */
+.lpm-frame[data-frame='chroma_tron'] {
+  --lpm-foil:
+    conic-gradient(
+      from 0deg,
+      #00e5ff 0deg,
+      #00ffd5 42deg,
+      #0a0a0a 72deg,
+      #ff3d00 112deg,
+      #ff7a00 148deg,
+      #0a0a0a 180deg,
+      #a855f7 220deg,
+      #ff007a 262deg,
+      #0a0a0a 296deg,
+      #00e5ff 360deg
+    );
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.3), 0 0 22px rgba(255, 61, 0, 0.22);
+}
+.lpm-frame[data-frame='chroma_tron'] .lpm-frame__foil > span {
+  animation-duration: 8s;
+}
+@keyframes lpm-kenburns {
+  from { transform: scale(1) translate3d(0, 0, 0); }
+  to { transform: scale(1.07) translate3d(-1.2%, -0.8%, 0); }
+}
+.lpm-kenburns {
+  animation: lpm-kenburns 7.5s ease-out forwards;
+  will-change: transform;
+}
+@keyframes lpm-slide-progress {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+.lpm-slide-progress {
+  animation-name: lpm-slide-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
 @media (prefers-reduced-motion: reduce) {
   .lpm-frame__foil > span { animation: none; }
+  .lpm-kenburns { animation: none; transform: none; }
+  .lpm-slide-progress { animation: none; width: 0%; }
 }
 
 /* The deck's editor (SouvenirStudio.tsx): every zone of the card answers the
@@ -1615,6 +1785,17 @@
   0% { opacity: 1; box-shadow: 0 0 0.5rem rgba(255, 61, 0, 0.8); }
   100% { opacity: 0.15; box-shadow: none; }
 }
+.lpm-save__ring--sm {
+  width: 2.15rem;
+  height: 2.15rem;
+}
+.lpm-save__ring--sm span {
+  width: 0.14rem;
+  height: 0.5rem;
+  margin-left: -0.07rem;
+  transform-origin: 50% 1.075rem;
+  animation-duration: 2.4s;
+}
 .lpm-save__bar {
   position: relative;
   display: grid;
@@ -1721,4 +1902,55 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .lpm-trade-get, .lpm-trade-give { animation: none; }
+}
+
+/* ── Hub Thinking Greeting (Claude / Gemini inspired slow shimmer + spark) ─── */
+@keyframes lpm-thinking-sweep {
+  0%   { background-position: 120% 0; }
+  100% { background-position: -120% 0; }
+}
+@keyframes lpm-thinking-spark {
+  0%, 100% { transform: scale(0.92) rotate(0deg); opacity: 0.72; }
+  50%      { transform: scale(1.12) rotate(90deg); opacity: 1; }
+}
+@keyframes lpm-thinking-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.lpm-thinking-text {
+  background-image: linear-gradient(
+    105deg,
+    #71717a 0%,
+    #71717a 36%,
+    #fafafa 48%,
+    #ff8a3d 54%,
+    #71717a 66%,
+    #71717a 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: lpm-thinking-sweep 3.8s linear infinite;
+}
+.lpm-thinking-spark {
+  display: inline-block;
+  color: #FF3D00;
+  animation: lpm-thinking-spark 4.2s ease-in-out infinite;
+}
+.lpm-thinking-line {
+  animation: lpm-thinking-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lpm-thinking-text {
+    animation: none;
+    background-image: none;
+    color: hsl(var(--muted-foreground));
+    -webkit-text-fill-color: currentColor;
+  }
+  .lpm-thinking-spark,
+  .lpm-thinking-line {
+    animation: none;
+  }
 }

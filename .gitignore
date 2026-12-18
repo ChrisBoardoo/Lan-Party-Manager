@@ -38,6 +38,8 @@ desktop.ini
 
 # Personal LAN pictures: the whole folder, whatever the extension or its case
 Websites/Website_v4/images/
+# Runtime visit counter state on OVH (never committed)
+Websites/Website_v4/.lpm-hits/
 
 
 # ── Desktop app (Tauri) ─────────────────────────────────────────────────────

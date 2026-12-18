@@ -38,7 +38,7 @@ from minigames_registry import GAMES as MINIGAMES, format_score
 from models import (
     AppSetting, BlockVote, ChatMessage, EventRSVP, LanEvent, LolMatch, LolMatchPlayer, LolMatchSubmitter,
     MiniGameScore,
-    MonthlyContract, ScheduleBlock,
+    MonthlyContract, ScheduleBlock, WarmUpRSVP, WarmUpSession,
 )
 from router_settings import get_setting, is_feature_enabled
 from xp import CHAT_MIN_CHARS, QUEST_XP, invalidate_ledger
@@ -62,6 +62,7 @@ TARGETS = {
     "rsvp_next": 1,      # an answer to the next LAN's RSVP
     "planning_vote": 1,  # a vote on a planning slot
     "trade": 1,          # an accepted card trade, either side
+    "warmup_join": 2,    # WAN Warmup RSVPs ('in' or 'late') on non-cancelled sessions
 }
 
 Window = Tuple[datetime, datetime]
@@ -209,6 +210,23 @@ def _trade(db: Session, window: Window, objective: dict) -> Dict[int, int]:
     return accepted_by_member(db, *window)
 
 
+def _warmup_join(db: Session, window: Window, objective: dict) -> Dict[int, int]:
+    """WAN Warmup RSVPs ('in' or 'late') on non-cancelled sessions within the month."""
+    start, end = window
+    return dict(
+        db.query(WarmUpRSVP.user_id, func.count(WarmUpRSVP.id))
+        .join(WarmUpSession, WarmUpSession.id == WarmUpRSVP.session_id)
+        .filter(
+            WarmUpSession.status != "cancelled",
+            WarmUpSession.starts_at >= start,
+            WarmUpSession.starts_at < end,
+            WarmUpRSVP.status.in_(("in", "late")),
+        )
+        .group_by(WarmUpRSVP.user_id)
+        .all()
+    )
+
+
 # ── Availability: what can be asked this month ────────────────────────────────
 # Each returns the objective's extra parameters ({} for none), or None when it
 # can't be asked. Checked once, when the month's contract is drawn.
@@ -276,6 +294,10 @@ def _offer_trade(db: Session, today: date) -> Optional[dict]:
     return {} if is_feature_enabled(db, "cards_trading") else None
 
 
+def _offer_warmup_join(db: Session, today: date) -> Optional[dict]:
+    return {} if is_feature_enabled(db, "warmups") else None
+
+
 # code → (availability, progress). The codes are i18n keys on the frontend
 # (`quests.objective.<code>`).
 CATALOGUE: Dict[str, Tuple[Callable[[Session, date], Optional[dict]], Callable[[Session, Window, dict], Dict[int, int]]]] = {
@@ -285,6 +307,7 @@ CATALOGUE: Dict[str, Tuple[Callable[[Session, date], Optional[dict]], Callable[[
     "rsvp_next": (_offer_rsvp_next, _rsvp_next),
     "planning_vote": (_offer_planning_vote, _planning_vote),
     "trade": (_offer_trade, _trade),
+    "warmup_join": (_offer_warmup_join, _warmup_join),
 }
 
 
@@ -407,6 +430,20 @@ def freeze_closed_months() -> int:
         if frozen:
             invalidate_ledger()
             logger.info("Monthly contracts: %d closed month(s) frozen", frozen)
+            import achievements
+            from models import User
+
+            met_ids: set[int] = set()
+            for mc in db.query(MonthlyContract).filter(MonthlyContract.closed_at.isnot(None)).all():
+                try:
+                    data = json.loads(mc.results) if mc.results else {}
+                    met_ids.update(int(uid) for uid in (data.get("met") or []))
+                except (ValueError, TypeError):
+                    pass
+            if met_ids:
+                for u in db.query(User).filter(User.id.in_(met_ids)).all():
+                    achievements.sync_user_achievements(db, u, notify=True)
+                db.commit()
         return frozen
     except Exception:
         db.rollback()

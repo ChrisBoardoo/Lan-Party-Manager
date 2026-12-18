@@ -159,6 +159,47 @@ export interface ChatMessage {
   image_url?: string | null
   /** Lot 3: a poll, whose question is the content. */
   poll?: ChatPoll | null
+  /** 1.8.0: an interactive WAN Warmup session card embedded in the message. */
+  warmup?: WarmUpSession | null
+}
+
+// ── WAN Warmups (express online between-LAN gaming sessions) ────────────────
+
+export type WarmUpRsvpStatus = 'in' | 'late' | 'out'
+
+export interface WarmUpRsvp {
+  user_id: number
+  username: string
+  avatar_url: string | null
+  status: WarmUpRsvpStatus
+  updated_at?: string | null
+}
+
+export interface WarmUpSession {
+  id: number
+  created_by: number
+  creator_username: string
+  creator_avatar_url: string | null
+  event_id: number | null
+  chat_message_id: number | null
+  game_name: string
+  note: string | null
+  starts_at: string
+  expires_at: string
+  max_players: number | null
+  status: 'open' | 'cancelled'
+  in_count: number
+  late_count: number
+  my_status: WarmUpRsvpStatus | null
+  rsvps: WarmUpRsvp[]
+  recap_posted_at?: string | null
+  created_at?: string | null
+}
+
+export interface WarmUpActiveResponse {
+  sessions: WarmUpSession[]
+  pre_lan_count: number
+  next_lan_title: string | null
 }
 
 export interface ChatMention {

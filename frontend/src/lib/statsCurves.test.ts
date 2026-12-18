@@ -75,12 +75,18 @@ describe('statsCurves — LoL', () => {
 
     const alice = ds.series.find((s) => s.username === 'Alice')!
     expect(alice.points.map((p) => p.value)).toEqual([100, 50, (2 / 3) * 100])
+    expect(alice.points.map((p) => p.calibrating)).toEqual([true, true, false])
     expect(alice.latestValue).toBeCloseTo(66.67, 1)
+    // Match 1 (100%) and Match 2 (50%) are warm-up: peak only counts from Match 3 onward!
+    expect(alice.peakValue).toBeCloseTo(66.67, 1)
+    expect(ds.minPeakGames).toBe(3)
 
     const bob = ds.series.find((s) => s.username === 'Bob')!
     // Match 1: 0% (active), Match 2: skipped -> carries 0% (inactive), Match 3: 50% (active)
     expect(bob.points.map((p) => p.value)).toEqual([0, 0, 50])
     expect(bob.points.map((p) => p.active)).toEqual([true, false, true])
+    // Only 2 matches played -> no stable peak yet
+    expect(bob.peakValue).toBeNull()
   })
 
   it('computes KDA and per-match damage accurately and respects category + multi-event filters', () => {

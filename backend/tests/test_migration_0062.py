@@ -8,7 +8,6 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.orm import Session
 
 import models
 
@@ -49,12 +48,23 @@ def test_creates_tables_reruns_cleanly_and_downgrades(engine):
     for tbl in TABLES:
         assert tbl in models.Base.metadata.tables
 
-    with Session(engine) as s:
-        s.add(models.EventFloorplan(event_id=1, room_width_m=9.5, room_depth_m=6.0, updated_by=1))
-        s.add(models.EventFloorplanSeat(event_id=1, seat_key="t1:F1", seat_number=1, user_id=1))
-        s.commit()
-        assert s.query(models.EventFloorplan).one().room_width_m == 9.5
-        assert s.query(models.EventFloorplanSeat).one().seat_key == "t1:F1"
+    # Insert via SQL against the 0062 schema itself (not the HEAD ORM model,
+    # which may add columns in later migrations such as 0071_floorplan_v2).
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO event_floorplans (event_id, room_width_m, room_depth_m, updated_by) "
+                "VALUES (1, 9.5, 6.0, 1)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO event_floorplan_seats (event_id, seat_key, seat_number, user_id) "
+                "VALUES (1, 't1:F1', 1, 1)"
+            )
+        )
+        assert conn.execute(text("SELECT room_width_m FROM event_floorplans")).scalar_one() == 9.5
+        assert conn.execute(text("SELECT seat_key FROM event_floorplan_seats")).scalar_one() == "t1:F1"
 
     _run(engine, "downgrade")
     assert not (set(TABLES) & set(inspect(engine).get_table_names()))

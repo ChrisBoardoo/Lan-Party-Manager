@@ -4,24 +4,29 @@ from sqlalchemy.orm import Session
 from typing import Optional
 from datetime import datetime
 import json
-import math
-import random
 
+import achievements
+import rivalries
 from database import get_db
 from models import (
-    User, Tournament, Team, TeamMember, Match, MatchGame, MatchPrediction, Game, EventRSVP, ScheduleBlock, UserGameLibrary,
+    User, Tournament, Team, TeamMember, Match, MatchGame, MatchPrediction, TournamentFfaResult,
+    Game, EventRSVP, ScheduleBlock, UserGameLibrary,
 )
 from schemas import (
     TournamentCreate, TournamentOut, TournamentUpdate,
     TeamCreate, TeamOut, TeamsReplace, MatchUpdate, MatchOut, MatchGameIn, MatchResultIn,
-    RoundRobinStanding, HallOfFameEntry,
+    TournamentFfaRoundIn, RoundRobinStanding, HallOfFameEntry,
     TournamentGameOut, GameStatsSummary, GameStatsLeader, GameStatsDetail,
-    PlayerGameStatsLine, UnlinkedTournamentOut,
+    PlayerGameStatsLine, UnlinkedTournamentOut, MyRivalriesOut,
 )
 from auth import get_current_user, require_admin
 from activity import add_activity, add_audit
 from games_catalog import resolve_game
+from router_floorplan import kiosk_seats_by_user
 from router_settings import is_feature_enabled
+from tournament_engine import (
+    generate_tournament_format, post_match_progression, route_knockout_slots,
+)
 from tournament_stats import stats_load_options, tournament_load_options
 from tournament_stats import (
     decided_matches, leaderboard_key, linked_tournaments, player_game_records,
@@ -30,18 +35,6 @@ from tournament_stats import (
 from xp import invalidate_ledger
 
 router = APIRouter()
-
-ROUNDS_MAP = {
-    2: ["final"],
-    4: ["semifinal", "final"],
-    8: ["quarterfinal", "semifinal", "final"],
-    16: ["round_of_16", "quarterfinal", "semifinal", "final"],
-}
-
-
-def _bracket_rounds(n: int) -> list[str]:
-    size = 2 ** math.ceil(math.log2(max(n, 2)))
-    return ROUNDS_MAP.get(size, ["final"])
 
 
 def _lock(db: Session) -> None:
@@ -54,22 +47,25 @@ def _lock(db: Session) -> None:
 
 
 def _check_format(bracket_type: str, best_of: int, final_best_of: Optional[int], allow_draws: bool) -> None:
-    """422 on a format that can't be played: a final's own best-of in a round
-    robin (there is no final), draws outside a round robin played best-of-1 (a
-    knockout needs a winner, and in a best-of-3 a drawn game decides nothing)."""
-    if final_best_of is not None and bracket_type == "round_robin":
-        raise HTTPException(422, "A round robin has no final: it is played in the tournament's best-of")
-    if allow_draws and (bracket_type != "round_robin" or best_of != 1):
-        raise HTTPException(422, "Draws are only possible in a round robin played best-of-1")
+    """422 on a format that can't be played."""
+    if final_best_of is not None and bracket_type in ("round_robin", "swiss", "ffa_points"):
+        raise HTTPException(422, f"{bracket_type} has no final: it is played in the tournament's best-of")
+    if allow_draws and (bracket_type not in ("round_robin", "groups_then_knockout", "swiss") or best_of != 1):
+        raise HTTPException(422, "Draws are only possible in round robin / groups / swiss played best-of-1")
 
 
 def _delete_matches(db: Session, tid: int) -> None:
-    """Every match of a tournament, games and predictions first: foreign keys are
-    enforced and the schema has no ON DELETE action, so child rows would block the delete."""
+    """Clear self-referential match pointers, child games/predictions/FFA rows, then matches."""
+    db.query(Match).filter(Match.tournament_id == tid).update(
+        {Match.next_winner_match_id: None, Match.next_loser_match_id: None},
+        synchronize_session=False,
+    )
+    db.flush()
     match_ids = select(Match.id).where(Match.tournament_id == tid)
     db.query(MatchPrediction).filter(MatchPrediction.match_id.in_(match_ids)).delete(synchronize_session=False)
     db.query(MatchGame).filter(MatchGame.match_id.in_(match_ids)).delete(synchronize_session=False)
     db.query(Match).filter(Match.tournament_id == tid).delete(synchronize_session=False)
+    db.query(TournamentFfaResult).filter(TournamentFfaResult.tournament_id == tid).delete(synchronize_session=False)
 
 
 def _match_or_404(db: Session, tid: int, match_id: int) -> tuple[Match, Tournament]:
@@ -101,9 +97,12 @@ def _games_outcome(t: Tournament, match: Match, games: list[MatchGameIn]) -> tup
         if decided is not None:
             raise HTTPException(422, f"The match was decided at game {number - 1}: there is no game {number}")
         if game.winner == "draw":
-            if not (t.bracket_type == "round_robin" and t.allow_draws and match.best_of == 1):
+            draws_stage = t.bracket_type == "round_robin" or (
+                t.bracket_type in ("groups_then_knockout", "swiss") and getattr(match, "stage", "main") in ("group", "swiss")
+            )
+            if not (draws_stage and t.allow_draws and match.best_of == 1):
                 raise HTTPException(
-                    422, "A draw is only possible in a round robin played best-of-1, with draws allowed"
+                    422, "A draw is only possible in a pool/swiss match played best-of-1, with draws allowed"
                 )
             decided = "draw"
             continue
@@ -141,42 +140,65 @@ def _describe(match: Match) -> str:
     return f"{head} {match.score_a}-{match.score_b}" + (f" ({', '.join(games)})" if games else "")
 
 
-def _next_match(db: Session, match: Match) -> tuple[Optional[Match], Optional[str]]:
-    """The knockout match this one's winner goes to and the side it takes
-    ("team_a_id" / "team_b_id"), or (None, None) after the last round."""
-    nxt = db.query(Match).filter(
-        Match.tournament_id == match.tournament_id,
-        Match.round_number == match.round_number + 1,
-        Match.match_number == (match.match_number + 1) // 2,
-    ).first()
-    if nxt is None:
-        return None, None
-    return nxt, ("team_a_id" if match.match_number % 2 == 1 else "team_b_id")
+def _notify_match_ready(
+    db: Session,
+    t: Tournament,
+    match: Match,
+    actor_id: Optional[int],
+    *,
+    force: bool = False,
+) -> int:
+    """Push a 'Your match is starting!' alert to every participant of `match`,
+    including their 3D floorplan seat numbers when assigned."""
+    if not match.team_a_id or not match.team_b_id or match.status == "completed":
+        return 0
+    if not force and match.notified_ready_at is not None:
+        return 0
 
+    teams = {
+        tm.id: tm
+        for tm in db.query(Team).filter(Team.id.in_([match.team_a_id, match.team_b_id])).all()
+    }
+    ta = teams.get(match.team_a_id)
+    tb = teams.get(match.team_b_id)
+    if not ta or not tb:
+        return 0
 
-def _move_to_next_match(db: Session, t: Tournament, match: Match, winner_id: Optional[int]) -> None:
-    """Knockout: put `winner_id` (None = nobody yet) in the next match's slot.
+    members = (
+        db.query(TeamMember)
+        .filter(TeamMember.team_id.in_([ta.id, tb.id]), TeamMember.user_id.isnot(None))
+        .all()
+    )
+    seats_by_user = (
+        kiosk_seats_by_user(db, t.event_id)
+        if t.event_id and is_feature_enabled(db, "floorplan")
+        else {}
+    )
 
-    409 when that would change a match that has started — games recorded, live,
-    over, or a player's report waiting: rewriting a result used to leave the
-    old winner playing on in the next round (D-6 of the 2026-10-20 review)."""
-    if t.bracket_type == "round_robin":
-        return
-    nxt, slot = _next_match(db, match)
-    if nxt is None or getattr(nxt, slot) == winner_id:
-        return
-    if nxt.games or nxt.status != "pending":
-        raise HTTPException(409, "The next match has already started: reopen it first")
-    if nxt.reported_at is not None or nxt.reported_games is not None:
-        raise HTTPException(409, "The next match has a pending report: reject it first")
-    setattr(nxt, slot, winner_id)
+    def _side_seats(team_id: int) -> str:
+        nums = sorted({seats_by_user[m.user_id] for m in members if m.team_id == team_id and m.user_id in seats_by_user})
+        return f" ({', '.join(f'#{n}' for n in nums)})" if nums else ""
+
+    vs_line = f"{ta.team_name}{_side_seats(ta.id)} vs {tb.team_name}{_side_seats(tb.id)}"
+    desc = f"Match ready: {t.game_name} — {vs_line}"
+
+    recipient_ids = sorted({m.user_id for m in members if m.user_id is not None})
+    sender_id = actor_id or t.organizer_id or (recipient_ids[0] if recipient_ids else None)
+    if sender_id is None or not recipient_ids:
+        return 0
+
+    for uid in recipient_ids:
+        add_activity(db, sender_id, "match_ready", desc, "tournament", t.id, recipient_user_id=uid)
+
+    match.notified_ready_at = datetime.utcnow()
+    return len(recipient_ids)
 
 
 def _sync_tournament_status(db: Session, t: Tournament) -> None:
-    """Where the tournament stands after a result changed, either way: a round
-    robin is over when every match is; a knockout is at its first round with an
-    undecided match, so a reopened semifinal takes it back from the final."""
+    """Where the tournament stands after a result changed."""
     db.flush()
+    if t.bracket_type == "ffa_points":
+        return
     matches = (
         db.query(Match)
         .filter(Match.tournament_id == t.id)
@@ -186,10 +208,20 @@ def _sync_tournament_status(db: Session, t: Tournament) -> None:
     if not matches:
         return
     undecided = [m for m in matches if m.status != "completed"]
-    if t.bracket_type == "round_robin":
-        t.status = "round_robin" if undecided else "completed"
+    if not undecided:
+        t.status = "completed"
+    elif t.bracket_type == "round_robin":
+        t.status = "round_robin"
+    elif t.bracket_type == "groups_then_knockout":
+        has_group_pending = any(getattr(m, "stage", "main") == "group" for m in undecided)
+        t.status = "group" if has_group_pending else undecided[0].round
+    elif t.bracket_type == "double_elimination":
+        if any(getattr(m, "stage", "main") == "grand_final_reset" for m in undecided):
+            t.status = "grand_final_reset"
+        else:
+            t.status = undecided[0].round
     else:
-        t.status = undecided[0].round if undecided else "completed"
+        t.status = undecided[0].round
 
 
 def _set_games(match: Match, rows: list[tuple]) -> None:
@@ -229,8 +261,14 @@ def _record(
     old_winner = match.winner_id
     before = _describe(match) if was_completed else None
 
-    # First, before anything is written: it may refuse (409).
-    _move_to_next_match(db, t, match, winner_id if status == "completed" else None)
+    # First, before mutating: route downstream knockout slots and enforce 409 guards.
+    route_knockout_slots(
+        db, t, match,
+        winner_id=winner_id,
+        status=status,
+        notify_ready=_notify_match_ready,
+        actor_id=actor.id,
+    )
 
     was_started = match.status in ("in_progress", "completed")
     if games is not None:
@@ -247,6 +285,14 @@ def _record(
         if status == "pending" and was_started:
             # Reopening a live/completed match refunds all prior predictions cleanly.
             db.query(MatchPrediction).filter(MatchPrediction.match_id == match.id).delete(synchronize_session=False)
+
+    post_match_progression(
+        db, t, match,
+        winner_id=winner_id,
+        status=status,
+        notify_ready=_notify_match_ready,
+        actor_id=actor.id,
+    )
     _sync_tournament_status(db, t)
 
     if was_completed:
@@ -256,6 +302,19 @@ def _record(
         )
     if status == "completed" and (not was_completed or old_winner != winner_id):
         add_activity(db, actor.id, "match_completed", f"Match completed in {t.game_name}", "match", match.id)
+        db.flush()
+        affected_uids: set[int] = set()
+        for tid in (match.team_a_id, match.team_b_id):
+            if tid:
+                for (uid,) in db.query(TeamMember.user_id).filter(TeamMember.team_id == tid).all():
+                    affected_uids.add(uid)
+        for (uid,) in db.query(MatchPrediction.user_id).filter(MatchPrediction.match_id == match.id).all():
+            affected_uids.add(uid)
+        if t.status == "completed" and t.organizer_id:
+            affected_uids.add(t.organizer_id)
+        if affected_uids:
+            for u in db.query(User).filter(User.id.in_(affected_uids)).all():
+                achievements.sync_user_achievements(db, u, notify=True)
     return True
 
 
@@ -292,24 +351,6 @@ def _user_in_match(db: Session, match: Match, user_id: int) -> bool:
         .first()
         is not None
     )
-
-
-def _generate_round_robin(teams: list) -> list:
-    """Return list of rounds; each round is a list of (team_a, team_b) pairs."""
-    lst = list(teams)
-    if len(lst) % 2 == 1:
-        lst.append(None)  # bye
-    n = len(lst)
-    rounds = []
-    for _ in range(n - 1):
-        pairs = []
-        for i in range(n // 2):
-            a, b = lst[i], lst[n - 1 - i]
-            if a is not None and b is not None:
-                pairs.append((a, b))
-        rounds.append(pairs)
-        lst = [lst[0]] + [lst[-1]] + lst[1:-1]
-    return rounds
 
 
 def _tournament_options():
@@ -355,6 +396,16 @@ def hall_of_fame(db: Session = Depends(get_db), _: User = Depends(get_current_us
 
     result.sort(key=lambda x: (-x.wins, -x.participations))
     return result[:10]
+
+
+@router.get("/rivalries/me", response_model=MyRivalriesOut)
+def my_rivalries(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Head-to-head rivalries summary for the current member: Nemesis,
+    Souffre-douleur, and top opponents across tournaments, duels and tracked games."""
+    return rivalries.get_my_rivalries(db, current_user.id)
 
 
 # ── Game picker + per-game stats ──────────────────────────────────────────────
@@ -592,9 +643,11 @@ def update_tournament(
     # have (switching to round robin with a final's best-of set, to best-of-3
     # with draws allowed) is dropped rather than refused: the form hid it. Sent
     # explicitly, the same combination is a 422.
-    if "final_best_of" not in fields and t.final_best_of is not None and bracket_type == "round_robin":
+    if "final_best_of" not in fields and t.final_best_of is not None and bracket_type in ("round_robin", "swiss", "ffa_points"):
         fields["final_best_of"] = None
-    if "allow_draws" not in fields and t.allow_draws and (bracket_type != "round_robin" or best_of != 1):
+    if "allow_draws" not in fields and t.allow_draws and (
+        bracket_type not in ("round_robin", "groups_then_knockout", "swiss") or best_of != 1
+    ):
         fields["allow_draws"] = False
     _check_format(
         bracket_type, best_of,
@@ -626,8 +679,9 @@ def delete_tournament(
     if t.organizer_id != current_user.id and current_user.role != "admin":
         raise HTTPException(403, "Forbidden")
     add_audit(db, current_user.id, "tournament_deleted", f"Tournament: {t.game_name}")
-    # Teams and matches go by cascade, each match's games with it (Match.games),
-    # before the teams those games point at (MatchGame.winner_team).
+    # Clear match links, predictions, games & FFA results before deleting teams/tournament under FK enforcement.
+    _delete_matches(db, tid)
+    db.flush()
     db.delete(t)
     db.commit()
     invalidate_ledger()  # its matches and title counted in the XP ledger
@@ -637,12 +691,17 @@ def delete_tournament(
 # ── Standings (round-robin) ───────────────────────────────────────────────────
 
 @router.get("/{tid}/standings", response_model=list[RoundRobinStanding])
-def get_standings(tid: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def get_standings(
+    tid: int,
+    group_index: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
     t = db.query(Tournament).options(*stats_load_options()).filter(Tournament.id == tid).first()
     if not t:
         raise HTTPException(404, "Tournament not found")
-    if t.bracket_type != "round_robin":
-        raise HTTPException(400, "Standings only available for round-robin tournaments")
+    if t.bracket_type not in ("round_robin", "groups_then_knockout", "swiss", "ffa_points"):
+        raise HTTPException(400, "Standings only available for standing-based tournament formats")
 
     return [
         RoundRobinStanding(
@@ -657,8 +716,10 @@ def get_standings(tid: int, db: Session = Depends(get_db), _: User = Depends(get
             played=r.played,
             games_won=r.games_won,
             games_lost=r.games_lost,
+            buchholz=r.buchholz,
+            group_index=r.group_index,
         )
-        for r in team_records(t)
+        for r in team_records(t, group_index=group_index)
     ]
 
 
@@ -884,97 +945,14 @@ def generate_brackets(
     _delete_matches(db, tid)
     db.flush()
 
-    # Each match keeps its own best-of: a setting changed later (only possible
-    # once reset to pending) can't rewrite a match already played.
-    if t.bracket_type == "round_robin":
-        seeded = sorted(teams, key=lambda x: (x.seed is None, x.seed or 0))
-        rr_rounds = _generate_round_robin(seeded)
-
-        for rn, pairs in enumerate(rr_rounds, start=1):
-            for mn, (ta, tb) in enumerate(pairs, start=1):
-                db.add(Match(
-                    tournament_id=tid,
-                    round=f"round_{rn}",
-                    round_number=rn,
-                    match_number=mn,
-                    team_a_id=ta.id,
-                    team_b_id=tb.id,
-                    status="pending",
-                    best_of=t.best_of,
-                ))
-
-        t.status = "round_robin"
-        db.commit()
-        return {"ok": True, "type": "round_robin", "rounds": len(rr_rounds), "teams": len(teams)}
-
-    # Single elimination
-    rounds = _bracket_rounds(len(teams))
-    bracket_size = 2 ** math.ceil(math.log2(len(teams)))
-
-    seeded = sorted(teams, key=lambda x: (x.seed is None, x.seed or 0))
-    if all(t.seed is None for t in teams):
-        random.shuffle(seeded)
-    # One bye per first-round match at most, each given to a top seed (or the
-    # first drawn); the other teams pair up in order, as before. Padding the
-    # list with byes at the end used to put two of them in one match — with 5
-    # or 6 teams a first-round match had no team at all and stayed pending for
-    # ever — and a bye's team never reached the second round (3 teams: the
-    # final never got its second team).
-    byes = bracket_size - len(seeded)
-    slots = [s for team in seeded[:byes] for s in (team, None)] + seeded[byes:]
-
-    first_round = rounds[0]
-    match_count = bracket_size // 2
-
-    def best_of_for(round_number: int) -> int:
-        """The final (last round) is played in its own best-of when it has one."""
-        if round_number == len(rounds) and t.final_best_of is not None:
-            return t.final_best_of
-        return t.best_of
-
-    for i in range(match_count):
-        ta = slots[i * 2]
-        tb = slots[i * 2 + 1]
-        winner_id = None
-        status = "pending"
-        if ta is None and tb is not None:
-            winner_id, status, ta, tb = tb.id, "completed", tb, None
-        elif tb is None and ta is not None:
-            winner_id, status = ta.id, "completed"
-
-        db.add(Match(
-            tournament_id=tid,
-            round=first_round,
-            round_number=1,
-            match_number=i + 1,
-            team_a_id=ta.id if ta else None,
-            team_b_id=tb.id if tb else None,
-            winner_id=winner_id,
-            status=status,
-            best_of=best_of_for(1),
-        ))
-
-    prev = match_count
-    for rn, rname in enumerate(rounds[1:], start=2):
-        this = prev // 2
-        for i in range(this):
-            db.add(Match(
-                tournament_id=tid, round=rname, round_number=rn, match_number=i + 1, status="pending",
-                best_of=best_of_for(rn),
-            ))
-        prev = this
-
-    # A bye's team goes straight to its second-round match, as a played match's
-    # winner would.
+    res = generate_tournament_format(db, t, teams)
     db.flush()
-    for bye in db.query(Match).filter(
-        Match.tournament_id == tid, Match.round_number == 1, Match.status == "completed",
-    ).all():
-        _move_to_next_match(db, t, bye, bye.winner_id)
+    for m in db.query(Match).filter(Match.tournament_id == tid, Match.status == "pending").all():
+        if m.team_a_id and m.team_b_id:
+            _notify_match_ready(db, t, m, current_user.id)
 
-    t.status = first_round
     db.commit()
-    return {"ok": True, "type": "single_elimination", "rounds": rounds, "teams": len(teams)}
+    return res
 
 
 @router.post("/{tid}/reset-brackets")
@@ -998,15 +976,158 @@ def reset_brackets(
         if m.team_a_id is not None and m.team_b_id is not None
         and (m.games or m.winner_id is not None or m.status == "completed")
     ]
-    if played:
-        raise HTTPException(409, "A match has already been played: the brackets can't be reset")
+    has_ffa = db.query(TournamentFfaResult.id).filter(TournamentFfaResult.tournament_id == tid).first() is not None
+    if played or has_ffa:
+        raise HTTPException(409, "A match or round has already been played: the brackets can't be reset")
     _delete_matches(db, tid)
     t.status = "pending"
     db.commit()
     return {"ok": True}
 
 
+# ── FFA / Grand Prix Rounds ──────────────────────────────────────────────────
+
+@router.post("/{tid}/ffa/rounds/{round_number}", response_model=TournamentOut)
+def save_ffa_round(
+    tid: int,
+    round_number: int,
+    data: TournamentFfaRoundIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if round_number < 1 or round_number > 20:
+        raise HTTPException(422, "Round number must be between 1 and 20")
+    _lock(db)
+    t = db.query(Tournament).options(*_tournament_options()).filter(Tournament.id == tid).first()
+    if not t:
+        raise HTTPException(404, "Tournament not found")
+    _require_staff(t, current_user)
+    if t.bracket_type != "ffa_points":
+        raise HTTPException(400, "Only ffa_points tournaments accept FFA round scores")
+    if t.status == "pending":
+        raise HTTPException(409, "Start the tournament before recording round points")
+
+    valid_teams = {tm.id for tm in t.teams}
+    seen_teams: set[int] = set()
+    for entry in data.entries:
+        if entry.team_id not in valid_teams:
+            raise HTTPException(400, f"Unknown team {entry.team_id} for this tournament")
+        if entry.team_id in seen_teams:
+            raise HTTPException(400, "Duplicate team in round entries")
+        seen_teams.add(entry.team_id)
+
+    db.query(TournamentFfaResult).filter(
+        TournamentFfaResult.tournament_id == tid,
+        TournamentFfaResult.round_number == round_number,
+    ).delete(synchronize_session=False)
+    for entry in data.entries:
+        db.add(TournamentFfaResult(
+            tournament_id=tid,
+            round_number=round_number,
+            team_id=entry.team_id,
+            placement=entry.placement,
+            points=entry.points,
+        ))
+    db.flush()
+
+    # Recompute cumulative Team.score + check if planned rounds are complete
+    all_rows = db.query(TournamentFfaResult).filter(TournamentFfaResult.tournament_id == tid).all()
+    totals: dict[int, int] = {tm.id: 0 for tm in t.teams}
+    distinct_rounds = set()
+    for r in all_rows:
+        totals[r.team_id] = totals.get(r.team_id, 0) + (r.points or 0)
+        distinct_rounds.add(r.round_number)
+    for tm in t.teams:
+        tm.score = totals.get(tm.id, 0)
+
+    target_rounds = t.ffa_rounds or 4
+    if len(distinct_rounds) >= target_rounds and round_number >= target_rounds:
+        t.status = "completed"
+    elif t.status == "completed":
+        pass
+    else:
+        t.status = "ffa_active"
+
+    add_activity(db, current_user.id, "match_completed", f"FFA round {round_number} saved in {t.game_name}", "tournament", t.id)
+    db.flush()
+    if t.status == "completed":
+        uids = {m.user_id for tm in t.teams for m in tm.members if m.user_id}
+        if t.organizer_id:
+            uids.add(t.organizer_id)
+        for u in db.query(User).filter(User.id.in_(uids)).all():
+            achievements.sync_user_achievements(db, u, notify=True)
+    db.commit()
+    invalidate_ledger()
+    return db.query(Tournament).options(*_tournament_options()).filter(Tournament.id == tid).first()
+
+
+@router.post("/{tid}/ffa/complete", response_model=TournamentOut)
+def complete_ffa_tournament(
+    tid: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _lock(db)
+    t = db.query(Tournament).options(*_tournament_options()).filter(Tournament.id == tid).first()
+    if not t:
+        raise HTTPException(404, "Tournament not found")
+    _require_staff(t, current_user)
+    if t.bracket_type != "ffa_points":
+        raise HTTPException(400, "Not an ffa_points tournament")
+    if not t.ffa_results:
+        raise HTTPException(400, "Record at least one FFA round before completing")
+    t.status = "completed"
+    db.flush()
+    uids = {m.user_id for tm in t.teams for m in tm.members if m.user_id}
+    if t.organizer_id:
+        uids.add(t.organizer_id)
+    for u in db.query(User).filter(User.id.in_(uids)).all():
+        achievements.sync_user_achievements(db, u, notify=True)
+    db.commit()
+    invalidate_ledger()
+    return db.query(Tournament).options(*_tournament_options()).filter(Tournament.id == tid).first()
+
+
+@router.post("/{tid}/ffa/reopen", response_model=TournamentOut)
+def reopen_ffa_tournament(
+    tid: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _lock(db)
+    t = db.query(Tournament).options(*_tournament_options()).filter(Tournament.id == tid).first()
+    if not t:
+        raise HTTPException(404, "Tournament not found")
+    _require_staff(t, current_user)
+    if t.bracket_type != "ffa_points":
+        raise HTTPException(400, "Not an ffa_points tournament")
+    t.status = "ffa_active"
+    db.commit()
+    invalidate_ledger()
+    return db.query(Tournament).options(*_tournament_options()).filter(Tournament.id == tid).first()
+
+
 # ── Matches ───────────────────────────────────────────────────────────────────
+
+@router.post("/{tid}/matches/{match_id}/call")
+def call_match_players(
+    tid: int,
+    match_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Organizer/admin re-sends or triggers the 'Match ready!' Web Push alert
+    with players' 3D floorplan seat numbers."""
+    match, t = _match_or_404(db, tid, match_id)
+    _require_staff(t, current_user)
+    if match.status == "completed":
+        raise HTTPException(400, "This match is already completed")
+    if not match.team_a_id or not match.team_b_id:
+        raise HTTPException(400, "Both teams must be set before calling players")
+    notified = _notify_match_ready(db, t, match, current_user.id, force=True)
+    db.commit()
+    return {"ok": True, "notified": notified, "notified_ready_at": match.notified_ready_at}
+
 
 @router.put("/{tid}/matches/{match_id}/result", response_model=MatchOut)
 def record_match_result(
@@ -1070,8 +1191,10 @@ def update_match(
     winner_id = fields["winner_id"] if "winner_id" in fields else match.winner_id
     if status != "completed":
         winner_id = None  # only a decided match has a winner
-    elif t.bracket_type == "round_robin":
-        # The rule these matches were always decided by: the score.
+    elif t.bracket_type == "round_robin" or (
+        t.bracket_type in ("groups_then_knockout", "swiss") and getattr(match, "stage", "main") in ("group", "swiss")
+    ):
+        # Pool / Swiss matches may also be decided directly by score.
         winner_id = match.team_a_id if score_a > score_b else match.team_b_id if score_b > score_a else None
     _record(db, t, match, current_user, status=status, winner_id=winner_id, score_a=score_a, score_b=score_b)
     db.commit()

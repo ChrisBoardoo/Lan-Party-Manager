@@ -7,13 +7,15 @@ import { useUpcomingEvent } from '../contexts/UpcomingEventContext'
 import { useToast } from '../contexts/ToastContext'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
-import { usersApi, expensesApi, tournamentsApi, activityApi, mediaApi, miniGamesApi, xpApi, duelsApi } from '../lib/api'
+import { usersApi, expensesApi, tournamentsApi, activityApi, mediaApi, miniGamesApi, xpApi, duelsApi, warmupsApi } from '../lib/api'
 import DuelsHubCard from '../components/duels/DuelsHubCard'
+import WarmUpCard from '../components/warmups/WarmUpCard'
+import CreateWarmUpModal from '../components/warmups/CreateWarmUpModal'
 import { useLoad } from '../hooks/useLoad'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import LoadError from '../components/ui/LoadError'
 import { useActivityFeed } from '../hooks/useActivityFeed'
-import { User, Tournament, ActivityLogEntry, HallOfFameEntry, MediaItem, MiniGameInfo, MiniGameScore, XpCrewEntry, HubBlockId, HubBlockState, HubZone, DuelsOverview } from '../types'
+import { User, Tournament, ActivityLogEntry, HallOfFameEntry, MediaItem, MiniGameInfo, MiniGameScore, XpCrewEntry, HubBlockId, HubBlockState, HubZone, DuelsOverview, WarmUpActiveResponse, WarmUpSession } from '../types'
 import { timeAgo, formatDate } from '../lib/formatDate'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
@@ -30,10 +32,19 @@ import XpLeaderboard from '../components/xp/XpLeaderboard'
 import { ReactionBar } from '../components/MediaReactions'
 import HubLayoutEditor from '../components/hub/HubLayoutEditor'
 import { DEFAULT_HUB_LAYOUT, hubSections, isDefaultHubLayout, mergeHubLayout, readCachedHubLayout, writeCachedHubLayout } from '../lib/hubLayout'
-import { ChefHat, Trophy, DollarSign, User as UserIcon, ArrowRight, Medal, Activity, ImageIcon, Play, UserX, UserCheck, Gamepad2, Download, CalendarDays, MessageCircle, ChevronDown, ChevronUp, LayoutGrid } from 'lucide-react'
+import { ChefHat, Trophy, DollarSign, User as UserIcon, ArrowRight, Medal, Activity, ImageIcon, Play, UserX, UserCheck, Gamepad2, Download, CalendarDays, MessageCircle, ChevronDown, ChevronUp, LayoutGrid, Zap, Plus } from 'lucide-react'
 import { formatMiniGameScore } from '../components/MiniGames'
 import { buildCsv, csvFormatFor, downloadCsv } from '../lib/csv'
 import { FramedAvatar } from '../components/ui/Framed'
+import { parseAchievementEvent } from '../components/achievements/AchievementToast'
+import LiveLanBanner from '../components/hub/LiveLanBanner'
+import HubMomentumCard from '../components/hub/HubMomentumCard'
+import HubThinkingGreeting from '../components/hub/HubThinkingGreeting'
+import HubMediaSlideshow from '../components/hub/HubMediaSlideshow'
+import WeeklyChallengeCard from '../components/hub/WeeklyChallengeCard'
+import HypeTimelineBanner from '../components/hub/HypeTimelineBanner'
+import FlashLanModal from '../components/media/FlashLanModal'
+import { LIVE_STATUS_BY_ID } from '../lib/liveStatus'
 
 const ACTIVITY_PREVIEW_COUNT = 6
 
@@ -42,6 +53,7 @@ const RECENT_MEDIA_COUNT = 8
 const ACTION_ICONS: Record<string, string> = {
   media_upload: '📸',
   match_completed: '⚔️',
+  match_ready: '📣',
   expense_created: '💸',
   lan_countdown: '⏳',
   rsvp_adjusted: '🗓️',
@@ -65,6 +77,8 @@ const ACTION_ICONS: Record<string, string> = {
   duel_draw_offer: '🤝',
   duel_draw_declined: '✋',
   duel_finished: '🏁',
+  achievement_unlocked: '🏆',
+  weekly_challenge_completed: '🔥',
 }
 
 // Trophy-night notifications are addressed to the viewer: shown in their
@@ -80,7 +94,13 @@ const LOCALIZED_ACTIONS: Record<string, string> = {
 
 export default function Dashboard() {
   const { user } = useAuth()
-  const { currency, treasuryEnabled, minigamesEnabled, duelsEnabled, trophiesEnabled, xpEnabled, questsEnabled, cravingChatEnabled, serversEnabled, soundboardEnabled } = useAppConfig()
+  const {
+    currency, treasuryEnabled, minigamesEnabled, duelsEnabled, trophiesEnabled, xpEnabled, questsEnabled,
+    cravingChatEnabled, serversEnabled, soundboardEnabled, kioskEnabled, warmupsEnabled, achievementsEnabled,
+    weeklyChallengeEnabled,
+    gamesEnabled, lolStatsEnabled, gametimeEnabled, trackingEnabled,
+  } = useAppConfig()
+  const hasGamesHub = gamesEnabled || lolStatsEnabled || gametimeEnabled || trackingEnabled
   const { nextEvent } = useUpcomingEvent()
   const { t, i18n } = useTranslation()
   const [users, setUsers] = useState<User[]>([])
@@ -100,6 +120,10 @@ export default function Dashboard() {
   const [crewXp, setCrewXp] = useState<XpCrewEntry[]>([])
   // My game of chess and the challenges waiting for me (the Duels block).
   const [duelOverview, setDuelOverview] = useState<DuelsOverview | null>(null)
+  const [warmupData, setWarmupData] = useState<WarmUpActiveResponse | null>(null)
+  const [warmupModalOpen, setWarmupModalOpen] = useState(false)
+  const [flashLanOpen, setFlashLanOpen] = useState(false)
+  const [availableOnly, setAvailableOnly] = useState(false)
   // The member's own block arrangement (Customize mode), saved on the account.
   // Starts from this browser's copy of it so the Hub doesn't open in the
   // default layout and then jump; `draft` is non-null while editing.
@@ -168,6 +192,12 @@ export default function Dashboard() {
     duelsApi.overview().then(setDuelOverview).catch(() => setDuelOverview(null))
   }, [duelsEnabled])
   useEffect(loadDuels, [loadDuels])
+
+  const loadWarmups = useCallback(() => {
+    if (!warmupsEnabled) { setWarmupData(null); return }
+    warmupsApi.active().then(setWarmupData).catch(() => setWarmupData(null))
+  }, [warmupsEnabled])
+  useEffect(loadWarmups, [loadWarmups])
 
   const { push } = useToast()
   const { confirm } = useConfirm()
@@ -340,10 +370,24 @@ export default function Dashboard() {
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
               <h2 className="text-2xl font-black tracking-tight text-foreground">{t('dashboard.crewRoster')}</h2>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center flex-wrap gap-3">
                 <span className="font-mono-label text-muted-foreground">
                   {t('dashboard.playerCount', { count: users.length })}
                 </span>
+                {users.some((u) => u.live_status === 'available') && (
+                  <button
+                    type="button"
+                    onClick={() => setAvailableOnly((v) => !v)}
+                    aria-pressed={availableOnly}
+                    className={`min-h-[28px] px-2 py-0.5 border font-mono-label text-[10px] transition-colors ${
+                      availableOnly
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                        : 'border-border bg-background text-muted-foreground hover:text-emerald-300'
+                    }`}
+                  >
+                    🟢 {t('liveLan.availableFilter', { count: users.filter((u) => u.live_status === 'available').length })}
+                  </button>
+                )}
                 {onlineCount > 0 && (
                   <span className="font-mono-label text-green-500 flex items-center gap-1.5">
                     <span className="w-2 h-2 bg-green-500 inline-block" aria-hidden="true" />
@@ -373,7 +417,7 @@ export default function Dashboard() {
               // with a crew count that isn't a multiple of the column count,
               // bg-border filled the empty cells as a big grey block.
               <div className={`grid ${rosterCols} gap-px`}>
-                {users.map((u) => (
+                {(availableOnly ? users.filter((u) => u.live_status === 'available') : users).map((u) => (
                   <Link
                     key={u.id}
                     to={`/players/${u.id}`}
@@ -436,6 +480,13 @@ export default function Dashboard() {
                       {u.is_meal_prep_volunteer && <Badge variant="muted">🍕 {t('dashboard.chef')}</Badge>}
                       {u.is_tournament_organizer && <Badge variant="muted">🏆 {t('dashboard.organizer')}</Badge>}
                       {u.is_architect && <Badge variant="muted">📐 {t('dashboard.architect')}</Badge>}
+                      {u.live_status && LIVE_STATUS_BY_ID[u.live_status] && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 border font-mono-label text-[9px] ${LIVE_STATUS_BY_ID[u.live_status].pillClass}`}
+                        >
+                          {LIVE_STATUS_BY_ID[u.live_status].emoji} {t(LIVE_STATUS_BY_ID[u.live_status].labelKey)}
+                        </span>
+                      )}
                       {!u.is_active && <Badge variant="danger">{t('dashboard.inactiveBadge')}</Badge>}
                     </div>
                   </Link>
@@ -464,6 +515,7 @@ export default function Dashboard() {
               activeEventId={nextEvent?.id ?? null}
               duelsEnabled={minigamesEnabled && duelsEnabled}
               serversEnabled={serversEnabled}
+              warmupsEnabled={warmupsEnabled}
             />
           </div>
         ) : null
@@ -538,7 +590,24 @@ export default function Dashboard() {
                           <p className="text-xs text-foreground leading-snug truncate">
                             {t(LOCALIZED_ACTIONS[entry.action])}
                           </p>
-                        ) : (
+                        ) : entry.action === 'achievement_unlocked' ? (() => {
+                          const parsed = parseAchievementEvent(entry)
+                          if (!parsed) {
+                            return <p className="text-xs text-foreground leading-snug truncate">{entry.description}</p>
+                          }
+                          return (
+                            <Link
+                              to="/profile#achievements"
+                              className="block text-xs text-foreground hover:text-accent leading-snug truncate transition-colors"
+                            >
+                              {t('achievements.feedUnlocked', {
+                                title: t(`achievements.catalog.${parsed.code}.title`, { defaultValue: parsed.code }),
+                              })}
+                              {parsed.timesEarned > 1 ? ` ×${parsed.timesEarned}` : ''}
+                              {xpEnabled && parsed.xpDelta > 0 ? ` (+${parsed.xpDelta} XP)` : ''}
+                            </Link>
+                          )
+                        })() : (
                           <p className="text-xs text-foreground leading-snug truncate">
                             {entry.description}
                           </p>
@@ -694,6 +763,10 @@ export default function Dashboard() {
                 {t('dashboard.viewAll')}
               </Link>
             </div>
+            <HubMediaSlideshow
+              items={recentMedia}
+              onOpenViewer={(i) => setViewer({ items: recentMedia, index: i })}
+            />
             <div className={`grid ${zone === 'side' ? 'grid-cols-4' : 'grid-cols-4 sm:grid-cols-8'} gap-1`}>
               {recentMedia.map((item, i) => (
                 <button
@@ -727,12 +800,19 @@ export default function Dashboard() {
             </div>
           </div>
         ) : null
-      case 'shortcuts':
+      case 'shortcuts': {
+        const shortcutCols = zone === 'side'
+          ? ''
+          : hasGamesHub && treasuryEnabled
+            ? 'md:grid-cols-3'
+            : hasGamesHub || treasuryEnabled
+              ? 'md:grid-cols-2'
+              : ''
         return (
-          <div className={`grid grid-cols-1 ${treasuryEnabled && zone !== 'side' ? 'md:grid-cols-2' : ''} gap-px bg-border`}>
+          <div className={`grid grid-cols-1 ${shortcutCols} gap-px bg-border`}>
             <Link
               to="/tournaments"
-              className={`bg-card p-8 group hover:bg-muted/50 transition-colors flex items-start justify-between ${treasuryEnabled ? 'border-b md:border-b-0 border-border' : ''}`}
+              className="bg-card p-8 group hover:bg-muted/50 transition-colors flex items-start justify-between"
             >
               <div>
                 <Trophy size={20} strokeWidth={1.5} className="text-accent mb-3" />
@@ -741,6 +821,19 @@ export default function Dashboard() {
               </div>
               <ArrowRight size={16} strokeWidth={1.5} className="text-muted-foreground group-hover:text-accent transition-colors mt-1" />
             </Link>
+            {hasGamesHub && (
+              <Link
+                to="/games"
+                className="bg-card p-8 group hover:bg-muted/50 transition-colors flex items-start justify-between"
+              >
+                <div>
+                  <Gamepad2 size={20} strokeWidth={1.5} className="text-accent mb-3" />
+                  <h3 className="text-xl font-black tracking-tight text-foreground mb-1">{t('nav.games')}</h3>
+                  <p className="text-sm text-muted-foreground">{t('dashboard.gamesDesc')}</p>
+                </div>
+                <ArrowRight size={16} strokeWidth={1.5} className="text-muted-foreground group-hover:text-accent transition-colors mt-1" />
+              </Link>
+            )}
             {treasuryEnabled && (
               <Link
                 to="/finances"
@@ -756,6 +849,7 @@ export default function Dashboard() {
             )}
           </div>
         )
+      }
     }
   }
 
@@ -783,13 +877,26 @@ export default function Dashboard() {
             <br />
             <span className="lpm-shimmer">{t('dashboard.heroLine2')}</span>
           </h1>
-          <p className="text-muted-foreground text-base">
-            {t('dashboard.welcomeBack')}{' '}
-            <span className="text-foreground font-bold">{user?.username}</span>
-            {user?.role !== 'user' && (
-              <span className="font-mono-label text-accent ml-2">[{t(`nav.role.${user?.role}`)}]</span>
-            )}
-          </p>
+          <div className="space-y-1">
+            <HubThinkingGreeting />
+            <p className="text-muted-foreground text-base flex items-center flex-wrap gap-x-2 gap-y-1">
+              <span>
+                <span className="text-foreground font-bold">{user?.username}</span>
+                {user?.role !== 'user' && (
+                  <span className="font-mono-label text-accent ml-2">[{t(`nav.role.${user?.role}`)}]</span>
+                )}
+              </span>
+              {achievementsEnabled && (user?.login_streak ?? 0) >= 2 && (
+                <Link
+                  to="/profile#achievements"
+                  className="font-mono-label text-[11px] px-2 py-0.5 border border-accent bg-accent/10 text-accent hover:bg-accent hover:text-accent-foreground transition-colors"
+                  title={t('achievements.streakTitle')}
+                >
+                  🔥 {user?.login_streak}{t('achievements.daysLetter')}
+                </Link>
+              )}
+            </p>
+          </div>
         </div>
         {/* Customize: wide screens only — below lg the Hub is a single column
             (it keeps the standard layout there). */}
@@ -806,30 +913,109 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* Upcoming event banner — only when the next event is within 30 days */}
-      {nextEvent && (
-        <Link
-          to={`/events/${nextEvent.id}`}
-          className="mb-12 border border-accent bg-accent/5 p-6 flex flex-wrap items-center justify-between gap-4 hover:bg-accent/10 transition-colors"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <CalendarDays size={20} strokeWidth={1.5} className="text-accent flex-shrink-0" />
-            <div className="min-w-0">
-              <p className="font-mono-label text-accent mb-1">{t('dashboard.upcomingEvent')}</p>
-              <p className="text-lg font-black tracking-tight text-foreground truncate">{nextEvent.title}</p>
-              <p className="text-sm text-muted-foreground">
-                {formatDate(nextEvent.start_date)}
-                {nextEvent.start_date !== nextEvent.end_date && <> → {formatDate(nextEvent.end_date)}</>}
-              </p>
+      {/* Live LAN tactical banner (when active) or upcoming event countdown */}
+      {nextEvent && (() => {
+        const localTodayStr = new Date().toLocaleDateString('sv-SE')
+        const eventLiveToday = nextEvent.start_date <= localTodayStr && localTodayStr <= nextEvent.end_date
+        return eventLiveToday ? (
+          <LiveLanBanner
+            eventId={nextEvent.id}
+            onFlashClick={kioskEnabled ? () => setFlashLanOpen(true) : undefined}
+            onStatusChanged={() => {
+              usersApi.getAll().then(setUsers).catch(() => {})
+            }}
+          />
+        ) : (
+          <Link
+            to={`/events/${nextEvent.id}`}
+            className="mb-6 border border-accent bg-accent/5 p-6 flex flex-wrap items-center justify-between gap-4 hover:bg-accent/10 transition-colors"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <CalendarDays size={20} strokeWidth={1.5} className="text-accent flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="font-mono-label text-accent mb-1">{t('dashboard.upcomingEvent')}</p>
+                <p className="text-lg font-black tracking-tight text-foreground truncate">{nextEvent.title}</p>
+                <p className="text-sm text-muted-foreground">
+                  {formatDate(nextEvent.start_date)}
+                  {nextEvent.start_date !== nextEvent.end_date && <> → {formatDate(nextEvent.end_date)}</>}
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <EventCountdown startDate={nextEvent.start_date} format="full" />
-          </div>
-        </Link>
-      )}
+            <div className="flex items-center gap-4 flex-shrink-0">
+              <EventCountdown startDate={nextEvent.start_date} format="full" />
+            </div>
+          </Link>
+        )
+      })()}
+      {nextEvent && <HypeTimelineBanner event={nextEvent} />}
       {nextEvent && trophiesEnabled && nextEvent.my_rsvp === 'in' && <TrophyVoteBanner eventId={nextEvent.id} />}
+      {weeklyChallengeEnabled && <WeeklyChallengeCard />}
+      {user && (
+        <HubMomentumCard
+          userId={user.id}
+          username={user.username}
+          avatarUrl={user.avatar_url}
+          xpEnabled={xpEnabled}
+          achievementsEnabled={achievementsEnabled}
+          loginStreak={user.login_streak ?? 0}
+          crewXp={crewXp}
+          hallOfFame={hallOfFame}
+        />
+      )}
       <BoosterBanner />
+
+      {warmupsEnabled && (
+        <section aria-label={t('warmups.sectionTitle')} className="mb-8 border border-border bg-card">
+          <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30">
+            <div className="flex items-center flex-wrap gap-2 min-w-0">
+              <Zap size={14} strokeWidth={2} className="text-accent flex-shrink-0" aria-hidden="true" />
+              <span className="font-mono-label text-xs text-foreground font-bold">{t('warmups.sectionTitle')}</span>
+              {warmupData && warmupData.pre_lan_count > 0 && (
+                <span className="font-mono-label text-[10px] px-2 py-0.5 border border-border bg-background text-muted-foreground">
+                  {warmupData.next_lan_title
+                    ? t('warmups.preLanCounterNamed', { count: warmupData.pre_lan_count, event: warmupData.next_lan_title })
+                    : t('warmups.preLanCounter', { count: warmupData.pre_lan_count })}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setWarmupModalOpen(true)}
+              className="min-h-[34px] px-3 py-1 border border-accent bg-accent/10 text-accent hover:bg-accent hover:text-accent-foreground font-mono-label text-[10px] inline-flex items-center gap-1 transition-colors"
+            >
+              <Plus size={12} strokeWidth={2} /> {t('warmups.launchCta')}
+            </button>
+          </div>
+          {warmupData && warmupData.sessions.length > 0 && (
+            <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+              {warmupData.sessions.map((s) => (
+                <WarmUpCard
+                  key={s.id}
+                  session={s}
+                  onUpdate={(next: WarmUpSession) => {
+                    setWarmupData((prev) => {
+                      if (!prev) return prev
+                      const sessions = next.status === 'cancelled'
+                        ? prev.sessions.filter((x) => x.id !== next.id)
+                        : prev.sessions.map((x) => (x.id === next.id ? next : x))
+                      return { ...prev, sessions }
+                    })
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          <CreateWarmUpModal
+            open={warmupModalOpen}
+            onClose={() => setWarmupModalOpen(false)}
+            onCreated={(created) => {
+              setWarmupData((prev) => prev
+                ? { ...prev, sessions: [created, ...prev.sessions], pre_lan_count: prev.pre_lan_count + 1 }
+                : { sessions: [created], pre_lan_count: 1, next_lan_title: nextEvent?.title ?? null })
+            }}
+          />
+        </section>
+      )}
 
       {/* Quick actions */}
       {!user?.profile_complete && (
@@ -883,6 +1069,13 @@ export default function Dashboard() {
       )}
 
       {viewer && <Lightbox items={viewer.items} index={viewer.index} onClose={() => setViewer(null)} />}
+      {flashLanOpen && (
+        <FlashLanModal
+          eventId={nextEvent?.id}
+          onClose={() => setFlashLanOpen(false)}
+          onUploaded={(item) => setRecentMedia((prev) => [item, ...prev].slice(0, RECENT_MEDIA_COUNT))}
+        />
+      )}
     </main>
     {draft && (
       <HubLayoutEditor

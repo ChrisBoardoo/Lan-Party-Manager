@@ -38,11 +38,16 @@ export function Boosters({
   const { t, i18n } = useTranslation()
   const limitReached = me.purchases_left === 0
   const canBuy = me.xp_balance != null && me.xp_balance >= me.booster_price && !limitReached
-  const nextPurchase = me.next_purchase_at
-    ? new Date(me.next_purchase_at.endsWith('Z') ? me.next_purchase_at : `${me.next_purchase_at}Z`).toLocaleDateString(
-        i18n.language, { weekday: 'long', day: 'numeric', month: 'long' },
-      )
+  const nextPurchaseDate = me.next_purchase_at
+    ? new Date(me.next_purchase_at.endsWith('Z') ? me.next_purchase_at : `${me.next_purchase_at}Z`)
     : null
+  const nextPurchaseIsToday = nextPurchaseDate != null && nextPurchaseDate.toDateString() === new Date().toDateString()
+  const nextPurchaseDay = nextPurchaseDate?.toLocaleDateString(
+    i18n.language, { weekday: 'long', day: 'numeric', month: 'long' },
+  ) ?? null
+  const nextPurchaseTime = nextPurchaseDate?.toLocaleTimeString(
+    i18n.language, { hour: '2-digit', minute: '2-digit' },
+  ) ?? null
   return (
     <section className="mb-14 grid gap-px bg-border border border-border lg:grid-cols-[1fr_auto]">
       <div className="bg-card p-6">
@@ -123,8 +128,10 @@ export function Boosters({
             </p>
             <p className="text-xs text-muted-foreground mt-1">{t('cards.shopHint')}</p>
             <p className={`font-mono-label text-[10px] mt-2 ${limitReached ? 'text-accent' : 'text-muted-foreground'}`}>
-              {limitReached && nextPurchase
-                ? t('cards.weeklyLimitReached', { date: nextPurchase })
+              {limitReached && nextPurchaseTime
+                ? (nextPurchaseIsToday
+                    ? t('cards.weeklyLimitReachedToday', { time: nextPurchaseTime })
+                    : t('cards.weeklyLimitReached', { date: nextPurchaseDay, time: nextPurchaseTime }))
                 : t('cards.purchasesLeft', { count: me.purchases_left ?? me.purchases_per_week, max: me.purchases_per_week })}
             </p>
           </div>

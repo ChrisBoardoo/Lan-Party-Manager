@@ -1,32 +1,37 @@
 import secrets
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File
-from sqlalchemy.orm import Session, joinedload
+from fastapi.responses import Response
+from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, select, text
 
 from database import get_db
 from models import (
     AppSetting, LanEvent, EventRSVP, EventInvite, Expense, SettlementPayment, SettlementPlan, Transfer,
     Announcement, CapturedMatch, Card, CardBooster, CardFace, CardListing, ChatMessage, ChatMessageMention,
-    ChatMessageReaction, ChatPollOption, ChatPollVote, EventChecklist, EventChecklistField, EventFloorplan,
-    EventFloorplanSeat, EventMeal,
+    ChatMessageReaction, ChatPollOption, ChatPollVote, EventBingoCell, EventBingoVote, EventCarpool, EventCarpoolPassenger, EventFloorplan,
+    EventFloorplanSeat, EventChecklist, EventChecklistField, EventMeal,
     EventMealLike, EventReminderSent,
     GameServer, GameSession, GearItem,
     EventTrophy, EventTrophyWinner, GroceryItem, LanCountdownSent, LolMatch, MediaItem, RecapShare,
-    SouvenirDeck, SouvenirWithdrawalRequest, Tournament,
+    ScheduleBlock, SouvenirDeck, SouvenirWithdrawalRequest, Tournament, WarmUpSession,
 )
 from schemas import (
     EventCreate, EventUpdate, EventOut, EventRSVPIn, EventRSVPAdjust, EventInviteOut, EventInviteValidate,
 )
 from auth import get_current_user, require_admin, require_treasurer
 from activity import add_activity, add_audit
-from event_utils import has_started, local_today
+from event_utils import has_started, local_now, local_to_utc, local_today
 from limiter import limiter
 from discord_notify import send_event_announcement
 from uploads import remove_upload, rotate_image_file, save_image_upload
 from router_chat import PIN_KEY as CHAT_PIN_KEY, UPLOAD_SUBDIR as CHAT_UPLOAD_SUBDIR, thread_event
 from router_meals import UPLOAD_SUBDIR as MEAL_UPLOAD_SUBDIR
+from router_presence import effective_live_status
+from router_settings import get_setting, is_feature_enabled
+from ics_utils import build_event_ics
+import achievements
 import models
 
 router = APIRouter()
@@ -328,7 +333,7 @@ def delete_event(
 # Kept but detached: the players' history outlives the event row. Expenses
 # show up again in the treasury's "unassigned" banner for the treasurer to
 # re-file; photos stay in the gallery.
-_DETACHED = (Expense, MediaItem, Tournament, LolMatch, GameSession, CapturedMatch)
+_DETACHED = (Expense, MediaItem, Tournament, LolMatch, GameSession, CapturedMatch, WarmUpSession)
 # Deleted with it: they mean nothing without the event. Transfers and paid
 # markers are listed for completeness only: delete_event refuses while any
 # exists (_payments_recorded), so each one goes through its own audited
@@ -338,7 +343,7 @@ _DETACHED = (Expense, MediaItem, Tournament, LolMatch, GameSession, CapturedMatc
 _DELETED = (
     SettlementPayment, Transfer, SettlementPlan, Announcement, EventInvite, EventReminderSent,
     LanCountdownSent, GearItem, GroceryItem, RecapShare, EventChecklist, CardFace, SouvenirDeck,
-    GameServer, EventFloorplanSeat, EventFloorplan,
+    GameServer, EventFloorplanSeat, EventFloorplan, EventBingoCell, EventCarpool,
 )
 
 
@@ -412,6 +417,9 @@ def _clear_event_children(db: Session, event: LanEvent) -> tuple[list[str], list
         db.query(AppSetting).filter(AppSetting.key == CHAT_PIN_KEY).update(
             {AppSetting.value: None}, synchronize_session=False
         )
+        db.query(WarmUpSession).filter(WarmUpSession.chat_message_id.in_(messages)).update(
+            {WarmUpSession.chat_message_id: None}, synchronize_session=False
+        )
         for model in (ChatPollVote, ChatPollOption, ChatMessageMention, ChatMessageReaction):
             db.query(model).filter(model.message_id.in_(messages)).delete(synchronize_session=False)
         chat_images = [
@@ -432,6 +440,12 @@ def _clear_event_children(db: Session, event: LanEvent) -> tuple[list[str], list
         ).all()
     ]
     db.query(EventMeal).filter(EventMeal.event_id == event.id).delete(synchronize_session=False)
+    bingo_cells = select(EventBingoCell.id).where(EventBingoCell.event_id == event.id)
+    db.query(EventBingoVote).filter(EventBingoVote.cell_id.in_(bingo_cells)).delete(synchronize_session=False)
+    carpool_ids = select(EventCarpool.id).where(EventCarpool.event_id == event.id)
+    db.query(EventCarpoolPassenger).filter(EventCarpoolPassenger.carpool_id.in_(carpool_ids)).delete(
+        synchronize_session=False
+    )
     for model in _DELETED:
         db.query(model).filter(model.event_id == event.id).delete(synchronize_session=False)
     return chat_images, meal_images
@@ -452,6 +466,8 @@ def rsvp_in(
     _refuse_if_locked(db, event)
 
     _rsvp_in(db, event, current_user.id, data.arrival_date, data.departure_date)
+    db.flush()
+    achievements.sync_user_achievements(db, current_user, notify=True)
     db.commit()
     return {"status": "in", "arrival_date": data.arrival_date, "departure_date": data.departure_date}
 
@@ -632,6 +648,156 @@ def lookup_event_invite(db: Session, code: str) -> tuple[LanEvent, bool] | tuple
     return event, full
 
 
+@router.get("/{event_id}/live")
+def get_event_live(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Aggregate everything happening right now during an active LAN (1.8.0-rc2 Jalon 3)."""
+    event = db.query(LanEvent).filter(LanEvent.id == event_id).first()
+    if not event:
+        raise HTTPException(404, "Event not found")
+
+    today = local_today(db)
+    here_now = local_now(db)
+    now_utc = datetime.utcnow()
+    is_live = event.start_date <= today <= event.end_date
+
+    now_slots = []
+    next_slots = []
+    if is_feature_enabled(db, "planning"):
+        horizon = here_now + timedelta(hours=6)
+        blocks = (
+            db.query(ScheduleBlock)
+            .filter(
+                ScheduleBlock.event_id == event_id,
+                ScheduleBlock.status == "locked",
+                ScheduleBlock.locked_start.isnot(None),
+                ScheduleBlock.locked_end.isnot(None),
+                ScheduleBlock.locked_end > here_now,
+                ScheduleBlock.locked_start <= horizon,
+            )
+            .order_by(ScheduleBlock.locked_start.asc())
+            .limit(8)
+            .all()
+        )
+        for b in blocks:
+            item = {
+                "id": b.id,
+                "game": b.game,
+                "start": local_to_utc(db, b.locked_start).isoformat(),
+                "end": local_to_utc(db, b.locked_end).isoformat(),
+                "color": b.color,
+            }
+            if b.locked_start <= here_now < b.locked_end:
+                now_slots.append(item)
+            elif b.locked_start > here_now:
+                next_slots.append(item)
+
+    active_tournaments = []
+    tournaments = (
+        db.query(Tournament)
+        .options(selectinload(Tournament.matches))
+        .filter(
+            Tournament.event_id == event_id,
+            Tournament.status.notin_(("pending", "completed")),
+        )
+        .order_by(Tournament.id.asc())
+        .all()
+    )
+    for t in tournaments:
+        pending_matches = sum(1 for m in t.matches if m.status != "completed" and m.team_a_id and m.team_b_id)
+        active_tournaments.append(
+            {
+                "id": t.id,
+                "game_name": t.game_name,
+                "bracket_type": t.bracket_type,
+                "status": t.status,
+                "pending_matches": pending_matches,
+            }
+        )
+
+    upcoming_meals = []
+    if is_feature_enabled(db, "meals"):
+        meals = (
+            db.query(EventMeal)
+            .options(joinedload(EventMeal.chef))
+            .filter(EventMeal.event_id == event_id, EventMeal.meal_date == today)
+            .order_by(EventMeal.id.asc())
+            .all()
+        )
+        slot_order = {"breakfast": 0, "lunch": 1, "dinner": 2, "snack": 3}
+        meals.sort(key=lambda m: (slot_order.get(m.slot, 9), m.id))
+        for ml in meals:
+            upcoming_meals.append(
+                {
+                    "id": ml.id,
+                    "slot": ml.slot,
+                    "title": ml.title,
+                    "chef_username": ml.chef.username if ml.chef else None,
+                }
+            )
+
+    my_seat_number = None
+    if is_feature_enabled(db, "floorplan"):
+        seat_row = (
+            db.query(EventFloorplanSeat.seat_number)
+            .filter(EventFloorplanSeat.event_id == event_id, EventFloorplanSeat.user_id == current_user.id)
+            .first()
+        )
+        if seat_row is not None:
+            my_seat_number = seat_row[0]
+
+    crew_statuses = []
+    attendees = (
+        db.query(models.User)
+        .join(EventRSVP, EventRSVP.user_id == models.User.id)
+        .filter(
+            EventRSVP.event_id == event_id,
+            EventRSVP.status == "in",
+            models.User.is_active.is_(True),
+            models.User.deleted_at.is_(None),
+        )
+        .all()
+    )
+    for u in attendees:
+        st, note = effective_live_status(u, now_utc)
+        if st:
+            crew_statuses.append(
+                {
+                    "user_id": u.id,
+                    "username": u.username,
+                    "avatar_url": u.avatar_url,
+                    "live_status": st,
+                    "live_status_note": note,
+                }
+            )
+
+    checked_in_count = 0
+    if is_feature_enabled(db, "floorplan"):
+        checked_in_count = int(
+            db.query(func.count(EventFloorplanSeat.id))
+            .filter(EventFloorplanSeat.event_id == event.id, EventFloorplanSeat.checked_in_at.isnot(None))
+            .scalar()
+            or 0
+        )
+
+    return {
+        "event_id": event.id,
+        "event_title": event.title,
+        "is_live": is_live,
+        "server_time": now_utc.isoformat(),
+        "now_slots": now_slots,
+        "next_slots": next_slots[:4],
+        "active_tournaments": active_tournaments,
+        "upcoming_meals": upcoming_meals,
+        "my_seat_number": my_seat_number,
+        "checked_in_count": checked_in_count,
+        "crew_statuses": crew_statuses,
+    }
+
+
 @router.get("/invite/validate/{code}", response_model=EventInviteValidate)
 @limiter.limit("20/minute")
 def validate_event_invite(request: Request, code: str, db: Session = Depends(get_db)):
@@ -645,4 +811,39 @@ def validate_event_invite(request: Request, code: str, db: Session = Depends(get
         event_title=event.title,
         event_start=event.start_date,
         event_end=event.end_date,
+    )
+
+
+@router.get("/{event_id}/calendar.ics")
+def export_event_ics(
+    event_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    event = db.query(LanEvent).filter(LanEvent.id == event_id).first()
+    if not event:
+        raise HTTPException(404, "Event not found")
+    rsvp = (
+        db.query(EventRSVP)
+        .filter(EventRSVP.event_id == event_id, EventRSVP.user_id == current_user.id, EventRSVP.status == "in")
+        .first()
+    )
+    start_d = (rsvp.arrival_date if rsvp and rsvp.arrival_date else event.start_date)
+    end_d = (rsvp.departure_date if rsvp and rsvp.departure_date else event.end_date)
+    base = (get_setting(db, "app_url") or str(request.base_url)).strip().rstrip("/")
+    ics = build_event_ics(
+        event_id=event.id,
+        title=event.title,
+        start_date=start_d,
+        end_date=end_d,
+        location=event.location,
+        description=event.description,
+        url=f"{base}/events/{event.id}" if base else None,
+    )
+    safe_slug = "".join(c if c.isalnum() or c in "-_" else "-" for c in event.title.lower()).strip("-") or f"lan-{event.id}"
+    return Response(
+        content=ics,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_slug[:48]}.ics"'},
     )

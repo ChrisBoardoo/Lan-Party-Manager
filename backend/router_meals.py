@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+import achievements
 from activity import add_audit, clip
 from auth import get_current_user
 from database import get_db
@@ -192,6 +193,11 @@ def create_meal(
         created_by=current_user.id,
     )
     db.add(meal)
+    db.flush()
+    if meal.chef_user_id:
+        chef = db.query(User).filter(User.id == meal.chef_user_id).first()
+        if chef:
+            achievements.sync_user_achievements(db, chef, notify=True)
     db.commit()
     db.refresh(meal)
     from xp import invalidate_ledger
@@ -248,6 +254,11 @@ def update_meal(
         )
         meal.chef_user_id = data.chef_user_id
 
+    db.flush()
+    if meal.chef_user_id:
+        chef = db.query(User).filter(User.id == meal.chef_user_id).first()
+        if chef:
+            achievements.sync_user_achievements(db, chef, notify=True)
     db.commit()
     from xp import invalidate_ledger
     invalidate_ledger()
@@ -305,6 +316,11 @@ async def upload_meal_photo(
         replaces=meal.photo_url,
     )
     meal.photo_url = url
+    db.flush()
+    if meal.chef_user_id:
+        chef = db.query(User).filter(User.id == meal.chef_user_id).first()
+        if chef:
+            achievements.sync_user_achievements(db, chef, notify=True)
     db.commit()
     db.refresh(meal)
     event = db.query(LanEvent).filter(LanEvent.id == meal.event_id).first()
@@ -371,6 +387,12 @@ def toggle_meal_like(
     else:
         db.add(EventMealLike(meal_id=meal_id, user_id=current_user.id))
         try:
+            db.flush()
+            achievements.sync_user_achievements(db, current_user, notify=True)
+            if meal.chef_user_id:
+                chef = db.query(User).filter(User.id == meal.chef_user_id).first()
+                if chef:
+                    achievements.sync_user_achievements(db, chef, notify=True)
             db.commit()
         except IntegrityError:
             db.rollback()

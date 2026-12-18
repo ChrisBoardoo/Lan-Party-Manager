@@ -56,6 +56,20 @@ interface AppConfigContextType {
   floorplanEnabled: boolean
   /** Kiosk Soundboard (requires kiosk_enabled). */
   soundboardEnabled: boolean
+  /** Ambient Kiosk display enabled by admin. */
+  kioskEnabled: boolean
+  /** WAN Warmup express gaming sessions between LANs. */
+  warmupsEnabled: boolean
+  /** 100 Achievements (« Succès »), daily streaks & unified notifications. */
+  achievementsEnabled: boolean
+  /** Collaborative LAN Bingo per event. */
+  bingoEnabled: boolean
+  /** Event Carpool & PC Trunk sharing per event. */
+  carpoolEnabled: boolean
+  /** Rotating weekly community crew challenge. */
+  weeklyChallengeEnabled: boolean
+  /** Opt-in Sunday evening weekly crew digest email. */
+  weeklyDigestEnabled: boolean
   /** False until the first /public-config response lands. Route guards for opt-in
    *  features must wait for this: their flags start false, so deciding before the
    *  config arrives bounces a legitimate deep link straight back to the hub. */
@@ -101,6 +115,13 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   const [mealsEnabled, setMealsEnabled] = useState(false)
   const [floorplanEnabled, setFloorplanEnabled] = useState(false)
   const [soundboardEnabled, setSoundboardEnabled] = useState(false)
+  const [kioskEnabled, setKioskEnabled] = useState(false)
+  const [warmupsEnabled, setWarmupsEnabled] = useState(false)
+  const [achievementsEnabled, setAchievementsEnabled] = useState(false)
+  const [bingoEnabled, setBingoEnabled] = useState(false)
+  const [carpoolEnabled, setCarpoolEnabled] = useState(false)
+  const [weeklyChallengeEnabled, setWeeklyChallengeEnabled] = useState(false)
+  const [weeklyDigestEnabled, setWeeklyDigestEnabled] = useState(false)
   const [configLoaded, setConfigLoaded] = useState(false)
 
   const refreshConfig = useCallback(async () => {
@@ -139,6 +160,13 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setMealsEnabled(!!data.meals_enabled)
       setFloorplanEnabled(!!data.floorplan_enabled)
       setSoundboardEnabled(!!data.soundboard_enabled)
+      setKioskEnabled(!!data.kiosk_enabled)
+      setWarmupsEnabled(!!data.warmups_enabled)
+      setAchievementsEnabled(!!data.achievements_enabled)
+      setBingoEnabled(!!data.bingo_enabled)
+      setCarpoolEnabled(!!data.carpool_enabled)
+      setWeeklyChallengeEnabled(!!data.weekly_challenge_enabled)
+      setWeeklyDigestEnabled(!!data.weekly_digest_enabled)
     } catch {
       setCurrency(DEFAULT_CURRENCY)
       setTreasuryEnabled(true)
@@ -172,6 +200,13 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setMealsEnabled(false)
       setFloorplanEnabled(false)
       setSoundboardEnabled(false)
+      setKioskEnabled(false)
+      setWarmupsEnabled(false)
+      setAchievementsEnabled(false)
+      setBingoEnabled(false)
+      setCarpoolEnabled(false)
+      setWeeklyChallengeEnabled(false)
+      setWeeklyDigestEnabled(false)
     } finally {
       // Set even on failure: a guard that waits forever is worse than one that
       // falls back to defaults and lets the user move.
@@ -186,7 +221,7 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   }, [user, refreshConfig])
 
   return (
-    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, avatarFramesEnabled, pushEnabled, serversEnabled, merchEnabled, merchHasItems, duelsEnabled, trackingEnabled, predictionsEnabled, mealsEnabled, floorplanEnabled, soundboardEnabled, configLoaded, refreshConfig }}>
+    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, avatarFramesEnabled, pushEnabled, serversEnabled, merchEnabled, merchHasItems, duelsEnabled, trackingEnabled, predictionsEnabled, mealsEnabled, floorplanEnabled, soundboardEnabled, kioskEnabled, warmupsEnabled, achievementsEnabled, bingoEnabled, carpoolEnabled, weeklyChallengeEnabled, weeklyDigestEnabled, configLoaded, refreshConfig }}>
       {children}
     </AppConfigContext.Provider>
   )
@@ -197,3 +232,5 @@ export const useAppConfig = () => {
   if (!ctx) throw new Error('useAppConfig must be inside AppConfigProvider')
   return ctx
 }
+
+export const useOptionalAppConfig = () => useContext(AppConfigContext)

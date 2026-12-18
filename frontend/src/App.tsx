@@ -21,6 +21,7 @@ import Footer from './components/Footer'
 import AnnouncementBanner from './components/AnnouncementBanner'
 import PwaInstallBanner from './components/PwaInstallBanner'
 import TrophyVoteModal from './components/trophies/TrophyVoteModal'
+import AchievementToast from './components/achievements/AchievementToast'
 import WhatsNewModal from './components/WhatsNewModal'
 import { markWhatsNewSeen, unseenWhatsNewItems } from './lib/whatsNew'
 
@@ -231,6 +232,7 @@ function Layout({ children }: { children: ReactNode }) {
       <Footer />
       <MobileBottomNav />
       <TrophyVoteModal />
+      <AchievementToast />
       <WhatsNewGate />
     </div>
   )
@@ -297,7 +299,8 @@ function AppRoutes() {
       <Route path="/duels/:id" element={<Protected><Layout><DuelsOnly><DuelPage /></DuelsOnly></Layout></Protected>} />
       <Route path="/collection" element={<Protected><Layout><CardsOnly><CollectionPage /></CardsOnly></Layout></Protected>} />
       <Route path="/collection/:userId" element={<Protected><Layout><CardsOnly><CollectionPage /></CardsOnly></Layout></Protected>} />
-      <Route path="/games-finder" element={<Protected><Layout><GamesOnly><Games /></GamesOnly></Layout></Protected>} />
+      <Route path="/games" element={<Protected><Layout><GamesOnly><Games /></GamesOnly></Layout></Protected>} />
+      <Route path="/games-finder" element={<Navigate to="/games" replace />} />
       <Route path="/merch" element={<Protected><Layout><MerchOnly><MerchPage /></MerchOnly></Layout></Protected>} />
       <Route path="/settings" element={<Protected><Layout><Settings /></Layout></Protected>} />
       <Route path="/audit" element={<Protected><Layout><AuditLog /></Layout></Protected>} />

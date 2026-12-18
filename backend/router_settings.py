@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from datetime import date
@@ -85,6 +85,18 @@ ALLOWED_KEYS = {
     # Kiosk Soundboard (router_soundboard.py): off by default, requires kiosk_enabled.
     "soundboard_enabled",
     "soundboard_cooldown_s",
+    # WAN Warmup quick gaming sessions (router_warmups.py): off by default.
+    "warmups_enabled",
+    # 100 Achievements & daily streaks (achievements.py): off by default.
+    "achievements_enabled",
+    # Collaborative LAN Bingo (router_bingo.py): off by default.
+    "bingo_enabled",
+    # Event Carpool & PC Trunk sharing (router_carpool.py): off by default.
+    "carpool_enabled",
+    # Rotating community Weekly Challenge (weekly_challenge.py): off by default.
+    "weekly_challenge_enabled",
+    # Opt-in Sunday evening crew digest email (digest.py): off by default.
+    "weekly_digest_enabled",
     # The day cards started counting (ISO date): boosters are earned from it,
     # nothing before (no backfill). Set when cards are first switched on; an
     # admin may move it back to pay out a past LAN.
@@ -168,7 +180,7 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
                 its own shop — see router_merch.py)
     - duels:    opt-in, default OFF, and only with mini-games on, whose page
                 they live in (chess between two members — see duels.py)
-    - treasury: default ON, but auto-hidden when prizes is enabled
+    - treasury: default ON, opt-out (can be enabled alongside prizes since 1.9.0-rc3)
     - streams:  default ON, opt-out (not every LAN has a streamer in their ranks)
     - merch_size: default ON, opt-out (not every crew does event merch/t-shirts)
     """
@@ -194,7 +206,7 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
     if feature == "games":
         return get_setting(db, "games_enabled") == "true"
     if feature == "treasury":
-        return get_setting(db, "treasury_enabled") != "false" and not prizes_enabled
+        return get_setting(db, "treasury_enabled") != "false"
     if feature == "streams":
         return get_setting(db, "streams_enabled") != "false"
     if feature == "merch_size":
@@ -235,6 +247,20 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
         return get_setting(db, "floorplan_enabled") == "true"
     if feature == "soundboard":
         return get_setting(db, "soundboard_enabled") == "true" and get_setting(db, "kiosk_enabled") == "true"
+    if feature == "warmups":
+        return get_setting(db, "warmups_enabled") == "true"
+    if feature == "achievements":
+        return get_setting(db, "achievements_enabled") == "true"
+    if feature == "kiosk":
+        return get_setting(db, "kiosk_enabled") == "true"
+    if feature == "bingo":
+        return get_setting(db, "bingo_enabled") == "true"
+    if feature == "carpool":
+        return get_setting(db, "carpool_enabled") == "true"
+    if feature == "weekly_challenge":
+        return get_setting(db, "weekly_challenge_enabled") == "true"
+    if feature == "weekly_digest":
+        return get_setting(db, "weekly_digest_enabled") == "true"
     if feature.startswith("tracking_"):
         # A tracked game (tracked_games.py): opt-in, default OFF, one flag per game.
         return get_setting(db, f"{feature}_enabled") == "true"
@@ -393,6 +419,13 @@ def get_public_config(db: Session = Depends(get_db), _: User = Depends(get_curre
         "meals_enabled": is_feature_enabled(db, "meals"),
         "floorplan_enabled": is_feature_enabled(db, "floorplan"),
         "soundboard_enabled": is_feature_enabled(db, "soundboard"),
+        "kiosk_enabled": is_feature_enabled(db, "kiosk"),
+        "warmups_enabled": is_feature_enabled(db, "warmups"),
+        "achievements_enabled": is_feature_enabled(db, "achievements"),
+        "bingo_enabled": is_feature_enabled(db, "bingo"),
+        "carpool_enabled": is_feature_enabled(db, "carpool"),
+        "weekly_challenge_enabled": is_feature_enabled(db, "weekly_challenge"),
+        "weekly_digest_enabled": is_feature_enabled(db, "weekly_digest"),
         "tracking_enabled": any_tracking_enabled(db),
     }
 
@@ -471,6 +504,84 @@ def discord_test(
     return {"ok": True}
 
 
+_UPDATE_CHECK_CACHE: dict[str, object] = {"ts": 0.0, "data": None}
+_UPDATE_CHECK_TTL = 86400  # 24h
+_GITHUB_LATEST_URL = "https://api.github.com/repos/ChrisBoardoo/Lan-Party-Manager/releases/latest"
+
+
+def _parse_semver(tag: str) -> tuple[int, ...]:
+    clean = tag.strip().lstrip("vV").split("-", 1)[0]
+    parts = []
+    for p in clean.split("."):
+        try:
+            parts.append(int(p))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts)
+
+
+@router.get("/update-check")
+def check_for_updates(
+    request: Request,
+    force: bool = False,
+    _: User = Depends(require_admin),
+):
+    """Admin-only, non-blocking check against GitHub latest release (24h cache, silent offline)."""
+    import json
+    import time
+    import urllib.request
+    from pathlib import Path
+
+    # Prefer request.app.version (from backend/main.py, always bundled in Docker
+    # images and verified by check_version_sync.py) over repo-root version.json,
+    # which sits outside the ./backend Docker build context on Raspberry Pi.
+    current = (getattr(request.app, "version", None) or "").strip()
+    if not current:
+        vpath = Path(__file__).resolve().parent.parent / "version.json"
+        if vpath.is_file():
+            try:
+                current = json.loads(vpath.read_text(encoding="utf-8")).get("version") or ""
+            except Exception:
+                pass
+    current = current or "0.0.0"
+
+    now = time.time()
+    cached = _UPDATE_CHECK_CACHE.get("data")
+    if not force and cached and (now - float(_UPDATE_CHECK_CACHE.get("ts") or 0.0)) < _UPDATE_CHECK_TTL:
+        return cached
+
+    result = {
+        "current_version": current,
+        "latest_version": None,
+        "update_available": False,
+        "release_url": "https://github.com/ChrisBoardoo/Lan-Party-Manager/releases",
+        "status": "offline",
+    }
+    try:
+        req = urllib.request.Request(
+            _GITHUB_LATEST_URL,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": f"LPM/{current}"},
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        tag = str(payload.get("tag_name") or "").strip()
+        if tag:
+            latest = tag.lstrip("vV")
+            result = {
+                "current_version": current,
+                "latest_version": latest,
+                "update_available": _parse_semver(latest) > _parse_semver(current),
+                "release_url": str(payload.get("html_url") or result["release_url"]),
+                "status": "ok",
+            }
+    except Exception:
+        pass
+
+    _UPDATE_CHECK_CACHE["ts"] = now
+    _UPDATE_CHECK_CACHE["data"] = result
+    return result
+
+
 @router.put("/{key}", response_model=AppSettingOut)
 def upsert_setting(
     key: str,
@@ -509,6 +620,11 @@ def upsert_setting(
         db.add(s)
     db.commit()
     db.refresh(s)
+    if key == "achievements_enabled" and data.value == "true":
+        from achievements import backfill_achievements
+
+        backfill_achievements(db)
+        db.commit()
     from xp import invalidate_ledger  # lazy: xp imports this module
 
     invalidate_ledger()  # a flag or cards_since changed what the ledger counts

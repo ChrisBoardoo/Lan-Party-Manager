@@ -229,3 +229,46 @@ class LanCountdownSent(Base):
     sent_at = Column(DateTime, server_default=func.now())
 
     __table_args__ = (UniqueConstraint("event_id", "user_id", "days_before"),)
+
+
+class EventBingoCell(Base):
+    """One cell of a collaborative LAN Bingo board (1.8.0-rc2 Jalon 4)."""
+    __tablename__ = "event_bingo_cells"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=False, index=True)
+    grid_size = Column(Integer, nullable=False, default=4, server_default="4")
+    position = Column(Integer, nullable=False)
+    label = Column(String(100), nullable=False)
+    status = Column(String(16), nullable=False, default="open", server_default="open")  # open | pending | validated
+    claimed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    claimed_note = Column(String(200), nullable=True)
+    claimed_at = Column(DateTime, nullable=True)
+    media_id = Column(Integer, ForeignKey("media_items.id"), nullable=True)
+    validated_at = Column(DateTime, nullable=True)
+
+    event = relationship("LanEvent")
+    claimer = relationship("User", foreign_keys=[claimed_by])
+    media = relationship("MediaItem", foreign_keys=[media_id])
+    votes = relationship("EventBingoVote", back_populates="cell", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("event_id", "position", name="uq_event_bingo_cell_pos"),
+    )
+
+
+class EventBingoVote(Base):
+    """Peer validation vote for a pending LAN Bingo claim."""
+    __tablename__ = "event_bingo_votes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    cell_id = Column(Integer, ForeignKey("event_bingo_cells.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
+
+    cell = relationship("EventBingoCell", back_populates="votes")
+    user = relationship("User")
+
+    __table_args__ = (
+        UniqueConstraint("cell_id", "user_id", name="uq_event_bingo_vote"),
+    )

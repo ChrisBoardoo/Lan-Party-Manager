@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session, selectinload
 
+import achievements
 import cards
 import predictions as pred
 from auth import get_current_user
@@ -152,6 +153,8 @@ def place_prediction(
                 wager_xp=data.wager_xp,
             )
         )
+    db.flush()
+    achievements.sync_user_achievements(db, current_user, notify=True)
     db.commit()
 
     rows = db.query(MatchPrediction).filter(MatchPrediction.match_id == match_id).all()

@@ -7,6 +7,7 @@ import {
   FloorplanSeatBooking,
   FloorplanTable,
 } from '../../types'
+import { LIVE_STATUS_BY_ID } from '../../lib/liveStatus'
 import {
   ComputedSeat,
   FloorplanErgonomics,
@@ -594,6 +595,16 @@ export default function Floorplan2DBlueprint({
                 stroke={stroke}
                 strokeWidth={isSelected ? 0.06 : 0.035}
               />
+              {booking?.live_status && (
+                <circle
+                  cx={0.2}
+                  cy={-0.2}
+                  r={0.075}
+                  fill={LIVE_STATUS_BY_ID[booking.live_status]?.dotColor ?? '#34D399'}
+                  stroke="#0A0A0A"
+                  strokeWidth={0.025}
+                />
+              )}
               <text
                 x={0}
                 y={0.07}

@@ -32,11 +32,11 @@ from router_presence import is_user_online
 from event_utils import current_event, local_day_start_utc, local_now, local_to_utc
 from tournament_stats import decided_at, team_records, tournament_load_options, winning_team_id
 from router_trophies import revealed_editions, vote_turnout
-from router_media import best_media_query, hydrate_reactions
+from router_media import best_media_query, hydrate_reactions, kiosk_last_flash
 from router_servers import servers_for
 from cosmetics import crew_styles
 import predictions as predictions_svc
-from router_floorplan import kiosk_seats_by_user
+from router_floorplan import kiosk_last_checkin, kiosk_seats_by_user
 from router_soundboard import kiosk_last_sound
 from router_merch import KIOSK_OWNERS, KIOSK_SETTING as MERCH_KIOSK_KEY, kiosk_items as merch_kiosk_items
 
@@ -317,6 +317,25 @@ class KioskSoundEvent(BaseModel):
     triggered_at: datetime
 
 
+class KioskFlashEvent(BaseModel):
+    """Latest Flash LAN photo dropped directly onto the Kiosk (fresh < 60 s)."""
+    id: str
+    media_id: int
+    image_url: str
+    thumbnail_url: Optional[str] = None
+    caption: Optional[str] = None
+    triggered_by: str
+    triggered_at: datetime
+
+
+class KioskCheckinEvent(BaseModel):
+    """Latest Day-D physical seat check-in welcome banner on the Kiosk (fresh < 25 s)."""
+    id: str
+    username: str
+    seat_number: int
+    checked_in_at: datetime
+
+
 class KioskSummary(BaseModel):
     server_time: datetime
     event: Optional[KioskEvent]
@@ -353,6 +372,9 @@ class KioskSummary(BaseModel):
     merch: list[KioskMerchItem] = []
     # Latest soundboard trigger (soundboard_enabled AND kiosk_enabled).
     soundboard_event: Optional[KioskSoundEvent] = None
+    # Latest Flash LAN photo drop (kiosk_enabled).
+    flash_event: Optional[KioskFlashEvent] = None
+    checkin_event: Optional[KioskCheckinEvent] = None
 
 
 # ── Helpers for the summary ───────────────────────────────────────────────────
@@ -536,8 +558,9 @@ def kiosk_summary(
     # not this one's, and that's what we exclude.
     def wall_scope(q):
         q = q.filter(
+            MediaItem.source != "bingo",
             (MediaItem.file_type == "image")
-            | ((MediaItem.file_type == "video") & MediaItem.mime_type.in_(WALL_VIDEO_MIME))
+            | ((MediaItem.file_type == "video") & MediaItem.mime_type.in_(WALL_VIDEO_MIME)),
         )
         if event:
             q = q.filter((MediaItem.event_id == event.id) | (MediaItem.event_id.is_(None)))
@@ -713,5 +736,11 @@ def kiosk_summary(
         merch=merch,
         soundboard_event=(
             KioskSoundEvent(**sb) if (sb := kiosk_last_sound(db)) is not None else None
+        ),
+        flash_event=(
+            KioskFlashEvent(**fe) if (fe := kiosk_last_flash(db)) is not None else None
+        ),
+        checkin_event=(
+            KioskCheckinEvent(**ce) if (ce := kiosk_last_checkin(db)) is not None else None
         ),
     )

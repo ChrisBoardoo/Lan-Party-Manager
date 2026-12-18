@@ -240,6 +240,208 @@ export const WHATS_NEW: Record<string, WhatsNewItem[]> = {
       },
     },
   ],
+  '1.8': [
+    {
+      key: 'warmups',
+      when: (c) => c.warmupsEnabled,
+      fr: {
+        title: 'WAN Warmup',
+        text: "Lance une session de jeu express entre deux LANs depuis le Hub ou le Craving Chat, collecte les « J'y serai / En retard / Absent » en 1 tap et reçois un rappel push 15 min avant le lancement.",
+      },
+      en: {
+        title: 'WAN Warmup',
+        text: 'Spin up an express gaming session between LANs from the Hub or Craving Chat, collect 1-tap RSVPs, and get a push reminder 15 minutes before kickoff.',
+      },
+    },
+    {
+      key: 'achievements',
+      when: (c) => c.achievementsEnabled,
+      fr: {
+        title: '100 Succès & Streaks quotidiens',
+        text: "Débloque 100 succès automatiques (dont 10 secrets cachés), construis ta série de connexion 🔥 et reçois les notifications dans l'app, en PWA mobile et sur l'app Desktop.",
+      },
+      en: {
+        title: '100 Achievements & Daily Streaks',
+        text: 'Unlock 100 automatic milestones (including 10 hidden secrets), grow your daily connection streak 🔥, and get alerts in-app, on mobile PWA, and on Desktop.',
+      },
+    },
+    {
+      key: 'profileTabs',
+      fr: {
+        title: 'Profil & fiches joueurs repensés',
+        text: 'Retrouve ton profil en 4 onglets fluides (Aperçu, Succès & Trophées, Jeux & Setup, Compte & Appareil) pensés pour le web comme pour le mobile.',
+      },
+      en: {
+        title: 'Redesigned Profiles & Player Cards',
+        text: 'Browse your profile across 4 clean tabs (Overview, Achievements & Trophies, Games & Setup, Account & Device) built for mobile and desktop.',
+      },
+    },
+    {
+      key: 'liveLan',
+      fr: {
+        title: 'Mode LIVE LAN & Statut 1 tap',
+        text: "Pendant la LAN, le Hub passe en direct : planning à l'instant T, ton poste 3D et ton statut dispo / en jeu / miam / sieste en 1 tap.",
+      },
+      en: {
+        title: 'LIVE LAN Mode & 1-Tap Status',
+        text: 'While a LAN is live, the Hub switches to mission control: current schedule, your 3D seat, and 1-tap Available / In Game / Eating / Napping status.',
+      },
+    },
+    {
+      key: 'flashMatchPush',
+      when: (c) => c.kioskEnabled || c.pushEnabled,
+      fr: {
+        title: 'Flash LAN Kiosque & Alerte Match',
+        text: "Envoie une photo plein écran instantanée sur le Kiosque, et reçois une alerte Push avec les numéros de sièges 3D dès que ton match est prêt.",
+      },
+      en: {
+        title: 'Flash LAN Kiosk & Match Alerts',
+        text: 'Beam an instant full-screen photo onto the Kiosk, and get Push alerts with 3D seat numbers as soon as your match is ready.',
+      },
+    },
+    {
+      key: 'bingoLan',
+      when: (c) => c.bingoEnabled,
+      fr: {
+        title: 'Bingo LAN collaboratif',
+        text: "Grille 3×3 ou 4×4 partagée de moments cultes avec preuve photo, validation à 2 votes entre joueurs, +25 XP/case et +50 XP/ligne.",
+      },
+      en: {
+        title: 'Collaborative LAN Bingo',
+        text: 'Shared 3×3 or 4×4 LAN moments board with photo proof, 2-peer validation, +25 XP per square and +50 XP per completed line.',
+      },
+    },
+    {
+      key: 'tournamentFormats',
+      fr: {
+        title: 'Tous les formats de tournois',
+        text: 'Double élimination (WB/LB/Reset), Poules → Playoffs, Système Suisse, Grand Prix FFA à points et petite finale 3e place.',
+      },
+      en: {
+        title: 'All Tournament Formats',
+        text: 'Double elimination (WB/LB/Reset), Groups → Playoffs, Swiss system (Buchholz), FFA Grand Prix points and 3rd-place bronze match.',
+      },
+    },
+    {
+      key: 'arenaGamesOverhaul',
+      fr: {
+        title: 'Arène & Jeux unifiés + HUD Joueur',
+        text: 'Nouveau HUD Joueur sur le Hub (niveau, cadre avatar & 2 succès à portée de clic), Arène centrée sur les tournois et le Palmarès, et espace Jeux unifié (Finder, Suivi LoL/CS2/WoWS, Temps de jeu).',
+      },
+      en: {
+        title: 'Unified Arena & Games + Player HUD',
+        text: 'New Player HUD on the Hub (level bar, avatar frame & 2 within-reach achievements), streamlined Arena for tournaments & Hall of Fame, and unified Games hub (Finder, LoL/CS2/WoWS tracking, Playtime).',
+      },
+    },
+    {
+      key: 'cs2Gsi',
+      when: (c) => c.trackingEnabled,
+      fr: {
+        title: 'Suivi CS2 (Valve GSI) & World of Warships Niv. 2',
+        text: 'LPM Desktop capture tes fins de matchs Counter-Strike 2 (KDA, kills, MVP, score), et World of Warships enrichit désormais Victoire/Défaite, Dégâts et Navires coulés (auto API Wargaming + saisie 1 clic).',
+      },
+      en: {
+        title: 'CS2 Tracking (Valve GSI) & World of Warships Level 2',
+        text: 'LPM Desktop captures finished Counter-Strike 2 matches (KDA, kills, MVPs, score), and World of Warships now tracks Win/Loss, Damage & Kills (auto Wargaming API delta + 1-click entry).',
+      },
+    },
+    {
+      key: 'damascusFrame',
+      when: (c) => c.avatarFramesEnabled,
+      fr: {
+        title: 'Cadre avatar prestige Damas',
+        text: 'Un nouveau cadre forgé acier Damas irisé (400 XP) est disponible dans la boutique cosmétique de ton profil.',
+      },
+      en: {
+        title: 'Damascus Prestige Avatar Frame',
+        text: 'A new forged iridescent Damascus steel frame (400 XP) is now available in your profile cosmetics shop.',
+      },
+    },
+  ],
+  '1.9': [
+    {
+      key: 'floorplanV2',
+      when: (c) => c.floorplanEnabled,
+      fr: {
+        title: 'Plan 3D v2 : Écrans sur-mesure, UC Esports & Check-in',
+        text: 'Configure 1 ou 2 écrans (jusqu’à 55" LG OLED, horizontal ou vertical) sur ton siège, profite du rangement UC façon LAN esports derrière les écrans, de modèles de salle réutilisables et du check-in Jour J « Je suis installé ! ».',
+      },
+      en: {
+        title: '3D Floorplan v2: Custom Monitors, Esports Rigs & Check-in',
+        text: 'Configure 1 or 2 monitors (up to 55" LG OLED, landscape or portrait) on your seat, with esports-style PC placement behind monitors, reusable room templates, and Day-D “I’m set up!” check-in.',
+      },
+    },
+    {
+      key: 'hubPulse',
+      fr: {
+        title: 'Hub vivant, Ctrl+K & Menu Arcade',
+        text: 'Nouveau message d’accueil animé sur le Hub (100 phrases FR/EN), HUD XP « Console Save » 24 LED, slideshow Médias, palette de commandes rapide Ctrl+K et accès direct Arcade.',
+      },
+      en: {
+        title: 'Live Hub, Ctrl+K Palette & Arcade Menu',
+        text: 'New animated Hub greeting (100 FR/EN lines), 24-LED “Console Save” XP HUD, Media slideshow, Ctrl+K quick command palette, and streamlined Arcade menu.',
+      },
+    },
+    {
+      key: 'rivalries',
+      fr: {
+        title: 'Rivalités Head-to-Head & Badge Némésis',
+        text: 'Découvre ton face-à-face (Tournois, Duels Échecs et Matchs suivis) sur chaque profil joueur, ainsi que ta Némésis et ton Souffre-douleur dans l’onglet Palmarès de l’Arène.',
+      },
+      en: {
+        title: 'Head-to-Head Rivalries & Nemesis Badge',
+        text: 'Track your direct H2H record (Tournaments, Chess Duels and Tracked Games) on every player profile, plus your Nemesis and Favorite Prey in the Arena Hall of Fame.',
+      },
+    },
+    {
+      key: 'carpool',
+      when: (c) => c.carpoolEnabled,
+      fr: {
+        title: 'Covoiturage & Coffres PC',
+        text: 'Organise les trajets vers la LAN dans l’onglet Logistique en comptant séparément les places passagers et la place de coffre pour les tours PC.',
+      },
+      en: {
+        title: 'LAN Carpool & PC Trunk Sharing',
+        text: 'Coordinate rides to the LAN inside the Logistics tab with dedicated passenger seat and PC trunk slot counters.',
+      },
+    },
+    {
+      key: 'weeklyChallenge',
+      when: (c) => c.weeklyChallengeEnabled,
+      fr: {
+        title: 'Défi Hebdo du crew & Timeline Hype',
+        text: 'Un objectif communautaire rotatif chaque semaine sur le Hub adapté aux modules actifs, complété par une Timeline Hype J-30 → J-1 avant chaque LAN.',
+      },
+      en: {
+        title: 'Weekly Crew Challenge & Hype Timeline',
+        text: 'A rotating weekly community goal on the Hub tailored to active features, paired with a D-30 → D-1 countdown roadmap before each LAN.',
+      },
+    },
+    {
+      key: 'chromaTron',
+      when: (c) => c.avatarFramesEnabled,
+      fr: {
+        title: 'Cadre avatar Chroma Tron Legacy',
+        text: 'Un nouveau cadre animé néon cyan/orange Chroma Tron Legacy (500 XP) rejoint la boutique cosmétique de ton profil.',
+      },
+      en: {
+        title: 'Chroma Tron Legacy Avatar Frame',
+        text: 'A new animated cyan/orange neon Chroma Tron Legacy frame (500 XP) is now available in your profile cosmetics shop.',
+      },
+    },
+    {
+      key: 'sundayDigest',
+      when: (c) => c.weeklyDigestEnabled,
+      fr: {
+        title: 'Digest hebdo du dimanche soir',
+        text: 'Active l’option dans Mon Profil → Compte pour recevoir chaque dimanche à 19h un récapitulatif concis de la semaine du crew par email.',
+      },
+      en: {
+        title: 'Sunday Evening Weekly Digest',
+        text: 'Opt in from My Profile → Account to receive a concise weekly email recap of crew activity every Sunday at 19:00.',
+      },
+    },
+  ],
 }
 
 // Until 1.6.0-rc1 a device kept only the milestone whose screen it closed

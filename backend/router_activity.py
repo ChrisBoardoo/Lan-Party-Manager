@@ -15,8 +15,9 @@ from auth import (
     session_still_valid,
 )
 from database import SessionLocal, get_db
-from models import ActivityLog, ActivityReaction, MediaItem, MediaReaction, User
-from schemas import ActivityLogOut, MediaReact, MediaReactionCount
+from models import ActivityLog, ActivityReaction, MediaItem, MediaReaction, User, UserAchievement
+from schemas import ActivityAchievementOut, ActivityLogOut, MediaReact, MediaReactionCount
+import achievements
 from router_media import REACTION_EMOJI, hydrate_reactions
 
 router = APIRouter()
@@ -55,6 +56,48 @@ def _hydrate_media(db: Session, entries: Sequence[ActivityLog], viewer_id: int) 
         if media is not None:
             e.reactions = media.reactions
             e.reaction_total = media.reaction_total
+
+
+def _hydrate_achievements(db: Session, entries: Sequence[ActivityLog]) -> None:
+    """Attach `achievement` metadata for `entity_type == "achievement"` rows."""
+    ach_ids = [
+        e.entity_id
+        for e in entries
+        if e.entity_type == "achievement" and e.entity_id is not None
+    ]
+    rows_by_id = (
+        {
+            row.id: row
+            for row in db.query(UserAchievement).filter(UserAchievement.id.in_(ach_ids)).all()
+        }
+        if ach_ids
+        else {}
+    )
+    for e in entries:
+        if e.action != "achievement_unlocked":
+            e.achievement = None
+            continue
+        legacy = achievements.parse_legacy_activity_description(e.description or "")
+        if legacy is not None:
+            code, times_earned, tier, xp_delta = legacy
+            e.achievement = ActivityAchievementOut(
+                code=code, times_earned=times_earned, tier=tier, xp_delta=xp_delta,
+            )
+            continue
+        row = rows_by_id.get(e.entity_id) if e.entity_id is not None else None
+        if row is not None and row.code in achievements.CATALOG_BY_CODE:
+            defn = achievements.CATALOG_BY_CODE[row.code]
+            xp_delta = defn.xp
+            if row.code == "daily_streak" and 1 <= row.tier <= len(achievements.STREAK_TIER_THRESHOLDS):
+                xp_delta = achievements.STREAK_TIER_THRESHOLDS[row.tier - 1][2]
+            e.achievement = ActivityAchievementOut(
+                code=row.code,
+                times_earned=row.times_earned,
+                tier=row.tier,
+                xp_delta=xp_delta,
+            )
+        else:
+            e.achievement = None
 
 
 def _hydrate_activity_reactions(db: Session, entries: Sequence[ActivityLog], viewer_id: int) -> None:
@@ -123,6 +166,7 @@ def list_activity(
         .all()
     )
     _hydrate_media(db, entries, current_user.id)
+    _hydrate_achievements(db, entries)
     _hydrate_activity_reactions(db, entries, current_user.id)
     return entries
 
@@ -189,6 +233,7 @@ def react_to_activity(
     db.commit()
 
     _hydrate_media(db, [entry], current_user.id)
+    _hydrate_achievements(db, [entry])
     _hydrate_activity_reactions(db, [entry], current_user.id)
     return entry
 
@@ -212,6 +257,7 @@ def _poll_activity(user_id: int, token_version: int, last_seen_id, tick: int):
                 .all()
             )
             _hydrate_media(db, new_entries, user_id)
+            _hydrate_achievements(db, new_entries)
             _hydrate_activity_reactions(db, new_entries, user_id)
             items = [ActivityLogOut.model_validate(e).model_dump(mode="json") for e in new_entries]
         return True, newest_id, items

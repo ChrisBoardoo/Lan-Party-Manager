@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
+import achievements
 from database import get_db
 from models import GroceryItem, LanEvent, User
 from schemas import (
@@ -184,6 +185,13 @@ def update_item(
                 continue
             value = value.strip()
         setattr(item, field, value)
+    db.flush()
+    if item.is_bought:
+        achievements.sync_user_achievements(db, user, notify=True)
+        if item.assigned_to and item.assigned_to != user.id:
+            assignee = db.query(User).filter(User.id == item.assigned_to).first()
+            if assignee:
+                achievements.sync_user_achievements(db, assignee, notify=True)
     db.commit()
     db.refresh(item)
     return _serialize(item)

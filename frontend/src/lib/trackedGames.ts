@@ -20,8 +20,8 @@ export interface TrackedGameDisplay {
 
 /** Filled game by game from roadmap 2.2 on (World of Warships first). */
 export const TRACKED_GAME_DISPLAY: Record<string, TrackedGameDisplay> = {
-  // Level 1: no stats (the battle file is written before the battle).
-  wows: { prettifyCodes: true },
+  wows: { formats: { damage: 'thousands' }, prettifyCodes: true },
+  cs2: { formats: { kda: 'decimal1' } },
 }
 
 export function statLabelKey(game: string, stat: string): string {

@@ -3,6 +3,7 @@
 // dev` output stays visible.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cs2;
 mod gametime;
 mod lol;
 mod tracking;
@@ -323,6 +324,21 @@ struct ActivityUser {
 }
 
 #[derive(Deserialize)]
+struct ActivityAchievement {
+    code: String,
+    #[serde(default = "default_one")]
+    times_earned: u32,
+    #[serde(default = "default_one")]
+    tier: u32,
+    #[serde(default)]
+    xp_delta: u32,
+}
+
+fn default_one() -> u32 {
+    1
+}
+
+#[derive(Deserialize)]
 struct ActivityItem {
     id: i64,
     action: String,
@@ -330,6 +346,8 @@ struct ActivityItem {
     entity_type: Option<String>,
     entity_id: Option<i64>,
     user: ActivityUser,
+    #[serde(default)]
+    achievement: Option<ActivityAchievement>,
 }
 
 /// The payload for the `lpm-notification-clicked` event — the shell
@@ -357,6 +375,7 @@ fn category_for_action(action: &str) -> Option<&'static str> {
         "block_proposed" | "block_locked" => Some("planning"),
         "gear_pledged" | "gear_carryover" | "gear_claimed" => Some("gear"),
         "announcement_posted" => Some("announcements"),
+        "achievement_unlocked" => Some("achievements"),
         _ => None,
     }
 }
@@ -397,6 +416,13 @@ fn start_polling(app: tauri::AppHandle, token: String, base_url: String, generat
         *g += 1;
         *g
     };
+    tauri::async_runtime::spawn(cs2::watch(
+        app.clone(),
+        token.clone(),
+        base_url.clone(),
+        my_generation,
+        generation.clone(),
+    ));
     tauri::async_runtime::spawn(wows::watch(
         app.clone(),
         token.clone(),
@@ -854,6 +880,48 @@ fn still_current(generation: &Mutex<u64>, my_generation: u64) -> bool {
 /// there. `wait_for_response` blocks until the toast resolves, so it needs
 /// its own thread — this is the crate's intended usage pattern (its own
 /// doctests block the calling thread the same way), not a workaround.
+fn format_achievement_body(item: &ActivityItem) -> String {
+    if let Some(ach) = &item.achievement {
+        return format_achievement_parts(&ach.code, ach.times_earned, ach.tier, ach.xp_delta);
+    }
+    if item.description.contains('|') {
+        let mut parts = item.description.split('|');
+        let code = parts.next().unwrap_or("");
+        let times: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+        let tier: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+        let xp: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        return format_achievement_parts(code, times, tier, xp);
+    }
+    item.description.clone()
+}
+
+fn format_achievement_parts(code: &str, times: u32, tier: u32, xp: u32) -> String {
+    let human = code
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                None => String::new(),
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mult = if times > 1 {
+        format!(" ×{times}")
+    } else if tier > 1 {
+        format!(" (T{tier})")
+    } else {
+        String::new()
+    };
+    if xp > 0 {
+        format!("🏆 {human}{mult} (+{xp} XP)")
+    } else {
+        format!("🏆 {human}{mult}")
+    }
+}
+
 fn show_activity_notification(app: &AppHandle, item: &ActivityItem) {
     // chat_mention is the one action type with dedicated wording: a mention
     // is addressed to this specific person (see router_chat.py's
@@ -862,6 +930,8 @@ fn show_activity_notification(app: &AppHandle, item: &ActivityItem) {
     // "{username}: {description}" template reads oddly for it.
     let body = if item.action == "chat_mention" {
         format!("Vous avez été mentionné par {}", item.user.username)
+    } else if item.action == "achievement_unlocked" {
+        format_achievement_body(item)
     } else {
         format!("{}: {}", item.user.username, item.description)
     };

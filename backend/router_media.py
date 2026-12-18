@@ -1,18 +1,23 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, Request
 from starlette.concurrency import run_in_threadpool
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session, selectinload
 from typing import Optional, List, Sequence
 from pydantic import BaseModel
 from collections import Counter
+from datetime import datetime, timedelta
+import json
 import os
+import secrets
 import uuid
 
+import achievements
 import card_trades
 import souvenirs
 import uploads
 from database import get_db
-from models import LanEvent, MediaItem, MediaReaction, User
+from models import AppSetting, EventBingoCell, LanEvent, MediaItem, MediaReaction, User
+from router_settings import get_setting, is_feature_enabled
 from schemas import MediaItemOut, MediaItemUpdate, MediaReact, MediaReactionCount
 from auth import get_current_user
 from activity import add_activity, add_audit, clip
@@ -29,6 +34,82 @@ MAX_SIZE = 100 * 1024 * 1024  # 100 MB — a media policy, not an image one
 # keeps the UI a fixed row of buttons, and keeps arbitrary strings out of the
 # database. Mirrored on the frontend in components/MediaReactions.tsx.
 REACTION_EMOJI = ("🔥", "😂", "💀", "❤️", "🏆", "👀")
+
+KIOSK_FLASH_KEY = "kiosk_flash_last"
+FLASH_COOLDOWN_S = 20
+FLASH_FRESH_WINDOW_S = 60
+
+
+def _read_last_flash(db: Session) -> Optional[dict]:
+    raw = get_setting(db, KIOSK_FLASH_KEY)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not data.get("id") or not data.get("media_id"):
+            return None
+        return data
+    except (ValueError, TypeError):
+        return None
+
+
+def _flash_remaining_cooldown(last: Optional[dict], now: datetime) -> int:
+    if not last or not last.get("triggered_at"):
+        return 0
+    try:
+        ts = datetime.fromisoformat(last["triggered_at"])
+    except (ValueError, TypeError):
+        return 0
+    elapsed = (now - ts).total_seconds()
+    if elapsed < 0:
+        return 0
+    rem = FLASH_COOLDOWN_S - elapsed
+    return int(rem + 0.999) if rem > 0 else 0
+
+
+def _clear_kiosk_flash_if_matching(db: Session, media_ids: Sequence[int]) -> None:
+    if not media_ids:
+        return
+    last = _read_last_flash(db)
+    if last and last.get("media_id") in set(media_ids):
+        row = db.query(AppSetting).filter(AppSetting.key == KIOSK_FLASH_KEY).first()
+        if row:
+            row.value = None
+
+
+def _clear_bingo_media_refs(db: Session, media_ids: Sequence[int]) -> None:
+    if not media_ids:
+        return
+    db.query(EventBingoCell).filter(EventBingoCell.media_id.in_(list(media_ids))).update(
+        {EventBingoCell.media_id: None}, synchronize_session=False
+    )
+
+
+def kiosk_last_flash(db: Session) -> Optional[dict]:
+    """Return the latest Flash LAN photo if fresh (< 60 s), kiosk ON, and media exists."""
+    if not is_feature_enabled(db, "kiosk"):
+        return None
+    last = _read_last_flash(db)
+    if not last or not last.get("triggered_at"):
+        return None
+    try:
+        ts = datetime.fromisoformat(last["triggered_at"])
+    except (ValueError, TypeError):
+        return None
+    if datetime.utcnow() - ts > timedelta(seconds=FLASH_FRESH_WINDOW_S):
+        return None
+    media_id = last.get("media_id")
+    if not media_id or not db.query(MediaItem.id).filter(MediaItem.id == media_id).first():
+        return None
+    return {
+        "id": last["id"],
+        "media_id": media_id,
+        "image_url": last["image_url"],
+        "thumbnail_url": last.get("thumbnail_url"),
+        "caption": last.get("caption"),
+        "triggered_by": last.get("triggered_by") or "Crew",
+        "triggered_at": ts,
+    }
 
 
 ALLOWED_MIME = {
@@ -100,6 +181,7 @@ def best_media_query(db: Session, event_id: Optional[int] = None):
         db.query(MediaItem)
         .join(totals, totals.c.media_id == MediaItem.id)
         .options(selectinload(MediaItem.uploader))
+        .filter(MediaItem.source != "bingo")
     )
     if event_id is not None:
         q = q.filter(MediaItem.event_id == event_id)
@@ -159,10 +241,16 @@ def list_media(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     event_id: Optional[int] = Query(None),
+    file_type: Optional[str] = Query(None),
+    include_bingo: bool = Query(False),
 ):
     q = db.query(MediaItem).options(selectinload(MediaItem.uploader))
+    if not include_bingo:
+        q = q.filter(MediaItem.source != "bingo")
     if event_id is not None:
         q = q.filter(MediaItem.event_id == event_id)
+    if file_type in ("image", "video"):
+        q = q.filter(MediaItem.file_type == file_type)
     items = q.order_by(MediaItem.created_at.desc()).offset(offset).limit(limit).all()
     return hydrate_reactions(db, items, user.id)
 
@@ -191,15 +279,22 @@ async def upload_media(
     file: UploadFile = File(...),
     caption: Optional[str] = Form(None),
     event_id: Optional[int] = Form(None),
+    flash_kiosk: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if flash_kiosk and not is_feature_enabled(db, "kiosk"):
+        raise HTTPException(404, "Kiosk is not enabled")
     if file.content_type not in ALLOWED_MIME:
         raise HTTPException(400, "Unsupported file type. Allowed: JPEG, PNG, GIF, WebP, MP4, WebM, MOV, AVI.")
     # Same check as re-tagging (update_media): a made-up event id used to open a
     # fresh photo-XP cap of its own.
     if event_id is not None and not db.query(LanEvent.id).filter(LanEvent.id == event_id).first():
         raise HTTPException(400, "Event not found")
+    if flash_kiosk:
+        rem = _flash_remaining_cooldown(_read_last_flash(db), datetime.utcnow())
+        if rem > 0:
+            raise HTTPException(429, f"Flash Kiosk cooling down ({rem}s remaining)")
 
     file_type = "image" if file.content_type.startswith("image/") else "video"
     ext = _MIME_TO_EXT.get(file.content_type, "bin")
@@ -234,6 +329,20 @@ async def upload_media(
         thumbnail_url = await run_in_threadpool(store_thumbnail, filename, content)
         del content
 
+    if flash_kiosk:
+        if db.bind.dialect.name == "sqlite":
+            db.execute(text("BEGIN IMMEDIATE"))
+        now = datetime.utcnow()
+        rem = _flash_remaining_cooldown(_read_last_flash(db), now)
+        if rem > 0:
+            if os.path.exists(file_path):
+                try:
+                    os.remove(file_path)
+                except OSError:
+                    pass
+            remove_upload(thumbnail_url, "thumbnails")
+            raise HTTPException(429, f"Flash Kiosk cooling down ({rem}s remaining)")
+
     item = MediaItem(
         filename=filename,
         original_name=file.filename or filename,
@@ -247,10 +356,31 @@ async def upload_media(
         uploaded_by=current_user.id,
     )
     db.add(item)
+    db.flush()
+
+    if flash_kiosk:
+        payload = {
+            "id": secrets.token_hex(6),
+            "media_id": item.id,
+            "image_url": item.url,
+            "thumbnail_url": item.thumbnail_url,
+            "caption": item.caption,
+            "triggered_by": current_user.username,
+            "triggered_at": datetime.utcnow().isoformat(),
+        }
+        row = db.query(AppSetting).filter(AppSetting.key == KIOSK_FLASH_KEY).first()
+        if row:
+            row.value = json.dumps(payload, ensure_ascii=False)
+        else:
+            db.add(AppSetting(key=KIOSK_FLASH_KEY, value=json.dumps(payload, ensure_ascii=False)))
+        achievements.unlock(db, current_user, "kiosk_first_flash")
+
     db.commit()
     db.refresh(item)
 
     add_activity(db, current_user.id, "media_upload", f"Uploaded {file.filename or filename}", "media", item.id)
+    achievements.check_clock_message_unlocks(db, current_user, is_chat_message=False)
+    achievements.sync_user_achievements(db, current_user, notify=True)
     db.commit()
 
     return item
@@ -289,6 +419,12 @@ def react_to_media(
         db.delete(existing)
     else:
         db.add(MediaReaction(media_id=item_id, user_id=current_user.id, emoji=data.emoji))
+    db.flush()
+    achievements.sync_user_achievements(db, current_user, notify=True)
+    if item.uploaded_by and item.uploaded_by != current_user.id:
+        uploader = db.query(User).filter(User.id == item.uploaded_by).first()
+        if uploader:
+            achievements.sync_user_achievements(db, uploader, notify=True)
     db.commit()
     db.refresh(item)
 
@@ -397,6 +533,8 @@ def bulk_delete_media(
     # A Souvenir card made from one of these photos leaves its draft, or is
     # withdrawn from its locked deck (souvenirs.py).
     souvenirs.on_media_deleted(db, [item.id for item in items], current_user)
+    _clear_kiosk_flash_if_matching(db, [item.id for item in items])
+    _clear_bingo_media_refs(db, [item.id for item in items])
     _audit_deleted(db, current_user, items)
     for item in items:
         _remove_media_files(item)
@@ -419,6 +557,8 @@ def delete_media(
         raise HTTPException(403, "Forbidden")
 
     souvenirs.on_media_deleted(db, [item.id], current_user)  # see bulk_delete_media
+    _clear_kiosk_flash_if_matching(db, [item.id])
+    _clear_bingo_media_refs(db, [item.id])
     _audit_deleted(db, current_user, [item])
     _remove_media_files(item)
     db.delete(item)

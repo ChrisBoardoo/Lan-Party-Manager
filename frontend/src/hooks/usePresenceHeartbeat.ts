@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { presenceApi } from '../lib/api'
+import { isEmbeddedInDesktop } from '../lib/desktopBridge'
 
 const HEARTBEAT_MS = 45_000
 
@@ -12,9 +13,10 @@ export function usePresenceHeartbeat(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
 
+    const clientKind: 'desktop' | 'web' = isEmbeddedInDesktop() ? 'desktop' : 'web'
     const ping = () => {
       if (document.visibilityState === 'visible') {
-        presenceApi.ping().catch(() => {})
+        presenceApi.ping(clientKind).catch(() => {})
       }
     }
 

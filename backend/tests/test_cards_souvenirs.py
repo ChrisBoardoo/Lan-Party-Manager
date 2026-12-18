@@ -684,9 +684,13 @@ def test_an_epic_may_be_ones_own_face_and_only_the_epic(lan):
     assert all(d[-1] == alice and alice not in d[:-1] and len(set(d)) == len(d) for d in own)
 
 
-def test_no_own_face_from_a_lan_one_missed(lan):
-    # nina wasn't at the LAN: a purchase of its booster never shows her.
-    assert all(lan["ids"]["nina"] not in d for d, _ in _draws(lan, "nina", 1.0, 200))
+def test_own_epic_available_even_without_lan_rsvp(lan):
+    # nina has an active account (even without a LAN RSVP): she can pull her own Epic (never common).
+    nina = lan["ids"]["nina"]
+    draws = _draws(lan, "nina", 1.0, 400)
+    own = [d for d, _ in draws if nina in d]
+    assert len(own) >= 10
+    assert all(d[-1] == nina and nina not in d[:-1] for d in own)
 
 
 def test_ones_own_epic_is_announced_and_not_new(client, lan, monkeypatch):

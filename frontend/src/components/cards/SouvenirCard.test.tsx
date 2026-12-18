@@ -244,4 +244,28 @@ describe('Boosters — the shop', () => {
     shop({ me: { ...me, daily: null } })
     expect(screen.queryByText('Daily booster')).toBeNull()
   })
+
+  it('shows the exact local time when the weekly purchase limit is reached (today and future day)', () => {
+    const laterToday = new Date()
+    laterToday.setHours(23, 45, 0, 0)
+    const todayView = render(
+      <Boosters
+        me={{ ...me, purchases_left: 0, next_purchase_at: laterToday.toISOString() }}
+        buying={false} decks={decks} deckId={null} decksError={null}
+        onOpen={vi.fn()} onBuy={vi.fn()} onDeck={vi.fn()} onRetryDecks={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/Weekly limit reached — next purchase today at \d{1,2}:\d{2}/i)).toBeTruthy()
+    todayView.unmount()
+
+    const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+    render(
+      <Boosters
+        me={{ ...me, purchases_left: 0, next_purchase_at: future.toISOString() }}
+        buying={false} decks={decks} deckId={null} decksError={null}
+        onOpen={vi.fn()} onBuy={vi.fn()} onDeck={vi.fn()} onRetryDecks={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/Weekly limit reached — next purchase on .+ at \d{1,2}:\d{2}/i)).toBeTruthy()
+  })
 })

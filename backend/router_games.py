@@ -23,6 +23,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 from fastapi import APIRouter, Depends, HTTPException
 
+import achievements
 from database import get_db
 from models import Game, User, UserGameLibrary, UserGameWishlist
 from schemas import (
@@ -140,6 +141,8 @@ def add_to_library(
         row = UserGameLibrary(user_id=user.id, game_id=game.id)
         db.add(row)
     row.max_players_override = data.max_players_override
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(row)
     return _library_entry(row)
@@ -158,6 +161,8 @@ def update_library_entry(
     if not row:
         raise HTTPException(404, "Not in your library")
     row.max_players_override = data.max_players_override
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(row)
     return _library_entry(row)
@@ -392,6 +397,8 @@ def import_from_steam(
         existing_game_ids.add(game.id)
         imported += 1
 
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     return GameImportResultOut(
         games_visible=True, imported=imported, already_owned=already_owned, added_custom=added_custom,

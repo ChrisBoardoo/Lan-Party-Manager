@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Optional
 import re
 
+import achievements
 from database import get_db
 from models import LiveStream, User
 from schemas import LiveStreamCreate, LiveStreamUpdate, LiveStreamOut
@@ -56,6 +57,7 @@ def create_stream(
     db.commit()
     db.refresh(stream)
     add_activity(db, current_user.id, "stream_added", f"Added stream: {stream.channel_name}", "live_stream", stream.id)
+    achievements.sync_user_achievements(db, current_user, notify=True)
     db.commit()
     return stream
 

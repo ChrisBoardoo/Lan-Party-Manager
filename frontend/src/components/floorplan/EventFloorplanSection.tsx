@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Box, Map as MapIcon, Plus, RotateCw, Trash2, Save, Copy, SlidersHorizontal,
   AlertTriangle, CheckCircle2, UserCheck, X, Sparkles, Magnet, Maximize2, Minimize2,
-  ChevronDown, PanelRightClose, PanelRightOpen,
+  ChevronDown, PanelRightClose, PanelRightOpen, Monitor, BookmarkPlus,
 } from 'lucide-react'
 import {
   EventAttendee,
@@ -13,6 +13,8 @@ import {
   FloorplanSeatBooking,
   FloorplanTable,
   LanEvent,
+  MonitorOrientation,
+  SeatMonitorConfig,
 } from '../../types'
 import { floorplanApi } from '../../lib/api'
 import {
@@ -25,6 +27,7 @@ import {
   defaultMarkerMetrics,
   generatePresetLayout,
   isWallMountedKind,
+  monitorSetupWidthM,
   resolveMarkerElevation,
   round1,
   round2,
@@ -84,6 +87,26 @@ const ADD_CATALOG_GROUPS: {
 
 const TV_INCH_PRESETS = [55, 65, 75, 85] as const
 const STAGE_HEIGHT_PRESETS = [0.4, 0.6, 0.8, 1.0] as const
+const MONITOR_SIZE_PRESETS = [22, 24, 27, 32, 34, 42, 49, 55] as const
+const MONITOR_STORAGE_KEY = 'lpm:my-monitor-config'
+
+function readSavedMonitorConfig(): SeatMonitorConfig {
+  try {
+    const raw = localStorage.getItem(MONITOR_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as SeatMonitorConfig
+      if (Array.isArray(parsed?.monitors) && parsed.monitors.length >= 1) {
+        return {
+          monitors: parsed.monitors.slice(0, 2).map((m) => ({
+            size_in: Math.max(15, Math.min(65, Number(m.size_in) || 27)),
+            orientation: m.orientation === 'vertical' ? 'vertical' : 'horizontal',
+          })),
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  return { monitors: [{ size_in: 27, orientation: 'horizontal' }] }
+}
 
 interface EventFloorplanSectionProps {
   event: LanEvent
@@ -139,6 +162,11 @@ export default function EventFloorplanSection({
   const [selectedSeat, setSelectedSeat] = useState<ComputedSeat | null>(null)
   const [bookingBusy, setBookingBusy] = useState(false)
   const [assignUserId, setAssignUserId] = useState<string>('')
+  const [monitorConfig, setMonitorConfig] = useState<SeatMonitorConfig>(() => readSavedMonitorConfig())
+  const [monitorPanelOpen, setMonitorPanelOpen] = useState(false)
+  const [templateName, setTemplateName] = useState('')
+  const [savingTemplate, setSavingTemplate] = useState(false)
+  const [showTemplateInput, setShowTemplateInput] = useState(false)
 
   const syncFromServer = useCallback(
     (fp: EventFloorplanData) => {
@@ -150,9 +178,13 @@ export default function EventFloorplanSection({
       setTables(fp.tables)
       setMarkers(fp.markers)
       setDirty(false)
+      const mine = fp.seats.find((s) => s.user_id === user?.id)
+      if (mine?.monitor_config?.monitors?.length) {
+        setMonitorConfig(mine.monitor_config)
+      }
       onFloorplanChange?.(fp)
     },
-    [onFloorplanChange],
+    [onFloorplanChange, user?.id],
   )
 
   useEffect(() => {
@@ -375,11 +407,16 @@ export default function EventFloorplanSection({
     [bookingsByKey],
   )
 
+  const updateMonitorDraft = (next: SeatMonitorConfig) => {
+    setMonitorConfig(next)
+    try { localStorage.setItem(MONITOR_STORAGE_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+  }
+
   const handleBookSeat = async (seat: ComputedSeat) => {
     if (bookingBusy || dirty) return
     setBookingBusy(true)
     try {
-      const updated = await floorplanApi.bookSeat(event.id, seat.seatKey)
+      const updated = await floorplanApi.bookSeat(event.id, seat.seatKey, monitorConfig)
       setData(updated)
       onFloorplanChange?.(updated)
       push(t('floorplan.bookedToast', { num: seat.seatNumber }), 'success')
@@ -387,6 +424,68 @@ export default function EventFloorplanSection({
       push(apiErrorMessage(err, t), 'error')
     } finally {
       setBookingBusy(false)
+    }
+  }
+
+  const handleSaveMonitors = async () => {
+    if (bookingBusy) return
+    setBookingBusy(true)
+    try {
+      const updated = await floorplanApi.updateMyMonitors(event.id, monitorConfig)
+      setData(updated)
+      onFloorplanChange?.(updated)
+      push(t('floorplan.monitorsSavedToast'), 'success')
+    } catch (err) {
+      push(apiErrorMessage(err, t), 'error')
+    } finally {
+      setBookingBusy(false)
+    }
+  }
+
+  const handleCheckin = async () => {
+    if (bookingBusy) return
+    setBookingBusy(true)
+    try {
+      const updated = await floorplanApi.checkin(event.id)
+      setData(updated)
+      onFloorplanChange?.(updated)
+      push(t('floorplan.checkedInToast'), 'success')
+    } catch (err) {
+      push(apiErrorMessage(err, t), 'error')
+    } finally {
+      setBookingBusy(false)
+    }
+  }
+
+  const handleSaveTemplate = async () => {
+    const clean = templateName.trim()
+    if (!clean || savingTemplate) return
+    setSavingTemplate(true)
+    try {
+      await floorplanApi.saveTemplate(clean, event.id)
+      const fresh = await floorplanApi.forEvent(event.id)
+      syncFromServer(fresh)
+      setTemplateName('')
+      setShowTemplateInput(false)
+      push(t('floorplan.templateSavedToast', { name: clean }), 'success')
+    } catch (err) {
+      push(apiErrorMessage(err, t), 'error')
+    } finally {
+      setSavingTemplate(false)
+    }
+  }
+
+  const handleApplyTemplate = async (templateId: number) => {
+    if (saving) return
+    setSaving(true)
+    try {
+      const updated = await floorplanApi.applyTemplate(event.id, templateId)
+      syncFromServer(updated)
+      push(t('floorplan.templateAppliedToast'), 'success')
+    } catch (err) {
+      push(apiErrorMessage(err, t), 'error')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -420,6 +519,36 @@ export default function EventFloorplanSection({
       setBookingBusy(false)
     }
   }
+
+  // Detect seats whose configured monitors exceed the physical width available on their table slot
+  const screenOverflowSeat = useMemo(() => {
+    const tblMap = new Map(tables.map((tbl) => [tbl.id, tbl]))
+    for (const s of data?.seats ?? []) {
+      if (!s.monitor_config?.monitors?.length) continue
+      const [tid, slot] = s.seat_key.split(':')
+      const tbl = tblMap.get(tid)
+      if (!tbl || !slot) continue
+      const side = slot[0]
+      const count =
+        side === 'F'
+          ? Math.max(1, tbl.seats_front)
+          : side === 'B'
+            ? Math.max(1, tbl.seats_back)
+            : side === 'L'
+              ? Math.max(1, tbl.seats_left ?? 0)
+              : Math.max(1, tbl.seats_right ?? 0)
+      const availM = (side === 'F' || side === 'B' ? tbl.length_m : tbl.depth_m) / count
+      const needM = monitorSetupWidthM(s.monitor_config.monitors)
+      if (needM > availM - 0.04) {
+        return {
+          seatNumber: s.seat_number,
+          needCm: Math.round(needM * 100),
+          availCm: Math.round(availM * 100),
+        }
+      }
+    }
+    return null
+  }, [data?.seats, tables])
 
   if (loading) {
     return (
@@ -530,6 +659,28 @@ export default function EventFloorplanSection({
               ))}
             </select>
           )}
+          {data?.templates && data.templates.length > 0 && (
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                if (e.target.value) void handleApplyTemplate(Number(e.target.value))
+                e.target.value = ''
+              }}
+              className="min-h-[34px] px-2.5 py-1 bg-input border border-border text-xs text-foreground font-mono"
+            >
+              <option value="">{t('floorplan.applyTemplatePlaceholder')}</option>
+              {data.templates.map((tpl) => (
+                <option key={tpl.id} value={String(tpl.id)}>
+                  {tpl.name} ({tpl.room_width_m}×{tpl.room_depth_m}m · {tpl.total_seats})
+                </option>
+              ))}
+            </select>
+          )}
+          {data?.configured && !showTemplateInput && (
+            <Button size="sm" variant="outline" onClick={() => setShowTemplateInput(true)}>
+              <BookmarkPlus size={12} /> {t('floorplan.saveAsTemplate')}
+            </Button>
+          )}
           <Button size="sm" onClick={handleSave} disabled={saving}>
             <Save size={12} />
             {saving
@@ -540,6 +691,25 @@ export default function EventFloorplanSection({
           </Button>
         </div>
       </div>
+
+      {showTemplateInput && (
+        <div className="flex flex-wrap items-center gap-2 p-2.5 border border-accent/40 bg-card">
+          <input
+            type="text"
+            maxLength={80}
+            value={templateName}
+            onChange={(e) => setTemplateName(e.target.value)}
+            placeholder={t('floorplan.templateNamePlaceholder')}
+            className="flex-1 min-w-[180px] min-h-[34px] px-2.5 bg-input border border-border text-xs text-foreground focus:border-accent outline-none"
+          />
+          <Button size="sm" onClick={() => { void handleSaveTemplate() }} disabled={savingTemplate || !templateName.trim()}>
+            {savingTemplate ? t('common.saving') : t('common.save')}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setShowTemplateInput(false)}>
+            {t('common.cancel')}
+          </Button>
+        </div>
+      )}
 
       {/* Room dimensions + 1-click Scale Presets (Salon / 10x10m / 400m²) */}
       <div className="space-y-2.5">
@@ -1285,31 +1455,167 @@ export default function EventFloorplanSection({
                 </span>
               )}
               {myBooking && (
-                <button
-                  type="button"
-                  disabled={bookingBusy}
-                  onClick={handleReleaseMine}
-                  className="font-mono-label text-[10px] text-muted-foreground hover:text-red-400 underline underline-offset-2"
-                >
-                  {t('floorplan.releaseSeat')}
-                </button>
+                <>
+                  {myBooking.checked_in_at ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-emerald-500/60 bg-emerald-500/15 font-mono-label text-[10px] text-emerald-300">
+                      <CheckCircle2 size={11} /> {t('floorplan.checkedInBadge')}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={bookingBusy}
+                      onClick={() => { void handleCheckin() }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 border border-emerald-500/60 bg-emerald-500/10 hover:bg-emerald-500 hover:text-background font-mono-label text-[10px] text-emerald-300 transition-colors"
+                    >
+                      <CheckCircle2 size={11} /> {t('floorplan.checkinBtn')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMonitorPanelOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 border font-mono-label text-[10px] transition-colors ${
+                      monitorPanelOpen
+                        ? 'border-accent bg-accent text-accent-foreground'
+                        : 'border-border bg-card text-muted-foreground hover:border-accent hover:text-foreground'
+                    }`}
+                  >
+                    <Monitor size={11} />
+                    {t('floorplan.myMonitorsBtn', { count: monitorConfig.monitors.length })}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bookingBusy}
+                    onClick={handleReleaseMine}
+                    className="font-mono-label text-[10px] text-muted-foreground hover:text-red-400 underline underline-offset-2"
+                  >
+                    {t('floorplan.releaseSeat')}
+                  </button>
+                </>
+              )}
+              {(data?.checked_in_count ?? 0) > 0 && (
+                <span className="font-mono-label text-[10px] text-emerald-400">
+                  · {t('floorplan.checkedInCount', { count: data?.checked_in_count ?? 0, total: data?.seats.length ?? 0 })}
+                </span>
               )}
             </div>
 
-            {hasWarnings ? (
+            {hasWarnings || screenOverflowSeat ? (
               <span className="inline-flex items-center gap-1 font-mono-label text-[10px] text-amber-400">
                 <AlertTriangle size={12} />
-                {ergonomics.outOfBoundsTableIds.length > 0
-                  ? t('floorplan.warnOutOfBounds')
-                  : ergonomics.overlappingTableIds.length > 0
-                    ? t('floorplan.warnOverlap')
-                    : t('floorplan.warnTight')}
+                {screenOverflowSeat
+                  ? t('floorplan.warnScreenOverflow', screenOverflowSeat)
+                  : ergonomics.outOfBoundsTableIds.length > 0
+                    ? t('floorplan.warnOutOfBounds')
+                    : ergonomics.overlappingTableIds.length > 0
+                      ? t('floorplan.warnOverlap')
+                      : t('floorplan.warnTight')}
               </span>
             ) : ergonomics.totalSeats > 0 ? (
               <span className="inline-flex items-center gap-1 font-mono-label text-[10px] text-emerald-400">
                 <CheckCircle2 size={12} /> {t('floorplan.ergoOk')}
               </span>
             ) : null}
+          </div>
+        )}
+
+        {/* Per-seat 3D Monitor Setup Picker (1–2 monitors, inches & H/V orientation) */}
+        {monitorPanelOpen && myBooking && (
+          <div className="border border-accent/50 bg-background/85 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-mono-label text-[10px] text-accent flex items-center gap-1.5">
+                <Monitor size={12} /> {t('floorplan.monitorConfigTitle')}
+              </p>
+              <div className="inline-flex border border-border">
+                {([1, 2] as const).map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => {
+                      const next =
+                        cnt === 1
+                          ? { monitors: [monitorConfig.monitors[0] ?? { size_in: 27, orientation: 'horizontal' }] }
+                          : {
+                              monitors: [
+                                monitorConfig.monitors[0] ?? { size_in: 27, orientation: 'horizontal' },
+                                monitorConfig.monitors[1] ?? { size_in: 24, orientation: 'vertical' },
+                              ],
+                            }
+                      updateMonitorDraft(next)
+                    }}
+                    className={`px-2.5 py-1 font-mono-label text-[10px] transition-colors ${
+                      monitorConfig.monitors.length === cnt
+                        ? 'bg-accent text-accent-foreground'
+                        : 'bg-card text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {t('floorplan.monitorCountOption', { count: cnt })}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {monitorConfig.monitors.map((mon, idx) => (
+                <div key={idx} className="border border-border bg-card p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-label text-[10px] text-foreground">
+                      {t('floorplan.monitorSlot', { index: idx + 1 })}
+                    </span>
+                    <div className="inline-flex border border-border">
+                      {(['horizontal', 'vertical'] as MonitorOrientation[]).map((orient) => (
+                        <button
+                          key={orient}
+                          type="button"
+                          onClick={() => {
+                            const list = monitorConfig.monitors.map((m, i) =>
+                              i === idx ? { ...m, orientation: orient } : m,
+                            )
+                            updateMonitorDraft({ monitors: list })
+                          }}
+                          className={`px-2 py-0.5 font-mono-label text-[9px] transition-colors ${
+                            mon.orientation === orient
+                              ? 'bg-accent/20 text-accent'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {t(`floorplan.orient.${orient}`)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {MONITOR_SIZE_PRESETS.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => {
+                          const list = monitorConfig.monitors.map((m, i) =>
+                            i === idx ? { ...m, size_in: sz } : m,
+                          )
+                          updateMonitorDraft({ monitors: list })
+                        }}
+                        className={`px-2 py-0.5 border font-mono text-[10px] transition-colors ${
+                          mon.size_in === sz
+                            ? 'border-accent bg-accent text-accent-foreground'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {sz}&quot;
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => setMonitorPanelOpen(false)}>
+                {t('common.close')}
+              </Button>
+              <Button size="sm" disabled={bookingBusy} onClick={() => { void handleSaveMonitors() }}>
+                <Save size={12} /> {t('floorplan.applyMonitorsBtn')}
+              </Button>
+            </div>
           </div>
         )}
 

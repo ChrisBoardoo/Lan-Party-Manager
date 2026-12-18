@@ -41,7 +41,9 @@ interface ChatComposerProps {
   resolvedEventId: number | null
   duelsEnabled: boolean
   serversEnabled: boolean
+  warmupsEnabled?: boolean
   onExpressPoll: () => void
+  onStartWarmup?: () => void
   onChessChallenge: () => void
   onShareServer: (server: GameServer) => void
   emojiPickerOpen: boolean
@@ -92,7 +94,9 @@ export default function ChatComposer({
   resolvedEventId,
   duelsEnabled,
   serversEnabled,
+  warmupsEnabled = false,
   onExpressPoll,
+  onStartWarmup,
   onChessChallenge,
   onShareServer,
   emojiPickerOpen,
@@ -312,7 +316,9 @@ export default function ChatComposer({
                       eventId={resolvedEventId}
                       duelsEnabled={duelsEnabled}
                       serversEnabled={serversEnabled}
+                      warmupsEnabled={warmupsEnabled}
                       onExpressPoll={onExpressPoll}
+                      onStartWarmup={onStartWarmup}
                       onChessChallenge={onChessChallenge}
                       onShareServer={onShareServer}
                       onClose={() => setQuickActionsOpen(false)}

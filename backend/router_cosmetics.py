@@ -6,6 +6,7 @@ from typing import Dict
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+import achievements
 import card_trades
 import cards
 import cosmetics
@@ -29,6 +30,8 @@ def buy_frame(frame: str, db: Session = Depends(get_db), user: User = Depends(re
     card_trades.lock(db)
     ledger = cards.xp_ledger(db)
     cosmetics.buy(db, user, frame, ledger)
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(user)
     return cosmetics.shop(db, user, ledger)
@@ -37,6 +40,8 @@ def buy_frame(frame: str, db: Session = Depends(get_db), user: User = Depends(re
 @router.put("/wear", response_model=CosmeticsShopOut)
 def wear(data: CosmeticsWearIn, db: Session = Depends(get_db), user: User = Depends(require_feature("avatar_frames"))):
     cosmetics.wear(db, user, data.frame, data.name_color)
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(user)
     return cosmetics.shop(db, user, cards.xp_ledger(db))

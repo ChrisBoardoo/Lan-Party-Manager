@@ -69,7 +69,22 @@ REALMS = {
 }
 DEFAULT_REALM = "eu"
 SHIPS_PATH = "/wows/encyclopedia/ships/"
+ACCOUNT_LIST_PATH = "/wows/account/list/"
+SHIP_STATS_PATH = "/wows/ships/stats/"
 SHIP_FIELDS = "name,tier,type,nation"
+# LPM category -> (WG ships/stats mode block, optional `extra` query value).
+# Training rooms aren't tracked by Wargaming's API (scored manually in LPM).
+BATTLE_MODE_MAP = {
+    "random": ("pvp", None),
+    "coop": ("pve", "pve"),
+    "ranked": ("rank_solo", "rank_solo"),
+}
+MAX_ACCOUNT_CACHE = 500
+MAX_ACTIVE_ENRICHMENTS = 32
+ENRICH_POLL_S = 90.0
+ENRICH_MAX_POLLS = 16  # up to ~24 minutes after battle start
+MAX_BATTLE_DAMAGE = 1_000_000
+MAX_BATTLE_KILLS = 20
 PAGE_LIMIT = 100
 MAX_PAGES = 30             # 3000 ships at most; the game has about a thousand
 MAX_SHIPS = 3000
@@ -141,9 +156,9 @@ def new_client(transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
     )
 
 
-def _call(client: httpx.Client, realm_name: str, params: dict) -> dict:
+def _call(client: httpx.Client, realm_name: str, params: dict, *, path: str = SHIPS_PATH, allow_list: bool = False) -> dict:
     """One POST; the decoded answer's `data` and `meta`, or WargamingError."""
-    url = f"https://{REALMS[realm_name]}{SHIPS_PATH}"
+    url = f"https://{REALMS[realm_name]}{path}"
     try:
         with client.stream("POST", url, data=params) as response:
             if response.status_code != 200:
@@ -169,10 +184,12 @@ def _call(client: httpx.Client, realm_name: str, params: dict) -> dict:
         name, number = error.get("message"), error.get("code")
         name = name if isinstance(name, str) and _CODE_RE.fullmatch(name) else BAD_RESPONSE
         raise WargamingError(name, f"error {number}" if isinstance(number, int) else "")
-    if answer.get("status") != "ok" or not isinstance(answer.get("data"), dict):
+    data = answer.get("data")
+    valid_data = isinstance(data, (dict, list)) if allow_list else isinstance(data, dict)
+    if answer.get("status") != "ok" or not valid_data:
         raise WargamingError(BAD_RESPONSE, "no data")
     meta = answer.get("meta") if isinstance(answer.get("meta"), dict) else {}
-    return {"data": answer["data"], "meta": meta}
+    return {"data": data, "meta": meta}
 
 
 def check_key(app_id: str, realm_name: str) -> Optional[str]:
@@ -307,6 +324,7 @@ def forget(configured: Optional[bool] = None) -> None:
     _state.loaded_at_utc = None
     _state.last_attempt = None
     _state.last_error = None
+    _account_cache.clear()
     if configured is not None:
         _state.configured = configured
 
@@ -349,3 +367,250 @@ def status(db: Session) -> dict:
         "last_error": _state.last_error,
         "refreshing": refreshing(),
     }
+
+
+# ── Battle outcome & stats enrichment (Level 2 — before/after ship delta) ────
+
+@dataclass(frozen=True)
+class ShipCounters:
+    battles: int
+    wins: int
+    losses: int
+    draws: int
+    damage_dealt: int
+    frags: int
+
+
+_account_cache: dict[tuple[str, str], int] = {}
+_enrich_lock = threading.Lock()
+_enriching_matches: set[int] = set()
+_sleep: Callable[[float], None] = time.sleep
+
+
+def _nonneg_counter(raw: dict, key: str) -> int:
+    val = raw.get(key, 0)
+    return val if isinstance(val, int) and not isinstance(val, bool) and val >= 0 else 0
+
+
+def lookup_account_ids(
+    client: httpx.Client,
+    realm_name: str,
+    app_id: str,
+    nicknames: list[str],
+) -> dict[str, int]:
+    """Resolve WoWS nicknames to Wargaming account_ids via /wows/account/list/."""
+    result: dict[str, int] = {}
+    missing: list[str] = []
+    for nick in nicknames:
+        key = (realm_name, nick.lower())
+        if key in _account_cache:
+            result[nick.lower()] = _account_cache[key]
+        elif nick not in missing:
+            missing.append(nick)
+
+    if missing:
+        resp = _call(
+            client,
+            realm_name,
+            {"application_id": app_id, "search": ",".join(missing[:100]), "type": "exact"},
+            path=ACCOUNT_LIST_PATH,
+            allow_list=True,
+        )
+        for entry in resp["data"]:
+            if not isinstance(entry, dict):
+                continue
+            nick = entry.get("nickname")
+            aid = entry.get("account_id")
+            if isinstance(nick, str) and isinstance(aid, int) and not isinstance(aid, bool) and aid > 0:
+                low = nick.lower()
+                result[low] = aid
+                if len(_account_cache) >= MAX_ACCOUNT_CACHE:
+                    _account_cache.clear()
+                _account_cache[(realm_name, low)] = aid
+    return result
+
+
+def fetch_ship_counters(
+    client: httpx.Client,
+    realm_name: str,
+    app_id: str,
+    account_id: int,
+    ship_id: str,
+    mode_key: str,
+    extra: Optional[str] = None,
+) -> Optional[ShipCounters]:
+    """Current cumulative counters for one (account_id, ship_id, mode).
+    Returns None when the player's WG profile is hidden or the response is unusable."""
+    params = {
+        "application_id": app_id,
+        "account_id": str(account_id),
+        "ship_id": str(ship_id),
+        "fields": (
+            f"ship_id,{mode_key}.battles,{mode_key}.wins,{mode_key}.losses,"
+            f"{mode_key}.draws,{mode_key}.damage_dealt,{mode_key}.frags"
+        ),
+    }
+    if extra:
+        params["extra"] = extra
+    resp = _call(client, realm_name, params, path=SHIP_STATS_PATH)
+    hidden = resp["meta"].get("hidden")
+    if isinstance(hidden, list) and account_id in hidden:
+        return None
+    entries = resp["data"].get(str(account_id))
+    if entries is None or not isinstance(entries, list):
+        return None
+    if not entries:
+        return ShipCounters(0, 0, 0, 0, 0, 0)
+    row = entries[0]
+    if not isinstance(row, dict):
+        return None
+    block = row.get(mode_key)
+    if not isinstance(block, dict):
+        return ShipCounters(0, 0, 0, 0, 0, 0)
+    return ShipCounters(
+        battles=_nonneg_counter(block, "battles"),
+        wins=_nonneg_counter(block, "wins"),
+        losses=_nonneg_counter(block, "losses"),
+        draws=_nonneg_counter(block, "draws"),
+        damage_dealt=_nonneg_counter(block, "damage_dealt"),
+        frags=_nonneg_counter(block, "frags"),
+    )
+
+
+def compute_battle_delta(before: ShipCounters, after: ShipCounters) -> Optional[tuple[Optional[str], int, int]]:
+    """Exact single-battle (result, damage, kills) when `after.battles == before.battles + 1`.
+    Returns None if the battle hasn't landed yet (0) or multiple battles elapsed (>1)."""
+    if after.battles - before.battles != 1:
+        return None
+    damage = max(0, min(MAX_BATTLE_DAMAGE, after.damage_dealt - before.damage_dealt))
+    kills = max(0, min(MAX_BATTLE_KILLS, after.frags - before.frags))
+    if after.wins > before.wins:
+        outcome: Optional[str] = "win"
+    elif after.losses > before.losses:
+        outcome = "loss"
+    elif after.draws > before.draws:
+        outcome = "draw"
+    else:
+        outcome = None
+    return outcome, damage, kills
+
+
+def _apply_player_enrichment(match_id: int, player_row_id: int, outcome: Optional[str], damage: int, kills: int) -> None:
+    """Persist computed battle result/stats on one CapturedMatchPlayer without overwriting
+    manual edits, and propagate the match outcome to un-scored teammates/opponents."""
+    from models import CapturedMatchPlayer
+
+    with database.SessionLocal() as db:
+        target = db.get(CapturedMatchPlayer, player_row_id)
+        if target is None or target.match_id != match_id:
+            return
+        changed = False
+        if target.result is None and outcome is not None:
+            target.result = outcome
+            changed = True
+        if not target.stats:
+            target.stats = {"damage": damage, "kills": kills}
+            changed = True
+        if outcome in ("win", "loss", "draw") and target.team is not None:
+            opposite = "loss" if outcome == "win" else ("win" if outcome == "loss" else "draw")
+            peers = (
+                db.query(CapturedMatchPlayer)
+                .filter(CapturedMatchPlayer.match_id == match_id, CapturedMatchPlayer.id != target.id)
+                .all()
+            )
+            for peer in peers:
+                if peer.result is None and peer.team is not None:
+                    peer.result = outcome if peer.team == target.team else opposite
+                    changed = True
+        if changed:
+            db.commit()
+
+
+def _enrich_battle(
+    match_id: int,
+    category: str,
+    players: list[tuple[int, str, str]],
+    *,
+    poll_s: float = ENRICH_POLL_S,
+    max_polls: int = ENRICH_MAX_POLLS,
+) -> None:
+    """Snapshot WG ship counters at battle start, then poll until battles increments by 1."""
+    try:
+        mode_spec = BATTLE_MODE_MAP.get(category)
+        if not mode_spec or not players:
+            return
+        mode_key, extra = mode_spec
+        with database.SessionLocal() as db:
+            app_id = application_id(db)
+            realm_name = realm(db)
+        if not app_id:
+            return
+
+        with new_client() as client:
+            accounts = lookup_account_ids(client, realm_name, app_id, [nick for _, nick, _ in players])
+            pending: dict[int, tuple[int, str, ShipCounters]] = {}
+            for row_id, nick, ship_id in players:
+                aid = accounts.get(nick.lower())
+                if not aid:
+                    continue
+                before = fetch_ship_counters(client, realm_name, app_id, aid, ship_id, mode_key, extra)
+                if before is not None:
+                    pending[row_id] = (aid, ship_id, before)
+
+            if not pending:
+                return
+
+            for _ in range(max_polls):
+                if not pending:
+                    break
+                _sleep(poll_s)
+                done: list[int] = []
+                for row_id, (aid, ship_id, before) in list(pending.items()):
+                    after = fetch_ship_counters(client, realm_name, app_id, aid, ship_id, mode_key, extra)
+                    if after is None:
+                        done.append(row_id)
+                        continue
+                    diff_battles = after.battles - before.battles
+                    if diff_battles == 0:
+                        continue
+                    delta = compute_battle_delta(before, after)
+                    if delta is not None:
+                        outcome, damage, kills = delta
+                        _apply_player_enrichment(match_id, row_id, outcome, damage, kills)
+                        logger.info(
+                            "Wargaming: enriched match %d player row %d (%s, dmg=%d, kills=%d)",
+                            match_id, row_id, outcome, damage, kills,
+                        )
+                    done.append(row_id)
+                for row_id in done:
+                    pending.pop(row_id, None)
+    except WargamingError as e:
+        logger.warning("Wargaming: battle %d enrichment stopped: %s %s", match_id, e.code, e.detail)
+    except Exception:
+        logger.exception("Wargaming: battle %d enrichment failed", match_id)
+    finally:
+        with _enrich_lock:
+            _enriching_matches.discard(match_id)
+
+
+def schedule_battle_enrichment(
+    match_id: int,
+    category: Optional[str],
+    players: list[tuple[int, str, Optional[str]]],
+) -> None:
+    """Kick off background WG API before/after stats enrichment for a freshly
+    captured WoWS battle. Safe no-op when no WG key is configured or for training rooms."""
+    if not category or category not in BATTLE_MODE_MAP:
+        return
+    valid_players = [(rid, nick, pick) for rid, nick, pick in players if nick and pick]
+    if not valid_players:
+        return
+    with _enrich_lock:
+        if match_id in _enriching_matches or len(_enriching_matches) >= MAX_ACTIVE_ENRICHMENTS:
+            return
+        _enriching_matches.add(match_id)
+    try:
+        _spawn(lambda: _enrich_battle(match_id, category, valid_players))
+    except Exception:
+        with _enrich_lock:
+            _enriching_matches.discard(match_id)

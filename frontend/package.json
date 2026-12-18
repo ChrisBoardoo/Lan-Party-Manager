@@ -1,6 +1,6 @@
 {
   "name": "lan-party-manager",
-  "version": "1.7.0",
+  "version": "1.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -10,18 +10,21 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+import uuid
+from datetime import datetime, timedelta
 from typing import Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session, selectinload
 
+import achievements
 from activity import add_audit
 from auth import get_current_user, require_architect_or_admin
 from database import get_db
-from models import EventFloorplan, EventFloorplanSeat, LanEvent, User
+from models import AppSetting, EventFloorplan, EventFloorplanSeat, FloorplanTemplate, LanEvent, User
+from router_presence import effective_live_status
 from router_settings import is_feature_enabled
 
 router = APIRouter()
@@ -140,6 +143,77 @@ class SeatAssignIn(BaseModel):
     user_id: Optional[int] = None
 
 
+class MonitorSpecIn(BaseModel):
+    size_in: int = Field(27, ge=15, le=65)
+    orientation: Literal["horizontal", "vertical"] = "horizontal"
+
+
+class MonitorConfigIn(BaseModel):
+    monitors: List[MonitorSpecIn] = Field(default_factory=list, max_length=2)
+
+
+class SeatBookIn(BaseModel):
+    monitor_config: Optional[MonitorConfigIn] = None
+
+
+class FloorplanTemplateCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    event_id: int
+
+
+KIOSK_CHECKIN_KEY = "kiosk_checkin_last"
+KIOSK_CHECKIN_TTL_S = 25
+
+
+def _parse_monitor_config(raw: Optional[str]) -> Optional[dict]:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("monitors"), list):
+            return None
+        cleaned = []
+        for m in data["monitors"][:2]:
+            if not isinstance(m, dict):
+                continue
+            size = int(m.get("size_in", 27))
+            size = max(15, min(65, size))
+            orient = m.get("orientation") if m.get("orientation") in ("horizontal", "vertical") else "horizontal"
+            cleaned.append({"size_in": size, "orientation": orient})
+        return {"monitors": cleaned} if cleaned else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _dump_monitor_config(cfg: Optional[MonitorConfigIn]) -> Optional[str]:
+    if not cfg or not cfg.monitors:
+        return None
+    return json.dumps(
+        {"monitors": [{"size_in": m.size_in, "orientation": m.orientation} for m in cfg.monitors[:2]]},
+        separators=(",", ":"),
+    )
+
+
+def kiosk_last_checkin(db: Session) -> Optional[dict]:
+    """Return the latest Day-D seat check-in if triggered within KIOSK_CHECKIN_TTL_S."""
+    row = db.query(AppSetting).filter(AppSetting.key == KIOSK_CHECKIN_KEY).first()
+    if not row or not row.value:
+        return None
+    try:
+        data = json.loads(row.value)
+        ts = datetime.fromisoformat(data["checked_in_at"])
+    except Exception:
+        return None
+    if datetime.utcnow() - ts > timedelta(seconds=KIOSK_CHECKIN_TTL_S):
+        return None
+    return {
+        "id": data["id"],
+        "username": data["username"],
+        "seat_number": int(data["seat_number"]),
+        "checked_in_at": ts,
+    }
+
+
 def _require_enabled(db: Session) -> None:
     if not is_feature_enabled(db, "floorplan"):
         raise HTTPException(404, "Floorplan module is not enabled")
@@ -197,19 +271,42 @@ def _serialize(db: Session, event_id: int, fp: Optional[EventFloorplan]) -> dict
         .filter(EventFloorplanSeat.event_id == event_id)
         .all()
     )
-    seats = [
-        {
-            "seat_key": s.seat_key,
-            "seat_number": catalog.get(s.seat_key, s.seat_number),
-            "user_id": s.user_id,
-            "username": s.user.username if s.user else f"user_{s.user_id}",
-            "avatar_url": s.user.avatar_url if s.user else None,
-            "booked_at": s.booked_at.isoformat() if s.booked_at else None,
-        }
-        for s in seats_rows
-        if s.seat_key in catalog
-    ]
+    seats = []
+    checked_in_count = 0
+    for s in seats_rows:
+        if s.seat_key not in catalog:
+            continue
+        st, st_note = effective_live_status(s.user)
+        if s.checked_in_at is not None:
+            checked_in_count += 1
+        seats.append(
+            {
+                "seat_key": s.seat_key,
+                "seat_number": catalog.get(s.seat_key, s.seat_number),
+                "user_id": s.user_id,
+                "username": s.user.username if s.user else f"user_{s.user_id}",
+                "avatar_url": s.user.avatar_url if s.user else None,
+                "booked_at": s.booked_at.isoformat() if s.booked_at else None,
+                "monitor_config": _parse_monitor_config(s.monitor_config),
+                "checked_in_at": s.checked_in_at.isoformat() if s.checked_in_at else None,
+                "live_status": st,
+                "live_status_note": st_note,
+            }
+        )
     seats.sort(key=lambda x: x["seat_number"])
+
+    tpl_rows = db.query(FloorplanTemplate).order_by(FloorplanTemplate.created_at.desc()).limit(30).all()
+    templates = [
+        {
+            "id": tpl.id,
+            "name": tpl.name,
+            "room_width_m": tpl.room_width_m,
+            "room_depth_m": tpl.room_depth_m,
+            "total_seats": len(seat_catalog(_parse_layout(tpl.layout_json))),
+            "created_at": tpl.created_at.isoformat() if tpl.created_at else None,
+        }
+        for tpl in tpl_rows
+    ]
 
     prev_rows = (
         db.query(EventFloorplan.event_id, LanEvent.title, LanEvent.start_date)
@@ -234,8 +331,10 @@ def _serialize(db: Session, event_id: int, fp: Optional[EventFloorplan]) -> dict
         "tables": layout["tables"],
         "markers": layout["markers"],
         "total_seats": len(catalog),
+        "checked_in_count": checked_in_count,
         "seats": seats,
         "previous_events": previous_events,
+        "templates": templates,
         "updated_at": fp.updated_at.isoformat() if (fp and fp.updated_at) else None,
     }
 
@@ -326,6 +425,8 @@ def save_event_floorplan(
         "floorplan_saved",
         f"Event: {event.title} ({data.room_width_m}x{data.room_depth_m}m, {len(data.tables)} tables, {len(catalog)} seats)",
     )
+    db.flush()
+    achievements.sync_user_achievements(db, current_user, notify=True)
     db.commit()
     db.refresh(fp)
     return _serialize(db, event_id, fp)
@@ -390,6 +491,7 @@ def copy_event_floorplan(
 def book_my_seat(
     event_id: int,
     seat_key: str,
+    data: Optional[SeatBookIn] = Body(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -413,6 +515,8 @@ def book_my_seat(
     if taken and taken.user_id != current_user.id:
         raise HTTPException(409, "This seat is already taken")
 
+    monitor_json = _dump_monitor_config(data.monitor_config) if (data and data.monitor_config is not None) else None
+
     mine = (
         db.query(EventFloorplanSeat)
         .filter(EventFloorplanSeat.event_id == event_id, EventFloorplanSeat.user_id == current_user.id)
@@ -422,6 +526,8 @@ def book_my_seat(
         mine.seat_key = seat_key
         mine.seat_number = catalog[seat_key]
         mine.booked_at = datetime.utcnow()
+        if data and data.monitor_config is not None:
+            mine.monitor_config = monitor_json
     else:
         db.add(
             EventFloorplanSeat(
@@ -429,9 +535,202 @@ def book_my_seat(
                 seat_key=seat_key,
                 seat_number=catalog[seat_key],
                 user_id=current_user.id,
+                monitor_config=monitor_json,
             )
         )
+    db.flush()
+    achievements.sync_user_achievements(db, current_user, notify=True)
     db.commit()
+    return _serialize(db, event_id, fp)
+
+
+@router.patch("/event/{event_id}/seats/me/monitors")
+def update_my_seat_monitors(
+    event_id: int,
+    data: MonitorConfigIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Update the monitor setup rendered on the member's booked 3D seat."""
+    _require_enabled(db)
+    fp = db.query(EventFloorplan).filter(EventFloorplan.event_id == event_id).first()
+    if not fp:
+        raise HTTPException(404, "Floorplan not configured yet")
+    mine = (
+        db.query(EventFloorplanSeat)
+        .filter(EventFloorplanSeat.event_id == event_id, EventFloorplanSeat.user_id == current_user.id)
+        .first()
+    )
+    if not mine:
+        raise HTTPException(404, "You have not claimed a seat on this floorplan yet")
+    mine.monitor_config = _dump_monitor_config(data)
+    db.commit()
+    return _serialize(db, event_id, fp)
+
+
+@router.post("/event/{event_id}/checkin")
+def checkin_my_seat(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Day-D 1-tap check-in ("I'm installed!"): marks the seat checked-in and pings Kiosk."""
+    _require_enabled(db)
+    fp = db.query(EventFloorplan).filter(EventFloorplan.event_id == event_id).first()
+    if not fp:
+        raise HTTPException(404, "Floorplan not configured yet")
+    mine = (
+        db.query(EventFloorplanSeat)
+        .filter(EventFloorplanSeat.event_id == event_id, EventFloorplanSeat.user_id == current_user.id)
+        .first()
+    )
+    if not mine:
+        raise HTTPException(404, "Claim a seat first before checking in")
+    now = datetime.utcnow()
+    mine.checked_in_at = now
+    if is_feature_enabled(db, "kiosk"):
+        catalog = seat_catalog(_parse_layout(fp.layout_json))
+        payload = json.dumps(
+            {
+                "id": uuid.uuid4().hex[:12],
+                "username": current_user.username,
+                "seat_number": catalog.get(mine.seat_key, mine.seat_number),
+                "checked_in_at": now.isoformat(),
+            },
+            separators=(",", ":"),
+        )
+        setting = db.query(AppSetting).filter(AppSetting.key == KIOSK_CHECKIN_KEY).first()
+        if setting:
+            setting.value = payload
+        else:
+            db.add(AppSetting(key=KIOSK_CHECKIN_KEY, value=payload))
+    db.commit()
+    return _serialize(db, event_id, fp)
+
+
+@router.get("/templates")
+def list_floorplan_templates(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_architect_or_admin),
+):
+    _require_enabled(db)
+    rows = db.query(FloorplanTemplate).order_by(FloorplanTemplate.created_at.desc()).limit(50).all()
+    return [
+        {
+            "id": tpl.id,
+            "name": tpl.name,
+            "room_width_m": tpl.room_width_m,
+            "room_depth_m": tpl.room_depth_m,
+            "room_height_m": tpl.room_height_m,
+            "seat_width_m": tpl.seat_width_m,
+            "total_seats": len(seat_catalog(_parse_layout(tpl.layout_json))),
+            "created_at": tpl.created_at.isoformat() if tpl.created_at else None,
+        }
+        for tpl in rows
+    ]
+
+
+@router.post("/templates")
+def create_floorplan_template(
+    data: FloorplanTemplateCreateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_architect_or_admin),
+):
+    _require_enabled(db)
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(400, "Template name cannot be empty")
+    fp = db.query(EventFloorplan).filter(EventFloorplan.event_id == data.event_id).first()
+    if not fp:
+        raise HTTPException(404, "Save the floorplan before saving it as a template")
+    tpl = FloorplanTemplate(
+        name=name,
+        room_width_m=fp.room_width_m,
+        room_depth_m=fp.room_depth_m,
+        room_height_m=fp.room_height_m,
+        seat_width_m=fp.seat_width_m,
+        layout_json=fp.layout_json,
+        created_by=current_user.id,
+    )
+    db.add(tpl)
+    add_audit(db, current_user.id, "floorplan_template_saved", f"Template: {name}")
+    db.commit()
+    db.refresh(tpl)
+    return {
+        "id": tpl.id,
+        "name": tpl.name,
+        "room_width_m": tpl.room_width_m,
+        "room_depth_m": tpl.room_depth_m,
+        "total_seats": len(seat_catalog(_parse_layout(tpl.layout_json))),
+        "created_at": tpl.created_at.isoformat() if tpl.created_at else None,
+    }
+
+
+@router.delete("/templates/{template_id}")
+def delete_floorplan_template(
+    template_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_architect_or_admin),
+):
+    _require_enabled(db)
+    tpl = db.query(FloorplanTemplate).filter(FloorplanTemplate.id == template_id).first()
+    if not tpl:
+        raise HTTPException(404, "Template not found")
+    add_audit(db, current_user.id, "floorplan_template_deleted", f"Template: {tpl.name}")
+    db.delete(tpl)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/event/{event_id}/apply-template/{template_id}")
+def apply_floorplan_template(
+    event_id: int,
+    template_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_architect_or_admin),
+):
+    """Apply a saved room template onto an event (keeps room & furniture, resets seat bookings)."""
+    _require_enabled(db)
+    _lock(db)
+    target = db.query(LanEvent).filter(LanEvent.id == event_id).first()
+    if not target:
+        raise HTTPException(404, "Event not found")
+    tpl = db.query(FloorplanTemplate).filter(FloorplanTemplate.id == template_id).first()
+    if not tpl:
+        raise HTTPException(404, "Template not found")
+
+    layout = _parse_layout(tpl.layout_json)
+    catalog = seat_catalog(layout)
+    fp = db.query(EventFloorplan).filter(EventFloorplan.event_id == event_id).first()
+    if fp:
+        fp.room_width_m = tpl.room_width_m
+        fp.room_depth_m = tpl.room_depth_m
+        fp.room_height_m = tpl.room_height_m
+        fp.seat_width_m = tpl.seat_width_m
+        fp.layout_json = tpl.layout_json
+        fp.updated_by = current_user.id
+        fp.updated_at = datetime.utcnow()
+    else:
+        fp = EventFloorplan(
+            event_id=event_id,
+            room_width_m=tpl.room_width_m,
+            room_depth_m=tpl.room_depth_m,
+            room_height_m=tpl.room_height_m,
+            seat_width_m=tpl.seat_width_m,
+            layout_json=tpl.layout_json,
+            updated_by=current_user.id,
+        )
+        db.add(fp)
+
+    for seat in db.query(EventFloorplanSeat).filter(EventFloorplanSeat.event_id == event_id).all():
+        if seat.seat_key not in catalog:
+            db.delete(seat)
+        else:
+            seat.seat_number = catalog[seat.seat_key]
+
+    add_audit(db, current_user.id, "floorplan_template_applied", f"Event: {target.title} <- {tpl.name}")
+    db.commit()
+    db.refresh(fp)
     return _serialize(db, event_id, fp)
 
 

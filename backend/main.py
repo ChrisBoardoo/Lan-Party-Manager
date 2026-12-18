@@ -7,6 +7,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 import os
@@ -56,7 +57,12 @@ from router_xp import router as xp_router
 from router_predictions import router as predictions_router
 from router_meals import router as meals_router
 from router_floorplan import router as floorplan_router
+from router_carpool import router as carpool_router
+from router_bingo import router as bingo_router
 from router_soundboard import router as soundboard_router
+from router_warmups import router as warmups_router, send_warmup_reminders, post_warmup_recaps
+from digest import send_weekly_digests
+from router_achievements import router as achievements_router
 from router_cards import router as cards_router
 from router_quests import router as quests_router
 from router_tracking import router as tracking_router
@@ -68,6 +74,7 @@ from router_duels import router as duels_router
 from router_cosmetics import router as cosmetics_router
 import duels
 import push
+import tracked_cs2
 import tracked_wows
 import wargaming
 
@@ -86,6 +93,7 @@ run_migrations()
 # The tracked games beyond LoL (tracked_games.py), in the "Game tracking"
 # tab's order. Each one's flag (tracking_<key>_enabled) is off by default.
 tracked_wows.register()
+tracked_cs2.register()
 
 
 def _startup_catch_up() -> None:
@@ -151,6 +159,10 @@ async def lifespan(app: FastAPI):
     # is caught up the next night (the startup catch-up below does it too).
     scheduler.add_job(freeze_closed_months, CronTrigger(hour=0, minute=5, timezone=tz))
     scheduler.add_job(run_duel_deadlines, CronTrigger(minute=10, timezone=tz))
+    scheduler.add_job(send_warmup_reminders, IntervalTrigger(minutes=5, timezone=tz))
+    scheduler.add_job(post_warmup_recaps, IntervalTrigger(minutes=15, timezone=tz))
+    # Opt-in Sunday evening weekly crew digest (19:00 instance local time).
+    scheduler.add_job(send_weekly_digests, CronTrigger(day_of_week="sun", hour=19, minute=0, timezone=tz))
     if os.getenv("BACKUP_ENABLED", "true").lower() not in ("0", "false", "no"):
         # Off-hours by default (03:00) — the daily reminder job above runs at 10:00,
         # and neither should land during a LAN party's peak activity window.
@@ -173,7 +185,7 @@ async def lifespan(app: FastAPI):
     scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="LAN Party Manager API", version="1.7.0", lifespan=lifespan)
+app = FastAPI(title="LAN Party Manager API", version="1.9.0", lifespan=lifespan)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -219,7 +231,11 @@ app.include_router(xp_router,          prefix="/api/xp",          tags=["XP"])
 app.include_router(predictions_router, prefix="/api/predictions", tags=["Predictions"])
 app.include_router(meals_router,       prefix="/api/meals",       tags=["Meals"])
 app.include_router(floorplan_router,   prefix="/api/floorplan",   tags=["Floorplan"])
+app.include_router(carpool_router,     prefix="/api/carpool",     tags=["Carpool"])
+app.include_router(bingo_router,       prefix="/api/bingo",       tags=["Bingo"])
 app.include_router(soundboard_router,  prefix="/api/soundboard",  tags=["Soundboard"])
+app.include_router(warmups_router,     prefix="/api/warmups",     tags=["Warmups"])
+app.include_router(achievements_router, prefix="/api/achievements", tags=["Achievements"])
 app.include_router(cards_router,       prefix="/api/cards",       tags=["Cards"])
 app.include_router(quests_router,      prefix="/api/quests",      tags=["Quests"])
 app.include_router(tracking_router,    prefix="/api/tracking",    tags=["Tracking"])

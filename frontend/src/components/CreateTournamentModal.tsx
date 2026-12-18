@@ -9,7 +9,13 @@ import { LanEvent, Tournament } from '../types'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import GamePicker, { GamePick } from './GamePicker'
-import TournamentFormatFields, { DEFAULT_FORMAT, FormatValue } from './TournamentFormatFields'
+import TournamentFormatFields, {
+  BRACKET_TYPE_CHOICES,
+  DEFAULT_FORMAT,
+  extraFormatPayload,
+  formatValueFromTournament,
+  type FormatValue,
+} from './TournamentFormatFields'
 import { Check, Plus, Users, User as UserIcon, X } from 'lucide-react'
 
 interface TournamentForm {
@@ -54,9 +60,7 @@ export default function CreateTournamentModal({
   )
   const [gameError, setGameError] = useState<string | undefined>()
   const [format, setFormat] = useState<FormatValue>(
-    tournament
-      ? { bestOf: tournament.best_of, finalBestOf: tournament.final_best_of, allowDraws: tournament.allow_draws }
-      : DEFAULT_FORMAT
+    tournament ? formatValueFromTournament(tournament) : DEFAULT_FORMAT
   )
 
   useEffect(() => {
@@ -73,6 +77,7 @@ export default function CreateTournamentModal({
       return
     }
     const bo = formatSettings(data.bracket_type, format.bestOf, format.finalBestOf, format.allowDraws)
+    const extra = extraFormatPayload(data.bracket_type, format)
     const maxTeamSize = data.event_type === 'individual' ? 1 : Number(data.max_team_size)
     try {
       if (tournament) {
@@ -82,6 +87,7 @@ export default function CreateTournamentModal({
           bracket_type: data.bracket_type,
           max_team_size: maxTeamSize,
           ...bo,
+          ...extra,
         })
       } else {
         await tournamentsApi.create({
@@ -91,6 +97,7 @@ export default function CreateTournamentModal({
           max_team_size: maxTeamSize,
           event_id: presetEventId ?? (data.event_id ? Number(data.event_id) : undefined),
           ...bo,
+          ...extra,
         })
       }
     } catch (e) {
@@ -144,9 +151,9 @@ export default function CreateTournamentModal({
               className="w-full h-12 px-4 bg-input border border-border text-foreground focus:border-accent outline-none text-sm"
               {...register('bracket_type')}
             >
-              <option value="single_elimination">{t('tournaments.modal.bracketSingleElim')}</option>
-              <option value="round_robin">{t('tournaments.modal.bracketRoundRobin')}</option>
-              <option value="groups_then_knockout">{t('tournaments.modal.bracketGroupsKnockout')}</option>
+              {BRACKET_TYPE_CHOICES.map((opt) => (
+                <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+              ))}
             </select>
           </div>
           {eventType === 'team' && (

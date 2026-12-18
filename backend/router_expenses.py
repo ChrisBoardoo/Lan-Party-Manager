@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+import achievements
 from database import get_db
 from models import User, Expense, LanEvent, SettlementPayment, SettlementPlan, Transfer
 from schemas import ExpenseCreate, ExpenseOut
@@ -392,6 +393,8 @@ def mark_settlement(
         told = f"recorded a payment of {money} from {debtor.username} to {to_name} ({event.title})"
     _tell(db, current_user, event, (debtor, creditor), "transfer_recorded", told)
     _notify_plan_changes(db, event, before, after, current_user, skip={debtor.id})
+    db.flush()
+    achievements.sync_user_achievements(db, debtor, notify=True)
     db.commit()
     return {"ok": True, "paid": True, "amount": cents / 100}
 

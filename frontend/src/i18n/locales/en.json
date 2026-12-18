@@ -21,7 +21,11 @@
     "search": "Search",
     "showPassword": "Show password",
     "hidePassword": "Hide password",
-    "typeToConfirm": "Type {{value}} to confirm"
+    "typeToConfirm": "Type {{value}} to confirm",
+    "previous": "Previous",
+    "next": "Next",
+    "enabled": "ENABLED",
+    "disabled": "DISABLED"
   },
   "nav": {
     "hub": "Hub",
@@ -39,7 +43,7 @@
     "audit": "Audit",
     "merch": "Merch",
     "collection": "Collection",
-    "minigames": "Mini-games",
+    "minigames": "Arcade",
     "lanShort": "LAN",
     "more": "More",
     "menu": "Menu",
@@ -232,15 +236,39 @@
     "recentMedia": "Recent media",
     "viewAll": "View all",
     "treasuryDesc": "Expense tracking & pro-rata breakdown",
-    "arenaDesc": "Brackets, teams & score tracking",
+    "arenaDesc": "Brackets, teams & tournament hall of fame",
+    "gamesDesc": "Game finder, live match tracking & playtime",
+    "momentum": {
+      "title": "Player HUD",
+      "levelSummary": "LVL {{level}} · {{title}} · {{xp}} XP",
+      "expand": "Expand",
+      "collapse": "Minimize",
+      "crewRank": "crew",
+      "arenaRecordShort": "{{wins}} wins · {{count}} tournaments",
+      "nextLevel": "{{xp}} XP to LVL {{level}}",
+      "levelLabel": "Level progress",
+      "achievementsLabel": "achievements",
+      "arenaLabel": "Arena wins",
+      "nextUpTitle": "Within reach",
+      "viewAllAchievements": "All achievements",
+      "remainingHint_one": "{{count}} more to unlock",
+      "remainingHint_other": "{{count}} more to unlock",
+      "quickWinHint": "Quick unlock",
+      "allUnlockedTitle": "All visible achievements unlocked!",
+      "allUnlockedHint": "Check your showcase to hunt the remaining secret achievements."
+    },
     "playerInvitesAdminOnly": "Player invites [Admin only]",
     "inviteCodesDesc": "Invite codes are generated per LAN party — manage them from each event on the calendar.",
     "goToLanParty": "Go to LAN Party",
-    "miniGames": "Mini-Games",
+    "miniGames": "Arcade",
     "upcomingEvent": "Upcoming event",
     "exportSizes": "Export sizes (CSV)",
     "csvUsername": "Username",
-    "csvSize": "T-shirt size"
+    "csvSize": "T-shirt size",
+    "mediaSlideshowLabel": "Crew photos slideshow",
+    "slideshowPlay": "Resume slideshow",
+    "slideshowPause": "Pause slideshow",
+    "slideshowExpand": "Open full screen"
   },
   "hubLayout": {
     "customize": "Customize",
@@ -270,7 +298,7 @@
       "chat": "Craving Chat",
       "activity": "Activity",
       "xp": "Crew XP",
-      "minigames": "Mini-games",
+      "minigames": "Arcade",
       "duels": "Duels (chess)",
       "hallOfFame": "Hall of fame",
       "recentMedia": "Recent media",
@@ -349,7 +377,16 @@
     "saved": "Saved!",
     "saveProfile": "Save profile",
     "profileUpdated": "Profile updated ✓",
-    "avatarRejected": "That image was rejected — check it's a JPEG, PNG, WebP or GIF under 12 MB."
+    "avatarRejected": "That image was rejected — check it's a JPEG, PNG, WebP or GIF under 12 MB.",
+    "tabs": {
+      "overview": "Overview",
+      "achievements": "Achievements & Showcase",
+      "gaming": "Games & Setup",
+      "account": "Account & Device",
+      "trophiesSection": "Trophy Showcase",
+      "showcaseEmpty": "Trophies, achievements and event badges appear here once enabled.",
+      "unsavedChanges": "Unsaved profile changes"
+    }
   },
   "push": {
     "title": "Notifications on this device",
@@ -655,10 +692,23 @@
     }
   },
   "roundLabels": {
+    "round_of_32": "Round of 32",
     "round_of_16": "Round of 16",
     "quarterfinal": "Quarter-Final",
     "semifinal": "Semi-Final",
     "final": "Final",
+    "third_place": "3rd Place",
+    "wb_final": "Winner Final",
+    "lb_final": "Loser Final",
+    "grand_final_reset": "Bracket Reset",
+    "group": "Group Stage",
+    "knockout": "Playoffs",
+    "winner": "Winner Bracket",
+    "loser": "Loser Bracket",
+    "ffa_active": "Grand Prix Live",
+    "wbRoundN": "WB Round {{n}}",
+    "lbRoundN": "LB Round {{n}}",
+    "swissRoundN": "Swiss R{{n}}",
     "pending": "Pending",
     "completed": "Completed",
     "in_progress": "In Progress",
@@ -716,6 +766,9 @@
       "bracketSingleElim": "Single Elimination",
       "bracketRoundRobin": "Round Robin",
       "bracketGroupsKnockout": "Groups + Knockout",
+      "bracketDoubleElim": "Double Elimination",
+      "bracketSwiss": "Swiss System",
+      "bracketFfaPoints": "Grand Prix / FFA Points",
       "maxTeamSizeLabel": "Max team size",
       "eventLabel": "LAN party (optional)",
       "noEvent": "— No event —",
@@ -784,7 +837,9 @@
       "l": "L",
       "pts": "PTS",
       "games": "Games",
-      "gamesTitle": "Games won–lost"
+      "gamesTitle": "Games won–lost",
+      "buchholz": "BH",
+      "buchholzTitle": "Buchholz tie-breaker (opponents' points)"
     },
     "bracketView": {
       "tbd": "TBD",
@@ -798,11 +853,41 @@
       "withdraw": "Withdraw",
       "winner": "Winner: {{name}}",
       "noBracketsGenerated": "No brackets generated",
-      "addTeamsHint": "Add teams and generate brackets to start the tournament."
+      "addTeamsHint": "Add teams and generate brackets to start the tournament.",
+      "callPlayers": "Call",
+      "calledPlayers": "Called",
+      "calling": "...",
+      "calledToast": "Match alert pushed to {{count}} player(s)",
+      "winnerBracket": "Winner Bracket",
+      "loserBracket": "Loser Bracket",
+      "grandFinal": "Grand Final",
+      "groupStage": "Group Stage",
+      "groupN": "Group {{name}}",
+      "playoffsStage": "Playoffs"
+    },
+    "ffa": {
+      "standingsTitle": "Grand Prix Standings",
+      "reopen": "Reopen",
+      "finish": "Finish Grand Prix",
+      "roundsPlayed": "Races",
+      "firstPlaces": "1st places",
+      "roundTab": "Race {{n}}",
+      "rankLabel": "Rank",
+      "pointsLabel": "Pts",
+      "saveRound": "Save Race {{n}}",
+      "savedToast": "Race {{n}} saved!",
+      "completedToast": "Grand Prix marked completed!"
     },
     "tabTournaments": "Tournaments",
     "tabMiniGames": "Mini-Games",
-    "tabStats": "Stats by game",
+    "tabStats": "Hall of Fame",
+    "kpiLive": "Live",
+    "kpiOpen": "Open",
+    "kpiCompleted": "Completed",
+    "nextMatchBadge": "Your next match",
+    "nextMatchOpen": "Open match",
+    "activeSection": "Active & Open ({{count}})",
+    "completedSection": "Completed ({{count}})",
     "picker": {
       "playedCount_one": "{{count}} tournament",
       "playedCount_other": "{{count}} tournaments",
@@ -837,9 +922,17 @@
       "finalLabel": "Final in",
       "finalSame": "Same as the other matches",
       "drawsLabel": "Draws allowed",
-      "drawsHint": "For games that can end level (FIFA…). Round-robin in BO1 only.",
+      "drawsHint": "For games that can end level (FIFA…). Group/Swiss/RR in BO1 only.",
       "finalIn": "final BO{{n}}",
-      "drawsOn": "draws allowed"
+      "drawsOn": "draws allowed",
+      "thirdPlaceLabel": "3rd place match (bronze)",
+      "groupCountLabel": "Number of pools",
+      "groupsOption": "{{count}} pools",
+      "swissRoundsLabel": "Swiss rounds",
+      "roundsCount": "{{count}} rounds",
+      "ffaRoundsLabel": "Grand Prix races / rounds",
+      "ffaHint": "Players score cumulative points each round (e.g. Mario Kart, Trackmania, BR).",
+      "bracketResetLabel": "Allow Grand Final bracket reset"
     },
     "result": {
       "enter": "Enter result",
@@ -1122,7 +1215,7 @@
     "sponsorsToggleLabel": "Sponsors",
     "sponsorsToggleDesc": "Show sponsor banners for brand-funded events. Manage each event's sponsors on its page; banners then appear on the event, tournaments and player profile pages.",
     "prizesToggleLabel": "Prizes",
-    "prizesToggleDesc": "Showcase prizes (photo + description) per event. Enabling Prizes takes the Treasury's place — Treasury is hidden while this is on, since crews giving prizes usually don't split expenses.",
+    "prizesToggleDesc": "Showcase prizes (photo + description) per event. Can be enabled alongside Treasury if a member offers gifts while shared costs are split.",
     "planningToggleLabel": "Planning (Calendar View)",
     "planningToggleDesc": "Let the crew propose games and vote on which hours to play them, bounded by each player's RSVP window. Adds a Planning page and nav link. Off by default.",
     "planningProposeToggleLabel": "Members can propose games",
@@ -1462,7 +1555,21 @@
     "merchSectionDesc": "The items of the showcase, each with its photos (front, then back), an indicative price and the link to its page on your shop (https).",
     "merchSectionOff": "Merch is off: only admins see the showcase for now.",
     "merchKioskToggleLabel": "Merch scene on the kiosk",
-    "merchKioskToggleDesc": "The big screen shows up to four items with a photo, and who wears them. No price, no link. Needs Merch and the kiosk. Off by default."
+    "merchKioskToggleDesc": "The big screen shows up to four items with a photo, and who wears them. No price, no link. Needs Merch and the kiosk. Off by default.",
+    "warmupsToggleLabel": "WAN Warmup",
+    "warmupsToggleDesc": "Express online gaming sessions between LANs, synced across Hub, Craving Chat, Push and monthly contract.",
+    "bingoToggleLabel": "Collaborative LAN Bingo",
+    "bingoToggleDesc": "Shared 3x3 or 4x4 grid of LAN moments per event with photo proof, peer validation (2 votes), XP and achievements. Off by default.",
+    "achievementsToggleLabel": "100 Achievements (« Succès ») & Streaks",
+    "achievementsToggleDesc": "Tracks 100 bilingual milestones, daily connection streaks, and delivers in-app Tron Legacy toasts alongside Web Push and Desktop OS notifications (silent backfill on activation).",
+    "updateAvailable": "Update v{{version}} available ->",
+    "upToDate": "Up to date",
+    "carpoolToggleLabel": "Event Carpool & PC Trunk",
+    "carpoolToggleDesc": "Let attendees offer rides with passenger and PC-rig trunk capacity on each LAN page.",
+    "weeklyChallengeToggleLabel": "Weekly Crew Challenge",
+    "weeklyChallengeToggleDesc": "Rotating weekly community goal on the Hub tailored to active features.",
+    "weeklyDigestToggleLabel": "Sunday Evening Digest",
+    "weeklyDigestToggleDesc": "Opt-in weekly summary email sent every Sunday at 19:00 (requires SMTP)."
   },
   "audit": {
     "tagline": "// Admin",
@@ -1501,7 +1608,14 @@
     "deleteAccountMismatch": "That didn't match — nothing was deleted.",
     "gameStatsTitle": "By game",
     "gameStatsLine": "{{played}} MP · {{wins}}W {{losses}}L",
-    "gameStatsDraws": "{{draws}}D"
+    "gameStatsDraws": "{{draws}}D",
+    "tabs": {
+      "showcase": "Showcase",
+      "stats": "Stats & Duels",
+      "setup": "Setup",
+      "admin": "Admin"
+    },
+    "online": "Online"
   },
   "actionLabels": {
     "event_created": "Event Created",
@@ -1574,7 +1688,8 @@
     "save": "Save",
     "edit": "Edit",
     "delete": "Delete",
-    "deleteConfirm": "Delete {{server}}?"
+    "deleteConfirm": "Delete {{server}}?",
+    "emptyModal": "No game servers configured for this LAN yet."
   },
   "whatsNew": {
     "title": "What's new",
@@ -1712,7 +1827,8 @@
     "serversHeading": "Game servers",
     "merchHeading": "The crew's merch",
     "merchWorn_one": "{{count}} wears it",
-    "merchWorn_other": "{{count}} wear it"
+    "merchWorn_other": "{{count}} wear it",
+    "checkinWelcome": "{{username}} just checked in at seat #{{seat}}!"
   },
   "gear": {
     "blockTitle": "Who's bringing what",
@@ -1919,7 +2035,9 @@
     "heroLine2": "Room",
     "tabLol": "League of Legends tracker",
     "tabGametime": "Game time",
-    "tabTracking": "Game tracking",
+    "tabTracking": "Match tracking",
+    "liveNowCount_one": "{{count}} in-game now",
+    "liveNowCount_other": "{{count}} in-game now",
     "matchesTitle": "Players like me",
     "matchesHint": "Crew members ranked by how many library games you share.",
     "matchesEmpty": "Add games to your library to see who shares them.",
@@ -1976,6 +2094,10 @@
       "desktopTitle": "LPM desktop app",
       "desktopHint": "Install the desktop app (Windows) and keep it open while you play: it reads the League client's end-of-game screen and sends it here. Nothing else on your PC is touched. In its settings (⚙), you can keep your games outside a LAN to yourself.",
       "desktopDownload": "Download the desktop app",
+      "setupRiotMissing": "Riot ID not linked",
+      "setupDesktopWeb": "Web browser (desktop app needed to capture)",
+      "setupConfigure": "Setup",
+      "setupHide": "Hide setup",
       "desktopReady": "You're on the desktop app",
       "desktopReadyHint": "Keep it open while you play. In its settings (⚙) → League of Legends: turn tracking off, or only send your LAN games.",
       "noGamesYet": "No games recorded yet — they'll show up here as soon as someone finishes a game with the desktop app open.",
@@ -2065,6 +2187,9 @@
     "deleteMatch": "Remove this match from the stats",
     "deleteConfirm": "Remove this match from the stats? This can't be undone.",
     "deleted": "Match removed from the stats",
+    "editResult": "Set result",
+    "saveResult": "Save",
+    "resultSaved": "Battle result saved",
     "accounts": {
       "title": "Game accounts",
       "hint": "Your in-game name, for the games LPM tracks: it's how your matches sent by the desktop app are recognised as yours.",
@@ -2101,7 +2226,49 @@
         },
         "pickUnknown": "Ship #{{id}}",
         "topPicks": "Most played ships",
-        "accountHint": "Your in-game nickname, exactly as shown in battle."
+        "accountHint": "Your in-game nickname, exactly as shown in battle.",
+        "stats": {
+          "damage": "Damage",
+          "kills": "Kills"
+        }
+      },
+      "cs2": {
+        "categories": {
+          "competitive": "Competitive / Premier",
+          "scrimcomp2v2": "Wingman",
+          "casual": "Casual",
+          "deathmatch": "Deathmatch",
+          "custom": "Custom",
+          "other": "Other"
+        },
+        "stats": {
+          "kills": "Kills",
+          "deaths": "Deaths",
+          "assists": "Assists",
+          "mvps": "MVPs",
+          "score": "Score",
+          "kda": "KDA"
+        },
+        "modes": {
+          "competitive": "Competitive",
+          "scrimcomp2v2": "Wingman",
+          "casual": "Casual",
+          "deathmatch": "Deathmatch",
+          "custom": "Custom"
+        },
+        "maps": {
+          "de_mirage": "Mirage",
+          "de_inferno": "Inferno",
+          "de_dust2": "Dust II",
+          "de_nuke": "Nuke",
+          "de_ancient": "Ancient",
+          "de_anubis": "Anubis",
+          "de_vertigo": "Vertigo",
+          "de_train": "Train",
+          "de_overpass": "Overpass",
+          "cs_office": "Office",
+          "cs_italy": "Italy"
+        }
       }
     }
   },
@@ -2241,7 +2408,8 @@
     "boostersTitleEmpty": "// Boosters",
     "purchasesLeft_one": "{{count}} purchase left this week (max {{max}})",
     "purchasesLeft_other": "{{count}} purchases left this week (max {{max}})",
-    "weeklyLimitReached": "Weekly limit reached — next purchase on {{date}}",
+    "weeklyLimitReached": "Weekly limit reached — next purchase on {{date}} at {{time}}",
+    "weeklyLimitReachedToday": "Weekly limit reached — next purchase today at {{time}}",
     "openAll_one": "Open it",
     "openAll_other": "Open all ({{count}})",
     "noBooster": "No booster waiting. You earn them at each LAN, with each trophy won and each XP level.",
@@ -2536,7 +2704,9 @@
     "frame": {
       "holo": "Holo",
       "gold": "Gold",
-      "rainbow": "Rainbow"
+      "rainbow": "Rainbow",
+      "damascus": "Damascus",
+      "chroma_tron": "Chroma Tron"
     },
     "buy": "Buy · {{price}} XP",
     "wear": "Wear it",
@@ -2575,7 +2745,11 @@
       "regular": "Regular",
       "pillar": "Pillar",
       "veteran": "Veteran",
-      "legend": "Crew legend"
+      "legend": "Crew legend",
+      "lan_elite": "LAN Elite",
+      "rj45_masturu": "RJ-45 Masturu",
+      "lan_master": "LAN Master",
+      "lan_god": "LAN God"
     },
     "source": {
       "match_final_one": "Final won",
@@ -2607,7 +2781,10 @@
       "quest_one": "Monthly contract met",
       "quest_other": "Monthly contracts met ×{{count}}",
       "chef_thanks_one": "Chef thanked for a LAN meal",
-      "chef_thanks_other": "Chef thanks on LAN meals ×{{count}}"
+      "chef_thanks_other": "Chef thanks on LAN meals ×{{count}}",
+      "bingo_one": "LAN Bingo cell validated",
+      "bingo_other": "LAN Bingo cells validated ×{{count}}",
+      "achievements": "Achievements unlocked"
     }
   },
   "quests": {
@@ -2636,7 +2813,9 @@
       "rsvp_next": "Answer the RSVP for {{event}}",
       "planning_vote": "Vote for a slot in the planning",
       "trade_one": "Make {{count}} card trade",
-      "trade_other": "Make {{count}} card trades"
+      "trade_other": "Make {{count}} card trades",
+      "warmup_join_one": "Join {{count}} WAN Warmup session this month",
+      "warmup_join_other": "Join {{count}} WAN Warmup sessions this month"
     }
   },
   "setup": {
@@ -2878,9 +3057,28 @@
       "promote": "Promote to"
     },
     "piece": {
-      "w": { "k": "white king", "q": "white queen", "r": "white rook", "b": "white bishop", "n": "white knight", "p": "white pawn" },
-      "b": { "k": "black king", "q": "black queen", "r": "black rook", "b": "black bishop", "n": "black knight", "p": "black pawn" },
-      "name": { "q": "Queen", "r": "Rook", "b": "Bishop", "n": "Knight" }
+      "w": {
+        "k": "white king",
+        "q": "white queen",
+        "r": "white rook",
+        "b": "white bishop",
+        "n": "white knight",
+        "p": "white pawn"
+      },
+      "b": {
+        "k": "black king",
+        "q": "black queen",
+        "r": "black rook",
+        "b": "black bishop",
+        "n": "black knight",
+        "p": "black pawn"
+      },
+      "name": {
+        "q": "Queen",
+        "r": "Rook",
+        "b": "Bishop",
+        "n": "Knight"
+      }
     },
     "credits": "“Diamant” chess pieces, drawn for LAN Party Manager.",
     "soundOn": "Sound on",
@@ -3104,6 +3302,8 @@
     "kpiMine": "Your curve",
     "kpiStart": "Starting point",
     "kpiPeak": "Peak",
+    "minMatchesHint": "≥ {{count}} matches",
+    "calibrating": "warm-up",
     "kpiCrew": "Players shown",
     "playersLegend": "Crew curves (click to toggle, hover to spotlight)",
     "presetMe": "Only me",
@@ -3161,6 +3361,11 @@
     "topChefLikes_one": "{{count}} « Thanks chef! »",
     "topChefLikes_other": "{{count}} « Thanks chef! »",
     "signatureDish": "SIGNATURE DISH",
+    "bingoKicker": "// COLLABORATIVE BINGO",
+    "bingoTitle": "{{validated}} / {{total}} squares validated",
+    "bingoLines": "Lines completed",
+    "bingoTopClaimer": "TOP BINGO HUNTER",
+    "bingoClaimCount": "{{count}} validated squares",
     "photoKicker": "// CROWD FAVORITE",
     "finaleKicker": "// THAT'S A WRAP",
     "finaleDesc": "Export the poster card to share on Discord or WhatsApp, or replay the slideshow on the big screen.",
@@ -3350,7 +3555,27 @@
     "zoomOut": "Zoom out",
     "toggleBadges": "Toggle seat labels",
     "badgesAll": "All seats",
-    "badgesOccupied": "Occupied"
+    "badgesOccupied": "Occupied",
+    "myMonitorsBtn": "My screens ({{count}})",
+    "monitorConfigTitle": "3D monitor setup for my desk",
+    "monitorCountOption": "{{count}} screen(s)",
+    "monitorSlot": "Monitor #{{index}}",
+    "orient": {
+      "horizontal": "Horizontal",
+      "vertical": "Vertical"
+    },
+    "applyMonitorsBtn": "Apply to 3D desk",
+    "monitorsSavedToast": "3D monitor setup updated!",
+    "checkinBtn": "I'm here & set up!",
+    "checkedInBadge": "Checked in",
+    "checkedInToast": "Checked in! Your seat is now lit green.",
+    "checkedInCount": "{{count}}/{{total}} on site",
+    "applyTemplatePlaceholder": "Apply a saved template...",
+    "saveAsTemplate": "Save as template",
+    "templateNamePlaceholder": "e.g. Banquet hall 400m²",
+    "templateSavedToast": "Template \"{{name}}\" saved!",
+    "templateAppliedToast": "Room template applied!",
+    "warnScreenOverflow": "Seat #{{seatNumber}}: screen {{needCm}}cm > {{availCm}}cm slot"
   },
   "soundboard": {
     "title": "// KIOSK SOUNDBOARD",
@@ -3369,5 +3594,661 @@
       "gg": "GG / Rip",
       "ready": "Match Ready"
     }
+  },
+  "warmups": {
+    "sectionTitle": "WAN WARMUP",
+    "badge": "WAN WARMUP",
+    "launchCta": "Start WAN Warmup",
+    "quickActionLabel": "WAN Warmup tonight",
+    "quickActionHint": "Quick online session with 1-tap RSVP",
+    "createTitle": "START A WAN WARMUP",
+    "gameLabel": "GAME",
+    "gamePlaceholder": "e.g. Counter-Strike 2, LoL ARAM...",
+    "timeLabel": "START TIME",
+    "presetNow": "Now",
+    "maxPlayersLabel": "PLAYER CAP",
+    "unlimited": "Unlimited",
+    "noteLabel": "SHORT NOTE (OPTIONAL)",
+    "notePlaceholder": "Chill ARAM + Discord voice",
+    "notifyCrewLabel": "Notify the crew via Web Push",
+    "launchButton": "Launch WAN Warmup",
+    "createdToast": "WAN Warmup launched for {{game}}",
+    "btnIn": "I'm in",
+    "btnLate": "Late",
+    "btnOut": "Pass",
+    "full": "Full",
+    "cancelled": "Cancelled",
+    "liveNow": "Live / Starting",
+    "inMinutes": "in {{count}} min",
+    "inHours": "in {{count}}h",
+    "playersTitle": "Players locked in",
+    "cancelButton": "Cancel WAN Warmup",
+    "cancelConfirm": "Cancel this WAN Warmup for everyone?",
+    "cancelledToast": "WAN Warmup cancelled",
+    "preLanCounter": "{{count}} WAN Warmup(s) played",
+    "preLanCounterNamed": "{{count}} WAN Warmup(s) before {{event}}",
+    "postRecapButton": "Post recap to chat",
+    "recapPostedBadge": "RECAP POSTED",
+    "recapPostedToast": "WAN Warmup recap posted in Craving Chat."
+  },
+  "achievements": {
+    "title": "ACHIEVEMENTS & STREAKS",
+    "subtitle": "Automatic milestones, daily visit streaks, repeatable ×N honors, and 10 hidden secrets across the crew.",
+    "streakTitle": "DAILY STREAK",
+    "bestStreak": "BEST STREAK",
+    "daysShort": "DAYS",
+    "daysLetter": "d",
+    "emptyFilter": "No achievements match these filters yet.",
+    "secretHint": "Hidden secret — keep exploring LPM to uncover it.",
+    "progress": "PROGRESS",
+    "toastKicker": "ACHIEVEMENT UNLOCKED",
+    "feedUnlocked": "unlocked achievement: {{title}}",
+    "easterEggFound": "Secret achievement unlocked!",
+    "categories": {
+      "all": "All",
+      "onboarding": "Onboarding & Streaks",
+      "lan": "LAN & Logistics",
+      "gaming": "Games & Arena",
+      "social": "Social & Media",
+      "cards": "Cards & Boosters",
+      "night": "Night & Secrets"
+    },
+    "status": {
+      "all": "All",
+      "unlocked": "Unlocked",
+      "locked": "Locked",
+      "recent": "New"
+    },
+    "catalog": {
+      "profile_setup": {
+        "title": "First Steps",
+        "desc": "Complete your profile (clothing size included)."
+      },
+      "avatar_uploaded": {
+        "title": "Fresh Face",
+        "desc": "Upload or update your profile avatar."
+      },
+      "lan_rsvp": {
+        "title": "Count Me In",
+        "desc": "RSVP 'In' to a LAN event."
+      },
+      "daily_streak": {
+        "title": "Crew Regular",
+        "desc": "Build a consecutive daily connection streak (3, 7, 14, 30d)."
+      },
+      "steam_linked": {
+        "title": "Valve Certified",
+        "desc": "Link your Steam account to your profile."
+      },
+      "discord_linked": {
+        "title": "On the Server",
+        "desc": "Link your Discord account to your profile."
+      },
+      "photo_1": {
+        "title": "Rookie Paparazzi",
+        "desc": "Upload your very first photo to the gallery."
+      },
+      "photo_10": {
+        "title": "Field Reporter",
+        "desc": "Upload 10 photos to the gallery."
+      },
+      "photo_50": {
+        "title": "Official Archivist",
+        "desc": "Upload 50 photos to the gallery."
+      },
+      "night_owl_login": {
+        "title": "Night Owl",
+        "desc": "Connect between 00:00 and 02:00 AM."
+      },
+      "nocturnal_gamer": {
+        "title": "Nocturnal Gamer",
+        "desc": "Connect between 03:00 and 05:00 AM."
+      },
+      "chess_first_game": {
+        "title": "First Move",
+        "desc": "Finish your first game of chess (PvP or Bot)."
+      },
+      "riot_linked": {
+        "title": "Summoner Ready",
+        "desc": "Set your Riot ID for League of Legends tracking."
+      },
+      "wows_linked": {
+        "title": "Captain Ready",
+        "desc": "Link your World of Warships account or play a tracked battle."
+      },
+      "tournament_first_win": {
+        "title": "First Blood",
+        "desc": "Win your first tournament match."
+      },
+      "tournament_champion": {
+        "title": "LAN Champion",
+        "desc": "Win an entire tournament."
+      },
+      "booster_1": {
+        "title": "First Rip",
+        "desc": "Open your very first card booster pack."
+      },
+      "deck_players_complete": {
+        "title": "Got 'Em All",
+        "desc": "Complete the entire Players card collection."
+      },
+      "deck_souvenirs_complete": {
+        "title": "Keeper of Memories",
+        "desc": "Complete an event Souvenirs deck."
+      },
+      "chat_1": {
+        "title": "Icebreaker",
+        "desc": "Send your first message in the Craving Chat."
+      },
+      "chat_10": {
+        "title": "Hub Chatter",
+        "desc": "Send 10 messages in the Craving Chat."
+      },
+      "chat_50": {
+        "title": "Lounge Regular",
+        "desc": "Send 50 messages in the Craving Chat."
+      },
+      "chat_100": {
+        "title": "Official Host",
+        "desc": "Send 100 messages in the Craving Chat."
+      },
+      "chat_200": {
+        "title": "Unstoppable",
+        "desc": "Send 200 messages in the Craving Chat."
+      },
+      "chat_1000": {
+        "title": "Keyboard Legend",
+        "desc": "Send 1,000 messages in the Craving Chat."
+      },
+      "booster_10": {
+        "title": "Savvy Collector",
+        "desc": "Open 10 card boosters."
+      },
+      "booster_30": {
+        "title": "Cardboard Addict",
+        "desc": "Open 30 card boosters."
+      },
+      "booster_60": {
+        "title": "Pack Master",
+        "desc": "Open 60 card boosters."
+      },
+      "booster_100": {
+        "title": "Booster Tycoon",
+        "desc": "Open 100 card boosters."
+      },
+      "desktop_installed": {
+        "title": "Always Wired",
+        "desc": "Sign in through the LPM Desktop app."
+      },
+      "chess_first_win": {
+        "title": "Checkmate",
+        "desc": "Win your first game of chess."
+      },
+      "chess_giant_slayer": {
+        "title": "Giant Slayer",
+        "desc": "Defeat a chess bot rated 1200+ Elo."
+      },
+      "neon_survivor_first": {
+        "title": "First Survivor",
+        "desc": "Submit your first score on Neon Survivor."
+      },
+      "neon_survivor_top1": {
+        "title": "Arcade King",
+        "desc": "Hold #1 place on the Neon Survivor leaderboard."
+      },
+      "card_first_trade": {
+        "title": "Corner Merchant",
+        "desc": "Complete your first card trade with a crewmate."
+      },
+      "cosmetic_equipped": {
+        "title": "Dressed Up",
+        "desc": "Unlock or equip an avatar frame or name effect."
+      },
+      "monthly_contract_met": {
+        "title": "Contract Fulfilled",
+        "desc": "Complete a Monthly Contract between LANs."
+      },
+      "floorplan_first_seat": {
+        "title": "My Spot",
+        "desc": "Book your seat on a LAN's 3D floorplan."
+      },
+      "prediction_first_win": {
+        "title": "Winning Bet",
+        "desc": "Nail your first tournament match prediction."
+      },
+      "prediction_streak_3": {
+        "title": "Oracle",
+        "desc": "Land 3 winning match predictions in a row."
+      },
+      "meal_chef_cooked": {
+        "title": "Starred Chef",
+        "desc": "Volunteer as chef for a LAN meal."
+      },
+      "meal_chef_applauded": {
+        "title": "Crowd Favorite",
+        "desc": "Receive 5 'Thanks chef!' likes on a single dish."
+      },
+      "gear_provider": {
+        "title": "Backup Rig",
+        "desc": "Pledge or claim gear for the crew."
+      },
+      "checklist_100": {
+        "title": "Zero Forgetfulness",
+        "desc": "Check off 100% of your packing checklist (5+ items)."
+      },
+      "treasury_fast_payer": {
+        "title": "Prompt Payer",
+        "desc": "Settle your treasury debt within 48h of a LAN."
+      },
+      "chat_poll_creator": {
+        "title": "Pollster",
+        "desc": "Create a quick poll in the Craving Chat."
+      },
+      "soundboard_dj": {
+        "title": "Kiosk DJ",
+        "desc": "Trigger a synth sound on the Kiosk soundboard."
+      },
+      "trophy_winner": {
+        "title": "In the Spotlight",
+        "desc": "Win an end-of-LAN Trophy."
+      },
+      "lan_wrapped_poster": {
+        "title": "Shared Memory",
+        "desc": "Export your LAN Wrapped PNG poster."
+      },
+      "pwa_push_enabled": {
+        "title": "On Air",
+        "desc": "Enable Web Push notifications on a device."
+      },
+      "architect_blueprint": {
+        "title": "Master Architect",
+        "desc": "Design or update a 3D venue floorplan."
+      },
+      "tournament_host": {
+        "title": "Tournament Organizer",
+        "desc": "Host and complete a full tournament."
+      },
+      "lan_early_bird": {
+        "title": "Early Bird",
+        "desc": "Be among the first 3 members to RSVP 'In' to a LAN."
+      },
+      "lan_veteran_5": {
+        "title": "LAN Veteran",
+        "desc": "Attend at least 5 LAN events."
+      },
+      "groceries_helper": {
+        "title": "Grocery Wingman",
+        "desc": "Check off 3 items on the groceries list."
+      },
+      "merch_collector": {
+        "title": "Crew Colors",
+        "desc": "Declare owning an official crew merch item."
+      },
+      "setup_shared": {
+        "title": "Rig Showcase",
+        "desc": "Fill out and share your PC setup."
+      },
+      "chat_reactions_25": {
+        "title": "Expressive",
+        "desc": "Leave 25 emoji reactions in Craving Chat."
+      },
+      "chat_cult_quote": {
+        "title": "Cult Quote",
+        "desc": "Receive 5+ reactions on a single chat message."
+      },
+      "chat_poll_voter_10": {
+        "title": "Voice of the Crew",
+        "desc": "Vote on 10 Craving Chat polls."
+      },
+      "media_star": {
+        "title": "Gallery Star",
+        "desc": "Receive 5+ reactions on an uploaded media item."
+      },
+      "media_video_1": {
+        "title": "LAN Filmmaker",
+        "desc": "Upload your first video to the gallery."
+      },
+      "games_voter_10": {
+        "title": "Game Librarian",
+        "desc": "Add 10 games to your LPM library."
+      },
+      "planning_voter_5": {
+        "title": "Shot Caller",
+        "desc": "Vote on 5 LAN schedule proposals."
+      },
+      "chess_10_games": {
+        "title": "Board Regular",
+        "desc": "Play 10 games of chess."
+      },
+      "lol_squad_10": {
+        "title": "Squad Queue",
+        "desc": "Record 10 tracked League of Legends matches."
+      },
+      "wows_battles_10": {
+        "title": "Fleet Admiral",
+        "desc": "Record 10 tracked World of Warships battles."
+      },
+      "card_foil_pull": {
+        "title": "Foil Hunter",
+        "desc": "Pull a Rare or Epic card from a booster."
+      },
+      "card_trader_10": {
+        "title": "Dawn Broker",
+        "desc": "Complete 10 card trades."
+      },
+      "secret_easter_egg": {
+        "title": "Hush, It's Secret",
+        "desc": "You uncovered the hidden footer easter egg."
+      },
+      "tournament_podium": {
+        "title": "On the Podium",
+        "desc": "Finish in the Top 3 of a tournament."
+      },
+      "tournament_undefeated": {
+        "title": "Undefeated",
+        "desc": "Win a tournament without dropping a single match."
+      },
+      "tournament_5_played": {
+        "title": "Competitor",
+        "desc": "Compete in 5 different tournaments."
+      },
+      "chess_win_streak_3": {
+        "title": "Royal Streak",
+        "desc": "Win 3 PvP chess duels in a row."
+      },
+      "chess_50_games": {
+        "title": "Crew Grandmaster",
+        "desc": "Play 50 games of chess."
+      },
+      "neon_survivor_10": {
+        "title": "Seasoned Survivor",
+        "desc": "Submit 10 runs on Neon Survivor."
+      },
+      "lol_win_streak_3": {
+        "title": "Total Domination",
+        "desc": "Win 3 tracked League of Legends games in a row."
+      },
+      "chat_images_10": {
+        "title": "Meme Lord",
+        "desc": "Send 10 images or GIFs in the Craving Chat."
+      },
+      "chat_mentioned_10": {
+        "title": "In High Demand",
+        "desc": "Get @mentioned 10 times in the Craving Chat."
+      },
+      "media_reactions_25": {
+        "title": "Fan Club",
+        "desc": "React to 25 photos or videos in the gallery."
+      },
+      "meal_likes_given_10": {
+        "title": "Food Critic",
+        "desc": "Send 10 'Thanks chef!' likes on LAN meals."
+      },
+      "prediction_10_placed": {
+        "title": "Sharp Bettor",
+        "desc": "Place 10 tournament match predictions."
+      },
+      "prediction_underdog": {
+        "title": "Underdog Call",
+        "desc": "Win a prediction backed by under 30% of the pool."
+      },
+      "stream_broadcaster": {
+        "title": "Going Live",
+        "desc": "Add a Twitch channel or clip to Crew Streams."
+      },
+      "xp_level_5": {
+        "title": "Confirmed Pillar",
+        "desc": "Reach XP Level 5."
+      },
+      "xp_level_10": {
+        "title": "Hub Legend",
+        "desc": "Reach XP Level 10."
+      },
+      "cosmetics_5": {
+        "title": "Full Wardrobe",
+        "desc": "Unlock all 3 profile avatar frames."
+      },
+      "secret_morning_coffee": {
+        "title": "Dawn Coffee",
+        "desc": "Check in between 06:00 and 07:30 during an active LAN."
+      },
+      "secret_48h_warrior": {
+        "title": "Weekend Warrior",
+        "desc": "Stay active from start to end of a multi-day LAN."
+      },
+      "secret_platinum_50": {
+        "title": "Feats Collector",
+        "desc": "Unlock 50 achievements across the instance."
+      },
+      "warmup_first_session": {
+        "title": "Warming Up!",
+        "desc": "Join a WAN Warmup session between LANs."
+      },
+      "kiosk_first_flash": {
+        "title": "Big Screen",
+        "desc": "Scan the Kiosk QR during a LAN."
+      },
+      "live_lan_status": {
+        "title": "Live From the Front",
+        "desc": "Show active Discord / Steam presence during a LAN."
+      },
+      "bingo_first_line": {
+        "title": "Bingo!",
+        "desc": "Complete your first LAN Bingo line."
+      },
+      "secret_midnight_chat": {
+        "title": "Midnight Strike",
+        "desc": "Send a Craving Chat message at exactly 00:00."
+      },
+      "secret_mirror_clock": {
+        "title": "Mirror Clock",
+        "desc": "Post a message or photo at 11:11, 22:22 or 23:32."
+      },
+      "secret_kitchen_rush": {
+        "title": "Midnight Brigade",
+        "desc": "Upload a photo of a dish cooked for the crew."
+      },
+      "secret_cold_revenge": {
+        "title": "Cold Revenge",
+        "desc": "Beat someone in chess after losing to them before."
+      },
+      "secret_swiss_army": {
+        "title": "LAN Swiss Knife",
+        "desc": "Contribute to 5 different modules in the same LAN."
+      },
+      "secret_centurion": {
+        "title": "Crew Centurion",
+        "desc": "Reach the ultimate summit of the achievement hunt."
+      }
+    },
+    "newBadge": "NEW",
+    "recentTitle": "Recently unlocked (last {{days}}d)",
+    "viewAllRecent": "Show all ({{count}})",
+    "searchPlaceholder": "Search achievements...",
+    "sortRecent": "Sort: Recent first",
+    "sortCatalog": "Sort: Catalog order"
+  },
+  "liveLan": {
+    "bannerTitle": "LIVE LAN",
+    "liveBadge": "LIVE LAN",
+    "mySeat": "Seat #{{num}}",
+    "openEvent": "LAN Page",
+    "nowHeading": "HAPPENING NOW",
+    "nextHeading": "UP NEXT",
+    "nothingNow": "No scheduled block or live match right now.",
+    "nothingNext": "Nothing scheduled in the next few hours.",
+    "pendingMatches": "{{count}} pending",
+    "myStatusLabel": "MY STATUS:",
+    "clearStatus": "Clear status",
+    "crewSummary": "{{available}} available · {{gaming}} in game",
+    "availableFilter": "Available ({{count}})",
+    "checkedIn": "{{count}} checked in"
+  },
+  "presence": {
+    "status": {
+      "available": "Available",
+      "gaming": "In game",
+      "eating": "Food break",
+      "napping": "Napping / AFK"
+    }
+  },
+  "flashLan": {
+    "cta": "Flash LAN",
+    "ctaButton": "Flash Kiosk",
+    "eyebrow": "KIOSK INSTANT PHOTO DROP",
+    "modalTitle": "Flash a photo onto the big screen",
+    "pickPhoto": "Take a photo or choose an image",
+    "pickHint": "Appears full-screen on the room Kiosk right away",
+    "retake": "Change photo",
+    "captionLabel": "Caption (optional)",
+    "captionPlaceholder": "GG WP, clutch moment, pizza delivery...",
+    "sending": "Flashing {{pct}}%...",
+    "sendToKiosk": "Flash Kiosk",
+    "sentSuccess": "Photo flashed onto the Kiosk & added to gallery!",
+    "kioskBadge": "FLASH LAN — LIVE",
+    "kioskCredit": "Flashed live by {{name}}"
+  },
+  "bingo": {
+    "title": "LAN Bingo",
+    "emptySummary": "No grid",
+    "generate": "Generate grid",
+    "regenerate": "New grid",
+    "generatedToast": "LAN Bingo grid generated!",
+    "notGeneratedYet": "No Bingo grid created for this LAN yet.",
+    "progressBar": "{{validated}}/{{total}} validated · {{lines}} line(s)",
+    "fullBingoBadge": "FULL BLACKOUT!",
+    "cellTag": "SQUARE #{{index}}",
+    "addPhotoProof": "Take a photo or pick proof",
+    "changePhoto": "Change photo",
+    "photoOptionalHint": "Photo proof speeds up peer validation (+25 XP on validation)",
+    "noteLabel": "Note (optional)",
+    "notePlaceholder": "Caught on camera at 3 AM...",
+    "claimButton": "Submit claim",
+    "claimedToast": "Claim submitted! 2 crew votes needed to validate.",
+    "claimedByWaiting": "Claimed by {{name}} — awaiting peer votes",
+    "validatedByCrew": "Validated by crew · {{name}}",
+    "confirmPeer": "Confirm (+1 vote)",
+    "alreadyVoted": "Voted",
+    "votedToast": "Vote recorded!",
+    "forceValidate": "Force validate",
+    "validatedToast": "Square validated!",
+    "rejectClaim": "Reject",
+    "resetCell": "Reset square",
+    "rejectedToast": "Square reset to open.",
+    "shareToGalleryLabel": "Also publish to the Media Gallery",
+    "shareToGalleryHint": "By default, Bingo proofs stay inside Bingo LAN to avoid gallery clutter."
+  },
+  "calendar": {
+    "addToCalendar": "Add to calendar (.ics)",
+    "addShort": "+ Calendar",
+    "modalTitle": "Add to calendar",
+    "openGoogle": "Google Calendar",
+    "openOutlook": "Outlook / Microsoft 365",
+    "downloadIcs": "Download .ics file (Apple / Thunderbird)",
+    "icsDownloaded": "Calendar file (.ics) downloaded!",
+    "desktopIcsHint": "In LPM Desktop, Google Calendar & Outlook open directly in your browser. Use your web browser to download a .ics file."
+  },
+  "palette": {
+    "label": "Quick jump",
+    "placeholder": "Jump to a player, LAN, tournament, or page...",
+    "shortcutHint": "Quick jump (Ctrl+K)",
+    "empty": "No match found.",
+    "group": {
+      "nav": "Page",
+      "players": "Crew",
+      "events": "LAN",
+      "tournaments": "Arena"
+    }
+  },
+  "nudge": {
+    "badge": "#FOMO Re-engagement",
+    "title": "Nudge {{username}} by email",
+    "actionLabel": "FOMO email nudge",
+    "openButton": "Nudge by email",
+    "inactiveDays": "Inactive for {{days}}d",
+    "customNoteLabel": "Personal note (optional)",
+    "customNotePlaceholder": "e.g. Come claim your seat on the 3D floorplan!",
+    "smtpMissing": "SMTP is not configured yet. Configure SMTP in Settings -> Integrations to send nudge emails.",
+    "cooldownWarning": "Already nudged recently ({{date}}). Cooldown is 7 days to avoid spamming.",
+    "forceSend": "Send anyway (override 7-day cooldown)",
+    "previewHeader": "Email preview",
+    "subjectLabel": "Subject",
+    "sendButton": "Send FOMO email",
+    "sentToast": "FOMO nudge sent to {{username}}!"
+  },
+  "carpool": {
+    "title": "Carpool & PC Trunk",
+    "offerRide": "Offer a ride",
+    "originLabel": "Departure area",
+    "originPlaceholder": "e.g. Lyon Part-Dieu",
+    "departureLabel": "Departure time",
+    "departurePlaceholder": "e.g. Friday 17:30",
+    "seatsLabel": "Passenger seats",
+    "trunkLabel": "PC / Monitor trunk slots",
+    "noteLabel": "Note (optional)",
+    "notePlaceholder": "e.g. Big trunk, can fit 2 full towers",
+    "publishRide": "Publish ride",
+    "empty": "No carpools posted yet — offer a ride if you have spare seats or trunk space!",
+    "seatsShort": "seats",
+    "trunkShort": "PC trunk",
+    "withPcRig": "With PC / monitor",
+    "joinRide": "Ride along",
+    "leaveRide": "Leave ride",
+    "createdToast": "Carpool ride published!",
+    "joinedToast": "You joined {{driver}}'s carpool!",
+    "leftToast": "Removed from carpool.",
+    "deletedToast": "Carpool removed."
+  },
+  "rivalries": {
+    "h2hTitle": "HEAD-TO-HEAD VS {{username}}",
+    "badgeNemesis": "YOUR NEMESIS",
+    "badgePunchingBag": "DOMINATED",
+    "badgeEven": "DEAD EVEN",
+    "winRateLabel": "{{pct}}% WR · {{played}} matches",
+    "source": {
+      "tournaments": "TOURNAMENTS",
+      "duels": "CHESS DUELS",
+      "tracked": "TRACKED GAMES"
+    },
+    "bannerTitle": "YOUR RIVALRIES",
+    "yourNemesis": "YOUR NEMESIS",
+    "yourPunchingBag": "FAVORITE PREY",
+    "recordLine": "{{wins}}W – {{losses}}L ({{played}} played)",
+    "winRateShort": "WIN RATE"
+  },
+  "weeklyChallenge": {
+    "title": "Weekly Crew Challenge",
+    "tag": "// WEEKLY CHALLENGE · {{week}}",
+    "completedBadge": "COMPLETED",
+    "daysLeft": "{{count}}D LEFT",
+    "goals": {
+      "chat_messages": "Send {{target}} messages in Craving Chat as a crew",
+      "media_uploads": "Share {{target}} photos or videos in the Gallery",
+      "warmup_sessions": "Launch {{target}} WAN Warmup sessions this week",
+      "duel_moves": "Play {{target}} async chess duel moves together",
+      "booster_opens": "Open {{target}} collectible card boosters",
+      "minigame_runs": "Log {{target}} Arcade mini-game runs",
+      "crew_reactions": "Drop {{target}} emoji reactions across the Hub"
+    }
+  },
+  "hypeTimeline": {
+    "title": "// LAN COUNTDOWN ROADMAP",
+    "countdownTag": "D-{{count}}",
+    "d30": "D-30",
+    "d14": "D-14",
+    "d7": "D-7",
+    "d1": "D-1",
+    "step": {
+      "votes": "Schedule & Votes",
+      "floorplan": "3D Floorplan & Meals",
+      "logistics": "Gear & Carpool",
+      "servers": "Wi-Fi & Game Servers"
+    }
+  },
+  "digest": {
+    "profileTitle": "SUNDAY EVENING DIGEST",
+    "profileDesc": "Receive a concise weekly email every Sunday at 19:00 with upcoming LAN countdown, chat activity, XP rank, and active chess turns.",
+    "enabledToast": "Sunday evening digest enabled.",
+    "disabledToast": "Sunday evening digest disabled."
   }
 }

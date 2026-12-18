@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
@@ -9,7 +9,7 @@ import { useLoad } from '../hooks/useLoad'
 import { settingsApi } from '../lib/api'
 import { apiErrorMessage } from '../lib/apiError'
 import LoadError from '../components/ui/LoadError'
-import type { AppSetting } from '../types'
+import type { AppSetting, UpdateCheckResult } from '../types'
 import { FEATURE_PRESETS, SETTINGS_TABS, type SettingsTab } from './settings/featurePresets'
 import GeneralTab from './settings/GeneralTab'
 import FeaturesTab from './settings/FeaturesTab'
@@ -17,11 +17,11 @@ import LanTab from './settings/LanTab'
 import IntegrationsTab from './settings/IntegrationsTab'
 import SystemTab from './settings/SystemTab'
 
-const IMAGE_TAG = ':1.7.0'
+const IMAGE_TAG = ':1.9.0'
 
 export default function Settings() {
   const { user } = useAuth()
-  const { prizesEnabled, planningEnabled, trophiesEnabled, serversEnabled, merchEnabled, refreshConfig } = useAppConfig()
+  const { planningEnabled, trophiesEnabled, serversEnabled, merchEnabled, refreshConfig } = useAppConfig()
   const { t } = useTranslation()
   const { push } = useToast()
   const { confirm } = useConfirm()
@@ -34,6 +34,11 @@ export default function Settings() {
   const [settings, setSettings] = useState<AppSetting[]>([])
   const [backingUp, setBackingUp] = useState(false)
   const [applyingPreset, setApplyingPreset] = useState<string | null>(null)
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null)
+
+  useEffect(() => {
+    settingsApi.checkForUpdates().then(setUpdateCheck).catch(() => {})
+  }, [])
 
   const load = async () => {
     setSettings(await settingsApi.getAll())
@@ -69,13 +74,31 @@ export default function Settings() {
   return (
     <main className="max-w-6xl mx-auto px-6 py-12">
       {error && <LoadError message={error} onRetry={retry} />}
-      <div className="mb-8">
-        <div className="font-mono-label text-accent mb-3">{t('settings.tagline')}</div>
-        <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none">
-          {t('settings.heroLine1')}
-          <br />
-          <span className="lpm-shimmer">{t('settings.heroLine2')}</span>
-        </h1>
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="font-mono-label text-accent mb-3">{t('settings.tagline')}</div>
+          <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none">
+            {t('settings.heroLine1')}
+            <br />
+            <span className="lpm-shimmer">{t('settings.heroLine2')}</span>
+          </h1>
+        </div>
+        {updateCheck && updateCheck.status === 'ok' && (
+          updateCheck.update_available && updateCheck.latest_version ? (
+            <a
+              href={updateCheck.release_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 border border-accent bg-accent/15 text-accent hover:bg-accent hover:text-accent-foreground font-mono-label text-[10px] transition-colors"
+            >
+              {t('settings.updateAvailable', { version: updateCheck.latest_version })}
+            </a>
+          ) : (
+            <span className="px-3 py-1.5 border border-border bg-card font-mono-label text-[10px] text-muted-foreground">
+              v{updateCheck.current_version} · {t('settings.upToDate')}
+            </span>
+          )
+        )}
       </div>
 
       <nav
@@ -107,7 +130,6 @@ export default function Settings() {
         <FeaturesTab
           settings={settings}
           loading={loading}
-          prizesEnabled={prizesEnabled}
           planningEnabled={planningEnabled}
           applyingPreset={applyingPreset}
           onApplyPreset={applyPreset}

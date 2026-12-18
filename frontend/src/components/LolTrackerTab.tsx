@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Download, Monitor, Table2, TrendingUp } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Download, Monitor, Settings2, Table2, TrendingUp } from 'lucide-react'
+import { useAuth } from '../contexts/AuthContext'
 import { eventsApi } from '../lib/api'
 import { isEmbeddedInDesktop } from '../lib/desktopBridge'
 import { eventInProgress } from '../lib/eventDates'
@@ -19,6 +20,10 @@ const DESKTOP_DOWNLOAD_URL = 'https://www.lanpartymanager.com/#desktop'
 // the stats of the games their apps sent, all LANs or one (LolLanStats).
 export default function LolTrackerTab() {
   const { t } = useTranslation()
+  const { user } = useAuth()
+  const inDesktop = isEmbeddedInDesktop()
+  const hasRiot = Boolean(user?.riot_id)
+  const [setupOpen, setSetupOpen] = useState(() => !(hasRiot || inDesktop))
   const [events, setEvents] = useState<LanEvent[]>([])
   const [liveId, setLiveId] = useState<number | undefined>(undefined)
   const [eventId, setEventId] = useState<number | undefined>(undefined)
@@ -44,11 +49,36 @@ export default function LolTrackerTab() {
   return (
     <div className="space-y-6">
       <section className="space-y-3">
-        <p className="text-sm text-muted-foreground">{t('games.lol.setupIntro')}</p>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <RiotIdCard />
-          <DesktopAppCard />
+        <div className="border border-border bg-card/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            <span className={`font-mono-label flex items-center gap-1.5 ${hasRiot ? 'text-green-400' : 'text-muted-foreground'}`}>
+              {hasRiot ? <Check size={12} strokeWidth={2.2} /> : <Settings2 size={12} />}
+              {hasRiot ? user?.riot_id : t('games.lol.setupRiotMissing')}
+            </span>
+            <span className={`font-mono-label flex items-center gap-1.5 ${inDesktop ? 'text-accent' : 'text-muted-foreground'}`}>
+              <Monitor size={12} strokeWidth={1.6} />
+              {inDesktop ? t('games.lol.desktopReady') : t('games.lol.setupDesktopWeb')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSetupOpen((v) => !v)}
+            className="font-mono-label text-[10px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition-colors"
+          >
+            {setupOpen ? t('games.lol.setupHide') : t('games.lol.setupConfigure')}
+            {setupOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
         </div>
+
+        {setupOpen && (
+          <>
+            <p className="text-sm text-muted-foreground">{t('games.lol.setupIntro')}</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <RiotIdCard />
+              <DesktopAppCard />
+            </div>
+          </>
+        )}
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3">

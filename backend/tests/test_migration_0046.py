@@ -132,6 +132,10 @@ def test_upgrade_keeps_the_results_and_turns_reports_into_games(engine):
 
 def test_the_models_read_the_upgraded_tables(engine):
     _run(engine, "upgrade")
+    # Later migrations (0067, 0069) added columns to Tournament and Match; apply
+    # them on top of 0046 so the current ORM models read the migrated 0045 rows.
+    _run(engine, "upgrade", "0067_match_ready_notified.py")
+    _run(engine, "upgrade", "0069_tournament_formats.py")
     with Session(engine) as s:
         t = s.get(models.Tournament, 1)
         assert (t.best_of, t.final_best_of, t.allow_draws) == (1, None, True)

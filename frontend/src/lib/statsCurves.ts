@@ -20,11 +20,17 @@ export type CurveValueMode = 'cumulative' | 'perMatch'
 
 export type LolMetricKey = 'winRate' | 'games' | 'damage' | 'kda'
 
+/** Minimum matches before a cumulative rate/average counts toward Peak (avoids
+ *  1-0 = 100% winrate or 0-death first-match KDA distorting the Peak KPI). */
+export const MIN_STABLE_GAMES = 3
+
 export interface CurvePoint {
   /** Y-axis value (null = player had not started yet or didn't play in perMatch/byEvent mode). */
   value: number | null
   /** True when the player actually participated in this step (vs carrying cumulative state). */
   active: boolean
+  /** True while the sample size is still under MIN_STABLE_GAMES (shown on curve, excluded from Peak). */
+  calibrating?: boolean
   /** Optional short detail shown in tooltip (e.g. "12V–5D", "Ahri · 14/2/8"). */
   detail?: string
 }
@@ -59,6 +65,8 @@ export interface CurveDataset {
   referenceLine?: { value: number; label: string }
   /** Total matches included after scope + category filtering. */
   matchCount: number
+  /** When set, Peak KPI ignores early warm-up points with fewer than this many games. */
+  minPeakGames?: number
 }
 
 function shortDate(iso: string | null | undefined, locale: string): string {
@@ -111,19 +119,23 @@ function finalizeSeries(
     return a.username.localeCompare(b.username)
   })
   return sorted.map((s, idx) => {
-    let firstValue: number | null = null
+    let firstStable: number | null = null
+    let firstAny: number | null = null
     let latestValue: number | null = null
     let peakValue: number | null = null
     for (const pt of s.points) {
       if (pt.value == null) continue
-      if (firstValue == null) firstValue = pt.value
+      if (firstAny == null) firstAny = pt.value
       latestValue = pt.value
-      if (peakValue == null || pt.value > peakValue) peakValue = pt.value
+      if (!pt.calibrating) {
+        if (firstStable == null) firstStable = pt.value
+        if (peakValue == null || pt.value > peakValue) peakValue = pt.value
+      }
     }
     return {
       ...s,
       color: CURVE_PALETTE[idx % CURVE_PALETTE.length],
-      firstValue,
+      firstValue: firstStable ?? firstAny,
       latestValue,
       peakValue,
     }
@@ -240,11 +252,12 @@ export function buildLolCurves(opts: BuildLolCurvesOpts): CurveDataset {
         if (games === 0) return { value: null, active: false }
         const losses = games - wins
         const detail = `${wins}${winShort}–${losses}${lossShort}`
+        const calibrating = metric !== 'games' && games < MIN_STABLE_GAMES
         if (metric === 'games') return { value: games, active: true, detail }
-        if (metric === 'winRate') return { value: (wins / games) * 100, active: true, detail }
-        if (metric === 'damage') return { value: damage / games, active: true, detail: `${games}g` }
+        if (metric === 'winRate') return { value: (wins / games) * 100, active: true, calibrating, detail }
+        if (metric === 'damage') return { value: damage / games, active: true, calibrating, detail: `${games}g` }
         const kda = (kills + assists) / Math.max(1, deaths)
-        return { value: kda, active: true, detail: `${(kills / games).toFixed(1)}/${(deaths / games).toFixed(1)}/${(assists / games).toFixed(1)}` }
+        return { value: kda, active: true, calibrating, detail: `${(kills / games).toFixed(1)}/${(deaths / games).toFixed(1)}/${(assists / games).toFixed(1)}` }
       })
       return { userId, username, totalGames, points }
     })
@@ -256,6 +269,7 @@ export function buildLolCurves(opts: BuildLolCurvesOpts): CurveDataset {
       boundaries: [],
       referenceLine: refLine,
       matchCount: scoped.length,
+      minPeakGames: metric !== 'games' ? MIN_STABLE_GAMES : undefined,
     }
   }
 
@@ -270,6 +284,7 @@ export function buildLolCurves(opts: BuildLolCurvesOpts): CurveDataset {
 
   // Always cumulative for `games` and `winRate`; damage & kda respect `valueMode`.
   const useCumulative = metric === 'games' || metric === 'winRate' || valueMode === 'cumulative'
+  const usesCalibration = useCumulative && metric !== 'games'
 
   const rawSeries = [...memberNames.entries()].map(([userId, username]) => {
     let games = 0
@@ -285,10 +300,11 @@ export function buildLolCurves(opts: BuildLolCurvesOpts): CurveDataset {
         if (!useCumulative || games === 0) return { value: null, active: false }
         const losses = games - wins
         const detail = `${wins}${winShort}–${losses}${lossShort}`
+        const calibrating = usesCalibration && games < MIN_STABLE_GAMES
         if (metric === 'games') return { value: games, active: false, detail }
-        if (metric === 'winRate') return { value: (wins / games) * 100, active: false, detail }
-        if (metric === 'damage') return { value: damage / games, active: false }
-        return { value: (kills + assists) / Math.max(1, deaths), active: false }
+        if (metric === 'winRate') return { value: (wins / games) * 100, active: false, calibrating, detail }
+        if (metric === 'damage') return { value: damage / games, active: false, calibrating }
+        return { value: (kills + assists) / Math.max(1, deaths), active: false, calibrating }
       }
 
       games += 1
@@ -300,20 +316,21 @@ export function buildLolCurves(opts: BuildLolCurvesOpts): CurveDataset {
 
       const losses = games - wins
       const champPrefix = line.champion ? `${line.champion} · ` : ''
+      const calibrating = usesCalibration && games < MIN_STABLE_GAMES
       if (metric === 'games') {
         return { value: games, active: true, detail: `${champPrefix}${wins}${winShort}–${losses}${lossShort}` }
       }
       if (metric === 'winRate') {
-        return { value: (wins / games) * 100, active: true, detail: `${champPrefix}${wins}${winShort}–${losses}${lossShort}` }
+        return { value: (wins / games) * 100, active: true, calibrating, detail: `${champPrefix}${wins}${winShort}–${losses}${lossShort}` }
       }
       if (metric === 'damage') {
         const val = useCumulative ? damage / games : line.damage
-        return { value: val, active: true, detail: `${champPrefix}${line.kills}/${line.deaths}/${line.assists}` }
+        return { value: val, active: true, calibrating, detail: `${champPrefix}${line.kills}/${line.deaths}/${line.assists}` }
       }
       const val = useCumulative
         ? (kills + assists) / Math.max(1, deaths)
         : (line.kills + line.assists) / Math.max(1, line.deaths)
-      return { value: val, active: true, detail: `${champPrefix}${line.kills}/${line.deaths}/${line.assists}` }
+      return { value: val, active: true, calibrating, detail: `${champPrefix}${line.kills}/${line.deaths}/${line.assists}` }
     })
 
     return { userId, username, totalGames: games, points }
@@ -326,6 +343,7 @@ export function buildLolCurves(opts: BuildLolCurvesOpts): CurveDataset {
     boundaries,
     referenceLine: refLine,
     matchCount: scoped.length,
+    minPeakGames: usesCalibration ? MIN_STABLE_GAMES : undefined,
   }
 }
 
@@ -429,10 +447,15 @@ export function buildTrackedCurves(opts: BuildTrackedCurvesOpts): CurveDataset {
         if (metric === 'games') return { value: games, active: true }
         if (metric === 'winRate') {
           if (decided === 0) return { value: null, active: false }
-          return { value: (wins / decided) * 100, active: true, detail: `${wins}${winShort}–${decided - wins}${lossShort}` }
+          return {
+            value: (wins / decided) * 100,
+            active: true,
+            calibrating: decided < MIN_STABLE_GAMES,
+            detail: `${wins}${winShort}–${decided - wins}${lossShort}`,
+          }
         }
         if (statCount === 0) return { value: null, active: false }
-        return { value: statSum / statCount, active: true, detail: `${statCount}g` }
+        return { value: statSum / statCount, active: true, calibrating: statCount < MIN_STABLE_GAMES, detail: `${statCount}g` }
       })
       return { userId, username, totalGames, points }
     })
@@ -444,6 +467,7 @@ export function buildTrackedCurves(opts: BuildTrackedCurvesOpts): CurveDataset {
       boundaries: [],
       referenceLine: refLine,
       matchCount: scoped.length,
+      minPeakGames: metric !== 'games' ? MIN_STABLE_GAMES : undefined,
     }
   }
 
@@ -455,6 +479,7 @@ export function buildTrackedCurves(opts: BuildTrackedCurvesOpts): CurveDataset {
   })
   const boundaries = buildBoundaries(scoped.map((m) => m.event_id), eventMap, offLanLabel)
   const useCumulative = metric === 'games' || metric === 'winRate' || valueMode === 'cumulative'
+  const usesCalibration = useCumulative && metric !== 'games'
 
   const rawSeries = [...memberNames.entries()].map(([userId, username]) => {
     let games = 0
@@ -470,10 +495,17 @@ export function buildTrackedCurves(opts: BuildTrackedCurvesOpts): CurveDataset {
         if (metric === 'games') return { value: games, active: false }
         if (metric === 'winRate') {
           return decided > 0
-            ? { value: (wins / decided) * 100, active: false, detail: `${wins}${winShort}–${decided - wins}${lossShort}` }
+            ? {
+                value: (wins / decided) * 100,
+                active: false,
+                calibrating: decided < MIN_STABLE_GAMES,
+                detail: `${wins}${winShort}–${decided - wins}${lossShort}`,
+              }
             : { value: null, active: false }
         }
-        return statCount > 0 ? { value: statSum / statCount, active: false } : { value: null, active: false }
+        return statCount > 0
+          ? { value: statSum / statCount, active: false, calibrating: usesCalibration && statCount < MIN_STABLE_GAMES }
+          : { value: null, active: false }
       }
 
       games += 1
@@ -497,18 +529,19 @@ export function buildTrackedCurves(opts: BuildTrackedCurvesOpts): CurveDataset {
         return {
           value: (wins / decided) * 100,
           active: true,
+          calibrating: decided < MIN_STABLE_GAMES,
           detail: `${pickLabel}${wins}${winShort}–${decided - wins}${lossShort}`,
         }
       }
       const rawVal = statField ? line.stats[statField.key] : undefined
       if (rawVal == null) {
         if (!useCumulative || statCount === 0) return { value: null, active: false }
-        return { value: statSum / statCount, active: false }
+        return { value: statSum / statCount, active: false, calibrating: usesCalibration && statCount < MIN_STABLE_GAMES }
       }
       statSum += rawVal
       statCount += 1
       const val = useCumulative ? statSum / statCount : rawVal
-      return { value: val, active: true, detail: line.pick_info?.label }
+      return { value: val, active: true, calibrating: usesCalibration && statCount < MIN_STABLE_GAMES, detail: line.pick_info?.label }
     })
 
     return { userId, username, totalGames: games, points }
@@ -521,5 +554,6 @@ export function buildTrackedCurves(opts: BuildTrackedCurvesOpts): CurveDataset {
     boundaries,
     referenceLine: refLine,
     matchCount: scoped.length,
+    minPeakGames: usesCalibration ? MIN_STABLE_GAMES : undefined,
   }
 }

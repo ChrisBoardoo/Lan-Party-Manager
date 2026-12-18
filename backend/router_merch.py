@@ -23,6 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import achievements
 from activity import add_audit, clip
 from auth import require_admin
 from database import get_db
@@ -370,12 +371,16 @@ def declare_owned(
     if row is None:
         try:
             db.add(MerchOwned(item_id=item.id, user_id=user.id, size=data.size, color=data.color))
+            db.flush()
+            achievements.sync_user_achievements(db, user, notify=True)
             db.commit()
         except IntegrityError:  # the other click won: update its row below
             db.rollback()
             row = db.query(MerchOwned).filter(MerchOwned.item_id == item.id, MerchOwned.user_id == user.id).one()
     if row is not None:
         row.size, row.color = data.size, data.color
+        db.flush()
+        achievements.sync_user_achievements(db, user, notify=True)
         db.commit()
     return _out(db, item, user)
 

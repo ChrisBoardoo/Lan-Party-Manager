@@ -236,3 +236,13 @@ class MonthlyContract(Base):
     # the XP members may have spent since (1.6.0, roadmap item 1.6 C).
     results = Column(Text, nullable=True)
     closed_at = Column(DateTime, nullable=True)
+
+
+class WeeklyChallengeClaim(Base):
+    """Persisted completion record for the rotating weekly crew challenge (1.9.0-rc3)."""
+    __tablename__ = "weekly_challenge_claims"
+
+    id = Column(Integer, primary_key=True, index=True)
+    week_key = Column(String(16), unique=True, nullable=False, index=True)  # e.g. "2026-W51"
+    challenge_key = Column(String(40), nullable=False)
+    completed_at = Column(DateTime, server_default=func.now(), nullable=False)

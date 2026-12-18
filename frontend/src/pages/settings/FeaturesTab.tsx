@@ -55,7 +55,6 @@ function TrackedGameToggles({
 export default function FeaturesTab({
   settings,
   loading,
-  prizesEnabled,
   planningEnabled,
   applyingPreset,
   onApplyPreset,
@@ -63,7 +62,6 @@ export default function FeaturesTab({
 }: {
   settings: AppSetting[]
   loading: boolean
-  prizesEnabled: boolean
   planningEnabled: boolean
   applyingPreset: string | null
   onApplyPreset: (presetId: 'essential' | 'friends' | 'all') => Promise<void>
@@ -116,10 +114,8 @@ export default function FeaturesTab({
             <div className="px-6 py-3 border-b border-border bg-muted/40">
               <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.logistics')}</p>
             </div>
-            {!prizesEnabled && (
-              <FeatureToggleRow settingKey="treasury_enabled" label={t('settings.treasuryToggleLabel')} description={t('settings.treasuryToggleDesc')} value={val('treasury_enabled')} onToggle={onSave} />
-            )}
-            <FeatureToggleRow settingKey="prizes_enabled" label={t('settings.prizesToggleLabel')} description={t('settings.prizesToggleDesc')} value={val('prizes_enabled')} onToggle={onSave} />
+            <FeatureToggleRow settingKey="treasury_enabled" label={t('settings.treasuryToggleLabel')} description={t('settings.treasuryToggleDesc')} value={val('treasury_enabled')} onToggle={onSave} />
+            <FeatureToggleRow settingKey="prizes_enabled" label={t('settings.prizesToggleLabel')} description={t('settings.prizesToggleDesc')} value={val('prizes_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="sponsors_enabled" label={t('settings.sponsorsToggleLabel')} description={t('settings.sponsorsToggleDesc')} value={val('sponsors_enabled')} onToggle={onSave} />
             <FeatureToggleRow settingKey="planning_enabled" label={t('settings.planningToggleLabel')} description={t('settings.planningToggleDesc')} value={val('planning_enabled')} onToggle={onSave} defaultOff />
             {planningEnabled && (
@@ -156,11 +152,16 @@ export default function FeaturesTab({
               <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.crew')}</p>
             </div>
             <FeatureToggleRow settingKey="craving_chat_enabled" label={t('settings.cravingChatToggleLabel')} description={t('settings.cravingChatToggleDesc')} value={val('craving_chat_enabled')} onToggle={onSave} />
+            <FeatureToggleRow settingKey="warmups_enabled" label={t('settings.warmupsToggleLabel')} description={t('settings.warmupsToggleDesc')} value={val('warmups_enabled')} onToggle={onSave} defaultOff />
+            <FeatureToggleRow settingKey="bingo_enabled" label={t('settings.bingoToggleLabel')} description={t('settings.bingoToggleDesc')} value={val('bingo_enabled')} onToggle={onSave} defaultOff />
+            <FeatureToggleRow settingKey="carpool_enabled" label={t('settings.carpoolToggleLabel')} description={t('settings.carpoolToggleDesc')} value={val('carpool_enabled')} onToggle={onSave} defaultOff />
+            <FeatureToggleRow settingKey="achievements_enabled" label={t('settings.achievementsToggleLabel')} description={t('settings.achievementsToggleDesc')} value={val('achievements_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="trophies_enabled" label={t('settings.trophiesToggleLabel')} description={t('settings.trophiesToggleDesc')} value={val('trophies_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="recap_enabled" label={t('settings.recapToggleLabel')} description={t('settings.recapToggleDesc')} value={val('recap_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="setup_enabled" label={t('settings.setupToggleLabel')} description={t('settings.setupToggleDesc')} value={val('setup_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="xp_enabled" label={t('settings.xpToggleLabel')} description={t('settings.xpToggleDesc')} value={val('xp_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="quests_enabled" label={t('settings.questsToggleLabel')} description={t('settings.questsToggleDesc')} value={val('quests_enabled')} onToggle={onSave} defaultOff />
+            <FeatureToggleRow settingKey="weekly_challenge_enabled" label={t('settings.weeklyChallengeToggleLabel')} description={t('settings.weeklyChallengeToggleDesc')} value={val('weekly_challenge_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="cards_enabled" label={t('settings.cardsToggleLabel')} description={t('settings.cardsToggleDesc')} value={val('cards_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="cards_trading_enabled" label={t('settings.cardsTradingToggleLabel')} description={t('settings.cardsTradingToggleDesc')} value={val('cards_trading_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="cards_recycling_enabled" label={t('settings.cardsRecyclingToggleLabel')} description={t('settings.cardsRecyclingToggleDesc')} value={val('cards_recycling_enabled')} onToggle={onSave} defaultOff />
@@ -174,6 +175,7 @@ export default function FeaturesTab({
               <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.extras')}</p>
             </div>
             <FeatureToggleRow settingKey="push_enabled" label={t('settings.pushToggleLabel')} description={t('settings.pushToggleDesc')} value={val('push_enabled')} onToggle={onSave} defaultOff />
+            <FeatureToggleRow settingKey="weekly_digest_enabled" label={t('settings.weeklyDigestToggleLabel')} description={t('settings.weeklyDigestToggleDesc')} value={val('weekly_digest_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="soundboard_enabled" label={t('settings.soundboardToggleLabel')} description={t('settings.soundboardToggleDesc')} value={val('soundboard_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="merch_enabled" label={t('settings.merchToggleLabel')} description={t('settings.merchToggleDesc')} value={val('merch_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="merch_size_enabled" label={t('settings.merchSizeToggleLabel')} description={t('settings.merchSizeToggleDesc')} value={val('merch_size_enabled')} onToggle={onSave} />

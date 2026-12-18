@@ -10,9 +10,11 @@ interface Props {
   eventId?: number | null
   duelsEnabled: boolean
   serversEnabled: boolean
+  warmupsEnabled?: boolean
   onPickImage: () => void
   onStartPoll: () => void
   onExpressPoll: () => void
+  onStartWarmup?: () => void
   onChessChallenge: () => void
   onShareServer: (server: GameServer) => void
   onClose: () => void
@@ -29,9 +31,11 @@ export default function ChatComposerSheet({
   eventId,
   duelsEnabled,
   serversEnabled,
+  warmupsEnabled = false,
   onPickImage,
   onStartPoll,
   onExpressPoll,
+  onStartWarmup,
   onChessChallenge,
   onShareServer,
   onClose,
@@ -163,6 +167,22 @@ export default function ChatComposerSheet({
               <span className="block text-[10px] text-muted-foreground truncate">{t('cravingChat.quickPollQuestion')}</span>
             </span>
           </button>
+
+          {warmupsEnabled && onStartWarmup && (
+            <button
+              type="button"
+              onClick={() => { onClose(); onStartWarmup() }}
+              className="flex items-center gap-3 p-3 border border-border bg-background active:border-accent active:bg-accent/10 text-left transition-colors"
+            >
+              <span className="w-9 h-9 flex items-center justify-center bg-accent/15 border border-accent/40 text-accent flex-shrink-0">
+                <Zap size={18} strokeWidth={1.75} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-bold text-foreground truncate">{t('warmups.quickActionLabel')}</span>
+                <span className="block text-[10px] text-muted-foreground truncate">{t('warmups.quickActionHint')}</span>
+              </span>
+            </button>
+          )}
 
           {duelsEnabled && (
             <button

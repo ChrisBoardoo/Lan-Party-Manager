@@ -11,7 +11,7 @@ import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
 import { useCravingChat } from '../hooks/useCravingChat'
 import { useAuth } from '../contexts/AuthContext'
-import type { ChatLan, ChatMember, ChatMessage, GameServer, PinnedMessage } from '../types'
+import type { ChatLan, ChatMember, ChatMessage, GameServer, PinnedMessage, WarmUpSession } from '../types'
 import { formatDate, parseUtc } from '../lib/formatDate'
 import { connectString } from '../lib/servers'
 import { consumePendingShare } from '../lib/shareTarget'
@@ -22,6 +22,7 @@ import ChatPollSheet from './chat/ChatPollSheet'
 import ChatHeaderBar from './chat/ChatHeaderBar'
 import ChatMessageBubble from './chat/ChatMessageBubble'
 import ChatComposer from './chat/ChatComposer'
+import CreateWarmUpModal from './warmups/CreateWarmUpModal'
 import { CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES, compressChatImage } from '../lib/chatHelpers'
 import {
   CHAT_IMAGE_MAX_BYTES,
@@ -119,6 +120,8 @@ interface Props {
   duelsEnabled?: boolean
   /** Show game-server quick share when game servers are enabled. */
   serversEnabled?: boolean
+  /** Show WAN Warmup launcher when warmups are enabled. */
+  warmupsEnabled?: boolean
 }
 
 export default function CravingChatSection({
@@ -132,6 +135,7 @@ export default function CravingChatSection({
   activeEventId,
   duelsEnabled = true,
   serversEnabled = false,
+  warmupsEnabled = false,
 }: Props) {
   const { t, i18n } = useTranslation()
   const { user } = useAuth()
@@ -189,6 +193,7 @@ export default function CravingChatSection({
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const [quickActionsOpen, setQuickActionsOpen] = useState(false)
   const [composerSheetOpen, setComposerSheetOpen] = useState(false)
+  const [warmupModalOpen, setWarmupModalOpen] = useState(false)
   const [compressingImage, setCompressingImage] = useState(false)
   const [spellLang, setSpellLang] = useState<SpellLang>(() => readStoredSpellLang(i18n.resolvedLanguage ?? i18n.language))
   const [photoViewerId, setPhotoViewerId] = useState<number | null>(null)
@@ -380,8 +385,30 @@ export default function CravingChatSection({
   const { sendTyping, status: socketStatus } = useCravingChat(!closed, {
     // Unlike the activity feed (only ever gets new rows), a chat message can
     // change in place — an edit or a reaction — with no new id appearing, so
-    // this upserts by id instead of only appending.
-    onMessages: (incoming) => setMessages((prev) => mergeMessages(prev, incoming, false, keep)),
+    // this upserts by id instead of only appending. Also prune matching
+    // optimistic `pending` bubbles immediately so a fast WebSocket echo on
+    // Desktop / local LAN never flashes a duplicate before POST resolves.
+    onMessages: (incoming) => {
+      if (user?.id && incoming.length > 0) {
+        const ownIncoming = incoming.filter((m) => m.user_id === user.id)
+        if (ownIncoming.length > 0) {
+          setPending((prev) => {
+            if (prev.length === 0) return prev
+            const remaining = [...prev]
+            for (const m of ownIncoming) {
+              const norm = m.content.trim()
+              const replyId = m.reply_to?.id ?? null
+              const idx = remaining.findIndex(
+                (p) => !p.failed && p.content.trim() === norm && p.replyToId === replyId,
+              )
+              if (idx !== -1) remaining.splice(idx, 1)
+            }
+            return remaining.length === prev.length ? prev : remaining
+          })
+        }
+      }
+      setMessages((prev) => mergeMessages(prev, incoming, false, keep))
+    },
     onTyping: ({ user_id, username }) => {
       if (user_id === user?.id) return
       setTypingUsers((prev) => ({ ...prev, [user_id]: username }))
@@ -1203,6 +1230,9 @@ export default function CravingChatSection({
                   onOpenPhotoViewer={(msgId) => setPhotoViewerId(msgId)}
                   onVote={(msgId, optionId) => { void vote(msgId, optionId) }}
                   onTogglePollVoters={(msgId) => setExpandedPollVoters((prev) => ({ ...prev, [msgId]: !prev[msgId] }))}
+                  onWarmupUpdate={(msgId, next: WarmUpSession) => {
+                    setMessages((prev) => prev.map((msg) => (msg.id === msgId ? { ...msg, warmup: next } : msg)))
+                  }}
                 />
               )
             })
@@ -1294,7 +1324,9 @@ export default function CravingChatSection({
         resolvedEventId={resolvedEventId}
         duelsEnabled={duelsEnabled}
         serversEnabled={serversEnabled}
+        warmupsEnabled={warmupsEnabled}
         onExpressPoll={startExpressPoll}
+        onStartWarmup={() => setWarmupModalOpen(true)}
         onChessChallenge={insertChessChallenge}
         onShareServer={insertServerShare}
         emojiPickerOpen={emojiPickerOpen}
@@ -1323,9 +1355,11 @@ export default function CravingChatSection({
           eventId={resolvedEventId}
           duelsEnabled={duelsEnabled}
           serversEnabled={serversEnabled}
+          warmupsEnabled={warmupsEnabled}
           onPickImage={() => fileRef.current?.click()}
           onStartPoll={togglePoll}
           onExpressPoll={startExpressPoll}
+          onStartWarmup={() => setWarmupModalOpen(true)}
           onChessChallenge={insertChessChallenge}
           onShareServer={insertServerShare}
           onClose={() => setComposerSheetOpen(false)}
@@ -1374,6 +1408,18 @@ export default function CravingChatSection({
           photos={chatPhotos}
           index={photoViewerIndex}
           onClose={() => setPhotoViewerId(null)}
+        />
+      )}
+
+      {warmupsEnabled && (
+        <CreateWarmUpModal
+          open={warmupModalOpen}
+          onClose={() => setWarmupModalOpen(false)}
+          onCreated={() => {
+            void chatApi.getThread().then((thread) => {
+              setMessages((prev) => mergeMessages(prev, thread.messages, false, keep))
+            }).catch(() => {})
+          }}
         />
       )}
     </div>

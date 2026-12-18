@@ -1,6 +1,45 @@
 import type { FrameKey } from './cards'
-import type { User } from './core'
+import type { User, UserLiveStatus } from './core'
 import type { KioskTrophy } from './tournaments'
+
+export interface EventLiveSlot {
+  id: number
+  game: string
+  start: string
+  end: string
+  color: string | null
+}
+
+export interface EventLiveSummary {
+  event_id: number
+  event_title: string
+  is_live: boolean
+  server_time: string
+  now_slots: EventLiveSlot[]
+  next_slots: EventLiveSlot[]
+  active_tournaments: {
+    id: number
+    game_name: string
+    bracket_type: string
+    status: string
+    pending_matches: number
+  }[]
+  upcoming_meals: {
+    id: number
+    slot: string
+    title: string
+    chef_username: string | null
+  }[]
+  my_seat_number: number | null
+  checked_in_count?: number
+  crew_statuses: {
+    user_id: number
+    username: string
+    avatar_url: string | null
+    live_status: UserLiveStatus
+    live_status_note: string | null
+  }[]
+}
 
 export interface LanEvent {
   id: number
@@ -195,6 +234,16 @@ export interface KioskMedia {
   love_pick: boolean
 }
 
+export interface KioskFlashEvent {
+  id: string
+  media_id: number
+  image_url: string
+  thumbnail_url?: string | null
+  caption?: string | null
+  triggered_by: string
+  triggered_at: string
+}
+
 export interface KioskSummary {
   server_time: string
   event: {
@@ -234,6 +283,17 @@ export interface KioskSummary {
   merch?: KioskMerchItem[]
   /** Latest soundboard jingle triggered by a member (fresh < 60 s). */
   soundboard_event?: KioskSoundEvent | null
+  /** Latest Flash LAN photo dropped onto the Kiosk (fresh < 60 s). */
+  flash_event?: KioskFlashEvent | null
+  /** Latest Day-D physical seat check-in welcome banner (fresh < 25 s). */
+  checkin_event?: KioskCheckinEvent | null
+}
+
+export interface KioskCheckinEvent {
+  id: string
+  username: string
+  seat_number: number
+  checked_in_at: string
 }
 
 export interface KioskSoundEvent {
@@ -339,4 +399,46 @@ export interface WifiConfig {
 export interface KioskAdmin {
   enabled: boolean
   token: string | null
+}
+
+// ── Collaborative LAN Bingo (1.8.0-rc2 Jalon 4) ───────────────────────────────
+
+export interface BingoPreset {
+  key: string
+  label: string
+}
+
+export interface BingoCell {
+  id: number
+  event_id: number
+  grid_size: 3 | 4
+  position: number
+  label: string
+  status: 'open' | 'pending' | 'validated'
+  claimed_by: number | null
+  claimed_by_username: string | null
+  claimed_by_avatar: string | null
+  claimed_note: string | null
+  claimed_at: string | null
+  media_id: number | null
+  media_url: string | null
+  thumbnail_url: string | null
+  validated_at: string | null
+  votes_count: number
+  votes_required: number
+  viewer_voted: boolean
+}
+
+export interface EventBingoGrid {
+  event_id: number
+  grid_size: 3 | 4
+  cells: BingoCell[]
+  completed_lines: number[][]
+  full_bingo: boolean
+  stats: {
+    validated: number
+    pending: number
+    open: number
+    total: number
+  }
 }

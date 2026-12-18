@@ -3,13 +3,14 @@ import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import QRCode from 'react-qr-code'
 import { kioskApi } from '../lib/api'
-import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem, KioskSoundEvent } from '../types'
+import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem, KioskSoundEvent, KioskFlashEvent, KioskCheckinEvent } from '../types'
 import { connectString } from '../lib/servers'
 import { playAnnouncementChime, playChampionFanfare } from '../lib/kioskSound'
-import { SOUNDBOARD_CUES, playSoundboardJingle, unlockSoundboardAudio } from '../lib/soundboardSynth'
+import { SOUNDBOARD_CUES, playCameraShutter, playSoundboardJingle, unlockSoundboardAudio } from '../lib/soundboardSynth'
 import Confetti from '../components/kiosk/Confetti'
 import LoveWall, { type ReactionBurst } from '../components/kiosk/LoveWall'
 import LiveDrop from '../components/kiosk/LiveDrop'
+import KioskFlashOverlay from '../components/kiosk/KioskFlashOverlay'
 import { asUtc } from '../lib/kioskTime'
 import { wifiQrPayload } from '../lib/wifiQr'
 import TrophyIcon from '../components/trophies/TrophyIcon'
@@ -68,6 +69,10 @@ export default function Kiosk() {
   const lastChampionIdRef = useRef<number | null | undefined>(undefined)
   const lastSoundIdRef = useRef<string | null | undefined>(undefined)
   const [soundFlash, setSoundFlash] = useState<{ ev: KioskSoundEvent; until: number } | null>(null)
+  const lastFlashIdRef = useRef<string | null | undefined>(undefined)
+  const [flashLan, setFlashLan] = useState<{ ev: KioskFlashEvent; until: number } | null>(null)
+  const lastCheckinIdRef = useRef<string | null | undefined>(undefined)
+  const [checkinBanner, setCheckinBanner] = useState<{ ev: KioskCheckinEvent; until: number } | null>(null)
   const [audioEnabled, setAudioEnabled] = useState(false)
   const audioEnabledRef = useRef(false)
   audioEnabledRef.current = audioEnabled
@@ -201,6 +206,27 @@ export default function Kiosk() {
           }
         }
 
+        // Flash LAN → instant full-screen photo drop + shutter sound.
+        const flEv = data.flash_event ?? null
+        if (lastFlashIdRef.current === undefined) {
+          lastFlashIdRef.current = flEv?.id ?? null
+        } else if (flEv && flEv.id !== lastFlashIdRef.current) {
+          lastFlashIdRef.current = flEv.id
+          setFlashLan({ ev: flEv, until: Date.now() + 10_000 })
+          if (audioEnabledRef.current) {
+            playCameraShutter()
+          }
+        }
+
+        // Day-D Check-in → brief welcome banner on the big screen.
+        const ciEv = data.checkin_event ?? null
+        if (lastCheckinIdRef.current === undefined) {
+          lastCheckinIdRef.current = ciEv?.id ?? null
+        } else if (ciEv && ciEv.id !== lastCheckinIdRef.current) {
+          lastCheckinIdRef.current = ciEv.id
+          setCheckinBanner({ ev: ciEv, until: Date.now() + 8000 })
+        }
+
         setSummary(data)
       } catch (e: any) {
         if (cancelled) return
@@ -269,6 +295,7 @@ export default function Kiosk() {
   const celebrating = celebrateUntil > Date.now() && !!summary?.champion
   const flashing = flash && flash.until > Date.now() ? flash : null
   const activeSoundFlash = soundFlash && soundFlash.until > Date.now() ? soundFlash.ev : null
+  const activeFlashLan = flashLan && flashLan.until > Date.now() ? flashLan.ev : null
 
   // #LoveWall drop, on the 1s clock: the next queued post takes the screen once
   // nothing louder (announcement, trophy ceremony, champion) is on and the
@@ -368,6 +395,7 @@ export default function Kiosk() {
       {drop && dropItem && (
         <LiveDrop key={dropItem.id} item={dropItem} more={drop.more} serverTime={summary.server_time} />
       )}
+      {activeFlashLan && <KioskFlashOverlay key={activeFlashLan.id} event={activeFlashLan} />}
       {ceremony && <TrophyCeremony key={ceremony.trophy.edition_id} trophy={ceremony.trophy} />}
       {flashing && <AnnouncementFlash message={flashing.message} level={flashing.level} />}
       {activeSoundFlash && (
@@ -379,6 +407,19 @@ export default function Kiosk() {
             <span className="text-[1.1vw] text-accent">{activeSoundFlash.triggered_by}</span>
             <span className="text-[1.4vw] text-foreground font-black ml-3">
               {t(`soundboard.cue.${activeSoundFlash.sound_id}`)}
+            </span>
+          </div>
+        </div>
+      )}
+      {checkinBanner && checkinBanner.until > Date.now() && !activeSoundFlash && (
+        <div className="fixed bottom-[4vh] left-1/2 -translate-x-1/2 z-50 px-[2.4vw] py-[1.4vh] bg-background/95 border-2 border-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.45)] flex items-center gap-[1.2vw]">
+          <span className="text-[2vw] leading-none text-emerald-400">✓</span>
+          <div className="font-mono-kiosk">
+            <span className="text-[1.4vw] text-foreground font-black">
+              {t('kiosk.checkinWelcome', {
+                username: checkinBanner.ev.username,
+                seat: checkinBanner.ev.seat_number,
+              })}
             </span>
           </div>
         </div>

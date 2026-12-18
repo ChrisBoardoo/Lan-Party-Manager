@@ -1,7 +1,7 @@
 import { useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Bell, Box, CalendarClock, Coins, Cpu, Dices, Gamepad2, Layers, Medal, MessageCircle, Server, Shirt, Sparkles, Swords, Trophy, Utensils, Volume2, X,
+  Bell, Box, CalendarClock, Car, Coins, Cpu, Crosshair, Dices, Flame, Gamepad2, Grid3X3, Layers, Mail, Medal, MessageCircle, Radio, Server, Shirt, Sparkles, Swords, TrendingUp, Trophy, UserCheck, Utensils, Volume2, X, Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { APP_VERSION, milestoneTitle } from '../lib/milestone'
@@ -26,6 +26,23 @@ const ICONS: Record<string, LucideIcon> = {
   meals: Utensils,
   soundboard: Volume2,
   wrapped: Sparkles,
+  warmups: Zap,
+  achievements: Trophy,
+  profileTabs: UserCheck,
+  liveLan: Radio,
+  flashMatchPush: Bell,
+  bingoLan: Grid3X3,
+  tournamentFormats: Trophy,
+  arenaGamesOverhaul: TrendingUp,
+  cs2Gsi: Crosshair,
+  damascusFrame: Sparkles,
+  floorplanV2: Box,
+  hubPulse: Sparkles,
+  rivalries: Swords,
+  carpool: Car,
+  weeklyChallenge: Flame,
+  chromaTron: Sparkles,
+  sundayDigest: Mail,
 }
 
 // "What's new" in this milestone version (lib/whatsNew.ts): what a device

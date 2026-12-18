@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Info, Gamepad2, Shirt } from 'lucide-react'
 import { useAppConfig } from '../contexts/AppConfigContext'
+import { useAuth } from '../contexts/AuthContext'
+import { useToast } from '../contexts/ToastContext'
+import { achievementsApi } from '../lib/api'
 import AboutModal from './ui/AboutModal'
 import WhatsNewModal from './WhatsNewModal'
 import { markWhatsNewSeen, whatsNewItems } from '../lib/whatsNew'
@@ -13,10 +16,32 @@ import LanGamesModal from './ui/LanGamesModal'
 export default function Footer() {
   const { t } = useTranslation()
   const config = useAppConfig()
-  const { merchEnabled, merchHasItems } = config
+  const { merchEnabled, merchHasItems, achievementsEnabled } = config
+  const { user } = useAuth()
+  const toast = useToast()
   const [showAbout, setShowAbout] = useState(false)
   const [showWhatsNew, setShowWhatsNew] = useState(false)
   const [showGames, setShowGames] = useState(false)
+  const easterClicksRef = useRef<number[]>([])
+
+  const handleVersionTap = () => {
+    if (!user || !achievementsEnabled) return
+    const now = Date.now()
+    const recent = easterClicksRef.current.filter((ts) => now - ts < 3000)
+    recent.push(now)
+    easterClicksRef.current = recent
+    if (recent.length >= 5) {
+      easterClicksRef.current = []
+      achievementsApi
+        .recordClientEvent('secret_easter_egg')
+        .then((res) => {
+          if (res.unlocked) {
+            toast.push(t('achievements.easterEggFound'), 'success')
+          }
+        })
+        .catch(() => {})
+    }
+  }
 
   return (
     <footer className="border-t border-border mt-16 py-6 px-6">
@@ -50,7 +75,13 @@ export default function Footer() {
 
         <span className="w-px h-3 bg-border hidden sm:block" />
 
-        <span className="font-mono-label text-muted-foreground text-[11px]">1.7.0</span>
+        <button
+          type="button"
+          onClick={handleVersionTap}
+          className="font-mono-label text-muted-foreground text-[11px] hover:text-accent transition-colors cursor-default"
+        >
+          1.9.0
+        </button>
 
         <span className="w-px h-3 bg-border hidden sm:block" />
 

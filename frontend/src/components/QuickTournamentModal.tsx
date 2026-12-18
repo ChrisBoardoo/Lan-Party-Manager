@@ -12,7 +12,12 @@ import type { User } from '../types'
 import Button from './ui/Button'
 import LoadError from './ui/LoadError'
 import GamePicker, { GamePick } from './GamePicker'
-import TournamentFormatFields, { DEFAULT_FORMAT, FormatValue } from './TournamentFormatFields'
+import TournamentFormatFields, {
+  BRACKET_TYPE_CHOICES,
+  DEFAULT_FORMAT,
+  extraFormatPayload,
+  type FormatValue,
+} from './TournamentFormatFields'
 
 /**
  * "Quick tournament" (1.6.0): the game, the players (this LAN's attendees
@@ -124,6 +129,7 @@ export default function QuickTournamentModal({
           max_team_size: size,
           event_id: eventId ?? null,
           ...formatSettings(bracketType, format.bestOf, format.finalBestOf, format.allowDraws),
+          ...extraFormatPayload(bracketType, format),
         },
         teams,
         (newId) => { created.id = newId; setBusyStep('teams') },
@@ -263,9 +269,9 @@ export default function QuickTournamentModal({
                     onChange={(e) => setBracketType(e.target.value)}
                     disabled={busy}
                   >
-                    <option value="single_elimination">{t('tournaments.modal.bracketSingleElim')}</option>
-                    <option value="round_robin">{t('tournaments.modal.bracketRoundRobin')}</option>
-                    <option value="groups_then_knockout">{t('tournaments.modal.bracketGroupsKnockout')}</option>
+                    {BRACKET_TYPE_CHOICES.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                    ))}
                   </select>
                 </label>
               </div>

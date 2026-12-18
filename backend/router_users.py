@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Query
 from sqlalchemy import func
@@ -8,9 +8,10 @@ import secrets
 from database import get_db
 from pydantic import ValidationError
 
-from models import EventFloorplanSeat, Game, GameAccount, MerchOwned, User
+from models import EventBingoCell, EventBingoVote, EventCarpool, EventCarpoolPassenger, EventFloorplanSeat, Game, GameAccount, MerchOwned, User, UserAchievement, WarmUpRSVP, WarmUpSession
 from schemas import (
-    BadgeOut, DeletedUserOut, HubLayout, HubLayoutOut, UserGameStatsLine, UserOut, UserPublic, UserUpdate,
+    BadgeOut, DeletedUserOut, DigestPreferenceIn, HubLayout, HubLayoutOut, NudgePreviewOut, NudgeSendIn, NudgeSendOut,
+    RivalrySummaryOut, UserGameStatsLine, UserOut, UserPublic, UserUpdate,
     UserPasswordChange, RESERVED_USERNAME_PREFIX,
 )
 from auth import (
@@ -30,11 +31,15 @@ import bot_games
 import card_trades
 import duels
 import push
+import achievements
 from cards import scrub_faces
 from riot_id import parse_riot_id
 from router_lol import link_captured_players
 from router_presence import is_user_online
-from router_settings import is_feature_enabled, require_feature
+from router_settings import get_setting, is_feature_enabled, require_feature
+import mailer
+import nudge
+import rivalries
 from tournament_stats import linked_tournaments, player_game_records
 from uploads import remove_upload, rotate_image_file, save_image_upload
 
@@ -105,6 +110,22 @@ def reset_my_hub_layout(
     return HubLayoutOut()
 
 
+@router.put("/me/digest", response_model=UserOut)
+def update_my_digest_preference(
+    data: DigestPreferenceIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Toggle opt-in Sunday evening weekly digest email (1.9.0-rc3)."""
+    if not is_feature_enabled(db, "weekly_digest"):
+        raise HTTPException(404, "Weekly digest is not enabled")
+    current_user.weekly_digest_opt_in = bool(data.enabled)
+    db.commit()
+    db.refresh(current_user)
+    current_user.is_online = is_user_online(current_user)
+    return current_user
+
+
 @router.get("/deleted", response_model=list[DeletedUserOut])
 def get_deleted_users(
     db: Session = Depends(get_db),
@@ -163,6 +184,20 @@ def get_user_game_stats(
         )
         for r in records if r.game_id in names
     ]
+
+
+@router.get("/{user_id}/rivalry", response_model=RivalrySummaryOut)
+def get_user_rivalry(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Head-to-head record between the current viewer and `user_id` across
+    tournaments, async chess duels, and tracked matches (1.9.0-rc3)."""
+    target = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    return rivalries.get_rivalry_between(db, current_user.id, target)
 
 
 @router.get("/{user_id}/badges", response_model=list[BadgeOut])
@@ -275,6 +310,8 @@ def update_user(
     # Merch size is opt-out — once a crew turns it off, nobody can supply a
     # clothing_size any more, so it can't stay the sole gate on completeness.
     user.profile_complete = bool(user.clothing_size) or not is_feature_enabled(db, "merch_size")
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
 
     db.commit()
     db.refresh(user)
@@ -328,6 +365,9 @@ async def upload_avatar(
         file, subdir=None, prefix=f"avatar_{user_id}", box=(400, 400),
         replaces=user.avatar_url,
     )
+    db.flush()
+    achievements.unlock(db, user, "avatar_uploaded")
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(user)
     return user
@@ -373,13 +413,28 @@ def deactivate_user(
         raise HTTPException(404, "User not found")
 
     user.is_active = False
+    user.live_status = None
+    user.live_status_note = None
+    user.live_status_until = None
     duels.on_member_left(db, user)
     # Reactivating must not bring the old sessions back with it.
     revoke_sessions(user)
     # Nor their devices' notifications: they subscribe again after signing in.
     push.remove_devices(db, user.id)
-    # Free their physical seat bookings so another member can sit there.
+    # Free their physical seat bookings and active WAN Warmup RSVPs so seats open up.
     db.query(EventFloorplanSeat).filter(EventFloorplanSeat.user_id == user.id).delete(synchronize_session=False)
+    db.query(EventCarpoolPassenger).filter(EventCarpoolPassenger.user_id == user.id).delete(synchronize_session=False)
+    active_warmups = db.query(WarmUpSession.id).filter(WarmUpSession.expires_at > datetime.utcnow())
+    db.query(WarmUpRSVP).filter(
+        WarmUpRSVP.user_id == user.id,
+        WarmUpRSVP.session_id.in_(active_warmups),
+    ).delete(synchronize_session=False)
+    # Clear pending Bingo peer votes so anonymized voters do not linger.
+    pending_bingo_cells = db.query(EventBingoCell.id).filter(EventBingoCell.status == "pending")
+    db.query(EventBingoVote).filter(
+        EventBingoVote.user_id == user.id,
+        EventBingoVote.cell_id.in_(pending_bingo_cells),
+    ).delete(synchronize_session=False)
     add_audit(db, current_user.id, "user_deactivated", f"User: {user.username}")
     db.commit()
     db.refresh(user)
@@ -469,6 +524,9 @@ def delete_user(
     user.name_effect = None
     user.is_architect = False
     user.is_active = False
+    user.live_status = None
+    user.live_status_note = None
+    user.live_status_until = None
     user.deleted_at = datetime.utcnow()
     revoke_sessions(user)
     push.remove_devices(db, user.id)
@@ -486,8 +544,28 @@ def delete_user(
     db.query(GameAccount).filter(GameAccount.user_id == user.id).delete(synchronize_session=False)
     # Their "I own one" go too: the merch showcase lists who wears an item.
     db.query(MerchOwned).filter(MerchOwned.user_id == user.id).delete(synchronize_session=False)
-    # Free any physical LAN seat reservations.
+    # Clear unlocked achievements and daily streaks before anonymizing.
+    db.query(UserAchievement).filter(UserAchievement.user_id == user.id).delete(synchronize_session=False)
+    user.login_streak = 0
+    user.best_login_streak = 0
+    user.last_streak_day = None
+    user.weekly_digest_opt_in = False
+    # Free any physical LAN seat reservations, carpool rides/seats and active WAN Warmup RSVPs.
     db.query(EventFloorplanSeat).filter(EventFloorplanSeat.user_id == user.id).delete(synchronize_session=False)
+    db.query(EventCarpoolPassenger).filter(EventCarpoolPassenger.user_id == user.id).delete(synchronize_session=False)
+    for ride in db.query(EventCarpool).filter(EventCarpool.driver_id == user.id).all():
+        db.delete(ride)
+    active_warmups = db.query(WarmUpSession.id).filter(WarmUpSession.expires_at > datetime.utcnow())
+    db.query(WarmUpRSVP).filter(
+        WarmUpRSVP.user_id == user.id,
+        WarmUpRSVP.session_id.in_(active_warmups),
+    ).delete(synchronize_session=False)
+    # Clear pending Bingo peer votes so anonymized voters do not linger.
+    pending_bingo_cells = db.query(EventBingoCell.id).filter(EventBingoCell.status == "pending")
+    db.query(EventBingoVote).filter(
+        EventBingoVote.user_id == user.id,
+        EventBingoVote.cell_id.in_(pending_bingo_cells),
+    ).delete(synchronize_session=False)
 
     add_audit(db, current_user.id, "user_deleted", f"User: {original_username}")
     db.commit()
@@ -552,3 +630,76 @@ def update_role(
     db.commit()
     db.refresh(user)
     return user
+
+
+@router.get("/{user_id}/nudge-preview", response_model=NudgePreviewOut)
+def preview_nudge_email(
+    user_id: int,
+    request: Request,
+    lang: str = Query("fr", pattern="^(fr|en)$"),
+    custom_note: str | None = Query(None, max_length=400),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    target = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    ctx = nudge.build_fomo_context(db, target)
+    subject, plain_body, html_body, highlights = nudge.render_fomo_email(
+        db, target, ctx, lang=lang, custom_note=custom_note, fallback_origin=str(request.base_url)
+    )
+    cooldown_active = bool(
+        target.last_nudge_email_at
+        and datetime.utcnow() - target.last_nudge_email_at < timedelta(days=nudge.COOLDOWN_DAYS)
+    )
+    return NudgePreviewOut(
+        user_id=target.id,
+        username=target.username,
+        email=target.email,
+        days_inactive=ctx["days_inactive"],
+        last_nudge_email_at=target.last_nudge_email_at,
+        cooldown_active=cooldown_active,
+        smtp_configured=bool(get_setting(db, "smtp_host")),
+        subject=subject,
+        plain_body=plain_body,
+        html_body=html_body,
+        highlights=highlights,
+    )
+
+
+@router.post("/{user_id}/nudge", response_model=NudgeSendOut)
+@limiter.limit("10/hour")
+def send_nudge_email(
+    user_id: int,
+    data: NudgeSendIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    target = db.query(User).filter(User.id == user_id, User.deleted_at.is_(None)).first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    if not target.is_active:
+        raise HTTPException(400, "Cannot nudge an inactive account")
+    if not get_setting(db, "smtp_host"):
+        raise HTTPException(400, "SMTP is not configured in Settings")
+    if (
+        not data.force
+        and target.last_nudge_email_at
+        and datetime.utcnow() - target.last_nudge_email_at < timedelta(days=nudge.COOLDOWN_DAYS)
+    ):
+        raise HTTPException(429, f"Already nudged within the last {nudge.COOLDOWN_DAYS} days")
+
+    ctx = nudge.build_fomo_context(db, target)
+    subject, plain_body, html_body, _ = nudge.render_fomo_email(
+        db, target, ctx, lang=data.lang, custom_note=data.custom_note, fallback_origin=str(request.base_url)
+    )
+    ok = mailer.send_email(db, target.email, subject, plain_body, html_body=html_body)
+    if not ok:
+        raise HTTPException(502, "Failed to send email — check SMTP settings")
+
+    now = datetime.utcnow()
+    target.last_nudge_email_at = now
+    add_audit(db, current_user.id, "nudge_email_sent", f"User: {target.username} ({data.lang})")
+    db.commit()
+    return NudgeSendOut(sent=True, last_nudge_email_at=now, subject=subject)

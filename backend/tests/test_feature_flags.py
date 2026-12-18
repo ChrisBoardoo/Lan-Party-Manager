@@ -52,11 +52,11 @@ def test_recap_toggle(client, admin):
     assert _config(client, admin)["recap_enabled"] is True
 
 
-def test_enabling_prizes_hides_treasury(client, admin):
+def test_prizes_and_treasury_can_coexist(client, admin):
     _set(client, admin, "prizes_enabled", "true")
     cfg = _config(client, admin)
     assert cfg["prizes_enabled"] is True
-    assert cfg["treasury_enabled"] is False  # prizes takes treasury's place
+    assert cfg["treasury_enabled"] is True  # both can stay active simultaneously (1.9.0-rc3)
 
 
 def test_treasury_explicit_off(client, admin):

@@ -307,7 +307,14 @@ export default function EvolutionChart({
           </div>
 
           <div className="bg-background/60 px-4 py-3 min-w-0">
-            <p className="font-mono-label text-[10px] text-muted-foreground">{t('statsCurves.kpiPeak')}</p>
+            <div className="flex items-center justify-between gap-1">
+              <p className="font-mono-label text-[10px] text-muted-foreground">{t('statsCurves.kpiPeak')}</p>
+              {dataset.minPeakGames != null && (
+                <span className="font-mono text-[9px] text-muted-foreground/80">
+                  {t('statsCurves.minMatchesHint', { count: dataset.minPeakGames })}
+                </span>
+              )}
+            </div>
             {kpis.peak ? (
               <>
                 <p className="text-xl font-black tracking-tight text-foreground tabular-nums mt-0.5">
@@ -504,19 +511,22 @@ export default function EvolutionChart({
                         />
                         {/* Render dots for small datasets or isolated single points */}
                         {(count <= 24 || seg.length === 1) &&
-                          seg.filter((p) => p.active).map((p) => (
-                            <circle
-                              key={p.idx}
-                              cx={p.x}
-                              cy={p.y}
-                              r={seg.length === 1 ? 4 : isHighlighted ? 3.5 : 2.5}
-                              fill={s.color}
-                              fillOpacity={strokeOpacity}
-                              stroke="#0A0A0A"
-                              strokeWidth={1}
-                              pointerEvents="none"
-                            />
-                          ))}
+                          seg.filter((p) => p.active).map((p) => {
+                            const cal = Boolean(s.points[p.idx]?.calibrating)
+                            return (
+                              <circle
+                                key={p.idx}
+                                cx={p.x}
+                                cy={p.y}
+                                r={seg.length === 1 ? 4 : isHighlighted ? 3.5 : 2.5}
+                                fill={cal ? '#0A0A0A' : s.color}
+                                fillOpacity={strokeOpacity}
+                                stroke={cal ? s.color : '#0A0A0A'}
+                                strokeWidth={cal ? 1.5 : 1}
+                                pointerEvents="none"
+                              />
+                            )
+                          })}
                       </g>
                     )
                   })}
@@ -601,7 +611,14 @@ export default function EvolutionChart({
                           {point.detail}
                         </span>
                       )}
-                      <span className="font-bold text-foreground">{formatValue(point.value!)}</span>
+                      {point.calibrating && (
+                        <span className="text-[9px] text-muted-foreground/75 hidden sm:inline">
+                          ({t('statsCurves.calibrating')})
+                        </span>
+                      )}
+                      <span className={`font-bold ${point.calibrating ? 'text-muted-foreground' : 'text-foreground'}`}>
+                        {formatValue(point.value!)}
+                      </span>
                     </span>
                   </li>
                 ))}

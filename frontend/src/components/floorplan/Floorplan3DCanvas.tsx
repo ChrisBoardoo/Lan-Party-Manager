@@ -8,7 +8,9 @@ import {
   FloorplanMarkerKind,
   FloorplanSeatBooking,
   FloorplanTable,
+  UserLiveStatus,
 } from '../../types'
+import { LIVE_STATUS_BY_ID } from '../../lib/liveStatus'
 import {
   ComputedSeat,
   isWallMountedKind,
@@ -45,6 +47,7 @@ interface ProjectedLabel {
   seatKey: string
   seatNumber: number
   username: string | null
+  liveStatus: UserLiveStatus | null
   isMine: boolean
   isSelected: boolean
   x: number
@@ -415,6 +418,7 @@ export default function Floorplan3DCanvas({
             seatKey: seat.seatKey,
             seatNumber: seat.seatNumber,
             username: booking?.username ?? null,
+            liveStatus: booking?.live_status ?? null,
             isMine: !!booking && booking.user_id === p.currentUserId,
             isSelected: p.selectedSeatKey === seat.seatKey,
             x: (tmpV.x * 0.5 + 0.5) * w,
@@ -964,20 +968,34 @@ export default function Floorplan3DCanvas({
 
     // Render 3D gaming setups + clickable seat pads
     const padGeo = new THREE.CylinderGeometry(0.28, 0.3, 0.06, 20)
+    const checkinRingGeo = new THREE.RingGeometry(0.31, 0.36, 28)
     const chairSeatGeo = new THREE.BoxGeometry(0.42, 0.06, 0.4)
     const chairBackGeo = new THREE.BoxGeometry(0.42, 0.52, 0.06)
-    const monitorGeo = new THREE.BoxGeometry(0.48, 0.29, 0.03)
-    const screenGeo = new THREE.PlaneGeometry(0.44, 0.25)
-    const standGeo = new THREE.BoxGeometry(0.06, 0.14, 0.06)
-    const towerGeo = new THREE.BoxGeometry(0.16, 0.36, 0.34)
+    const chairStemGeo = new THREE.CylinderGeometry(0.03, 0.036, 0.38, 10)
+    const chairSpokeGeo = new THREE.BoxGeometry(0.035, 0.03, 0.24)
+    const chairWheelGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.025, 8)
+    const standGeo = new THREE.BoxGeometry(0.055, 0.14, 0.055)
+    const towerGeo = new THREE.BoxGeometry(0.14, 0.34, 0.26)
+    const tableById = new Map(tables.map((t) => [t.id, t]))
+
+    // Real physical 16:9 diagonal inches (15"–65") -> true-scale width & height in meters
+    // (swapped for vertical portrait) so architects see real 42"/55" OLED footprints!
+    const monitorSizeM = (sizeIn: number, orientation: 'horizontal' | 'vertical') => {
+      const clamped = Math.max(15, Math.min(65, sizeIn))
+      const diagM = clamped * 0.0254
+      const w16 = diagM * (16 / Math.sqrt(337))
+      const h9 = diagM * (9 / Math.sqrt(337))
+      return orientation === 'vertical' ? { w: h9, h: w16 } : { w: w16, h: h9 }
+    }
 
     for (const seat of seats) {
       const booking = bookingsByKey.get(seat.seatKey)
       const isMine = !!booking && booking.user_id === currentUserId
+      const isCheckedIn = !!booking?.checked_in_at
       const isSelected = selectedSeatKey === seat.seatKey
 
-      const accentHex = isMine ? 0x10b981 : booking ? 0xff3d00 : 0x38bdf8
-      const padColor = isMine ? 0x10b981 : booking ? 0xff3d00 : 0x18222f
+      const accentHex = isCheckedIn ? 0x10b981 : isMine ? 0x10b981 : booking ? 0xff3d00 : 0x38bdf8
+      const padColor = isCheckedIn ? 0x059669 : isMine ? 0x10b981 : booking ? 0xff3d00 : 0x18222f
 
       const seatGrp = new THREE.Group()
       seatGrp.position.set(seat.chairX - cx, 0, seat.chairZ - cz)
@@ -986,15 +1004,40 @@ export default function Floorplan3DCanvas({
       const padMat = new THREE.MeshStandardMaterial({
         color: padColor,
         emissive: isSelected ? 0xffffff : accentHex,
-        emissiveIntensity: booking ? 0.35 : 0.15,
+        emissiveIntensity: isCheckedIn ? 0.55 : booking ? 0.35 : 0.15,
         roughness: 0.4,
       })
       const padMesh = new THREE.Mesh(padGeo, padMat)
       padMesh.position.y = 0.03
       seatGrp.add(padMesh)
+      if (isCheckedIn) {
+        const ring = new THREE.Mesh(
+          checkinRingGeo,
+          new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide }),
+        )
+        ring.rotation.x = -Math.PI / 2
+        ring.position.y = 0.065
+        seatGrp.add(ring)
+      }
       if (!editMode) {
         pickables.push(padMesh)
         targetByMesh.set(padMesh, { kind: 'seat', seat })
+      }
+
+      // Grounded chair base: pneumatic central stem + 5-star caster legs touching floor (y = 0)
+      const stem = new THREE.Mesh(chairStemGeo, legMat)
+      stem.position.y = 0.25
+      seatGrp.add(stem)
+      for (let i = 0; i < 5; i++) {
+        const ang = (i * Math.PI * 2) / 5
+        const spoke = new THREE.Mesh(chairSpokeGeo, legMat)
+        spoke.position.set(Math.sin(ang) * 0.11, 0.065, Math.cos(ang) * 0.11)
+        spoke.rotation.y = ang
+        seatGrp.add(spoke)
+        const wheel = new THREE.Mesh(chairWheelGeo, legMat)
+        wheel.position.set(Math.sin(ang) * 0.21, 0.025, Math.cos(ang) * 0.21)
+        wheel.rotation.z = Math.PI / 2
+        seatGrp.add(wheel)
       }
 
       const chairMat = new THREE.MeshStandardMaterial({
@@ -1014,32 +1057,102 @@ export default function Floorplan3DCanvas({
       }
       group.add(seatGrp)
 
-      // Monitor (offset slightly left: -0.31..+0.17) + 6 cm clear air gap + PC tower (+0.23..+0.39)
+      // Compute real slot width & table half-depth so opposing / adjacent rigs NEVER collide
+      const tbl = tableById.get(seat.tableId)
+      const side = seat.seatKey.split(':')[1]?.[0] ?? 'F'
+      const sideCount = tbl
+        ? side === 'F'
+          ? Math.max(1, tbl.seats_front)
+          : side === 'B'
+            ? Math.max(1, tbl.seats_back)
+            : side === 'L'
+              ? Math.max(1, tbl.seats_left ?? 0)
+              : Math.max(1, tbl.seats_right ?? 0)
+        : 2
+      const slotSpan = tbl
+        ? (side === 'F' || side === 'B' ? tbl.length_m : tbl.depth_m) / sideCount
+        : 0.85
+      const hasOpposite = tbl
+        ? (side === 'F' && tbl.seats_back > 0) ||
+          (side === 'B' && tbl.seats_front > 0) ||
+          (side === 'L' && (tbl.seats_right ?? 0) > 0) ||
+          (side === 'R' && (tbl.seats_left ?? 0) > 0)
+        : false
+      const halfDepth = tbl
+        ? (side === 'F' || side === 'B' ? tbl.depth_m : tbl.length_m) / (hasOpposite ? 2 : 1)
+        : 0.6
+
+      // Keep the rig cleanly inside its own half of double-sided tables (pull slightly toward player)
+      const zPull = hasOpposite && halfDepth < 0.55 ? 0.09 : 0
       const deskGrp = new THREE.Group()
       deskGrp.position.set(seat.deskX - cx, deskY + 0.025, seat.deskZ - cz)
       deskGrp.rotation.y = -seat.facingRad
 
-      const stand = new THREE.Mesh(standGeo, legMat)
-      stand.position.set(-0.07, 0.07, -0.05)
-      deskGrp.add(stand)
+      const monitors =
+        booking?.monitor_config?.monitors && booking.monitor_config.monitors.length > 0
+          ? booking.monitor_config.monitors.slice(0, 2)
+          : [{ size_in: 27, orientation: 'horizontal' as const }]
 
-      const mon = new THREE.Mesh(monitorGeo, monitorBodyMat)
-      mon.position.set(-0.07, 0.28, -0.04)
-      deskGrp.add(mon)
-      if (!editMode) {
-        pickables.push(mon)
-        targetByMesh.set(mon, { kind: 'seat', seat })
-      }
+      const dims = monitors.map((m) => monitorSizeM(m.size_in, m.orientation))
+      const gap = 0.025
+      const totalMonW = dims.reduce((acc, d) => acc + d.w, 0) + (dims.length > 1 ? gap : 0)
+      const usableWidth = Math.max(0.45, slotSpan - 0.08)
+      const overflowsSlot = totalMonW > usableWidth
 
-      const screen = new THREE.Mesh(
-        screenGeo,
-        new THREE.MeshBasicMaterial({ color: isMine ? 0x34d399 : booking ? 0xff5a1f : 0x1e293b }),
-      )
-      screen.position.set(-0.07, 0.28, -0.023)
-      deskGrp.add(screen)
+      const screenColor = overflowsSlot
+        ? 0xf59e0b
+        : isCheckedIn
+          ? 0x34d399
+          : isMine
+            ? 0x34d399
+            : booking
+              ? 0xff5a1f
+              : 0x1e293b
+      const screenMat = new THREE.MeshBasicMaterial({ color: screenColor })
+      const monBaseZ = -0.01 + zPull
 
+      let cursorX = -totalMonW / 2
+      dims.forEach((d, idx) => {
+        const centerX = cursorX + d.w / 2
+        cursorX += d.w + gap
+        const monCenterY = Math.max(0.12 + d.h / 2, 0.27)
+        const angleY = dims.length === 2 ? (idx === 0 ? 0.12 : -0.12) : 0
+        const zPos = monBaseZ + (dims.length === 2 ? 0.015 : 0)
+
+        const stand = new THREE.Mesh(standGeo, legMat)
+        stand.position.set(centerX, 0.07, zPos - 0.02)
+        deskGrp.add(stand)
+
+        const monHolder = new THREE.Group()
+        monHolder.position.set(centerX, monCenterY, zPos)
+        monHolder.rotation.y = angleY
+
+        const monMesh = new THREE.Mesh(new THREE.BoxGeometry(d.w, d.h, 0.028), monitorBodyMat)
+        monHolder.add(monMesh)
+        if (!editMode) {
+          pickables.push(monMesh)
+          targetByMesh.set(monMesh, { kind: 'seat', seat })
+        }
+        const scrMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(Math.max(0.08, d.w - 0.03), Math.max(0.08, d.h - 0.03)),
+          screenMat,
+        )
+        scrMesh.position.z = 0.016
+        monHolder.add(scrMesh)
+        deskGrp.add(monHolder)
+      })
+
+      // Esports-style PC Tower: rotated 90° and tucked cleanly BEHIND the monitor(s)
+      // so it adds ZERO horizontal clutter (even with 55" OLEDs or dual screens).
+      // Falls back to under-desk only on ultra-narrow double-sided tables (< 0.76 m total depth).
       const tower = new THREE.Mesh(towerGeo, pcTowerMat)
-      tower.position.set(0.31, 0.18, -0.06)
+      const towerFitsBehind = !hasOpposite || halfDepth >= 0.38
+      if (towerFitsBehind) {
+        tower.rotation.y = Math.PI / 2
+        tower.position.set(0, 0.17, monBaseZ - 0.125)
+      } else {
+        tower.position.set(0, -deskY + 0.17, 0.04)
+      }
       deskGrp.add(tower)
       group.add(deskGrp)
 
@@ -1101,6 +1214,12 @@ export default function Floorplan3DCanvas({
               >
                 <span className="font-bold">#{lbl.seatNumber}</span>
                 {lbl.username && <span className="ml-1">{lbl.username}</span>}
+                {lbl.liveStatus && (
+                  <span
+                    className="inline-block w-1.5 h-1.5 ml-1 rounded-full align-middle"
+                    style={{ backgroundColor: LIVE_STATUS_BY_ID[lbl.liveStatus]?.dotColor }}
+                  />
+                )}
               </div>
             ),
         )}

@@ -7,10 +7,11 @@ import { useChatUnread } from '../hooks/useChatUnread'
 import { settingsApi } from '../lib/api'
 import { desktopPrimaryTabs, isDesktopMenuActive, isNavActive, menuSections, type NavItemId } from '../lib/nav'
 import ExternalLink from './ui/ExternalLink'
+import CommandPalette from './CommandPalette'
 import {
   LogOut, DollarSign, Trophy, LayoutDashboard, LayoutGrid, ChevronDown,
   CalendarDays, CalendarClock, Radio, ImageIcon, Settings, ShieldAlert, Gift,
-  Gamepad2, MessageCircle, Shirt, Layers, Sparkles, type LucideIcon,
+  Gamepad2, MessageCircle, Shirt, Layers, Sparkles, Search, type LucideIcon,
 } from 'lucide-react'
 
 export const NAV_ICONS: Record<NavItemId, LucideIcon> = {
@@ -45,9 +46,22 @@ export default function Navbar() {
   const { pathname } = useLocation()
   const [discordInvite, setDiscordInvite] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const menuContainerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => { setMenuOpen(false) }, [pathname])
+
+  useEffect(() => {
+    if (!user) return
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onGlobalKey)
+    return () => window.removeEventListener('keydown', onGlobalKey)
+  }, [user])
 
   useEffect(() => {
     if (!menuOpen) return
@@ -156,6 +170,16 @@ export default function Navbar() {
 
             {user && (
               <div className="flex items-center gap-2.5 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 border border-border bg-card/60 hover:border-accent text-[#b3b3b3] hover:text-foreground transition-colors flex-shrink-0"
+                  title={t('palette.shortcutHint')}
+                  aria-label={t('palette.label')}
+                >
+                  <Search size={12} strokeWidth={2} />
+                  <kbd className="font-mono text-[10px] leading-none">Ctrl+K</kbd>
+                </button>
                 {isAdmin && (
                   <Link
                     to="/settings"
@@ -233,15 +257,24 @@ export default function Navbar() {
             )}
           </div>
 
-          {/* Mobile profile avatar: primary navigation lives in MobileBottomNav
+          {/* Mobile search + profile avatar: primary navigation lives in MobileBottomNav
               for thumb-zone reach, leaving the top bar clean and lightweight. */}
           {user && (
-            <Link
-              to="/profile"
-              aria-label={t('nav.player')}
-              aria-current={profileActive ? 'page' : undefined}
-              className="sm:hidden ml-auto -mr-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center"
-            >
+            <div className="sm:hidden ml-auto -mr-1.5 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label={t('palette.label')}
+                className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#b3b3b3] hover:text-accent transition-colors"
+              >
+                <Search size={16} strokeWidth={2} />
+              </button>
+              <Link
+                to="/profile"
+                aria-label={t('nav.player')}
+                aria-current={profileActive ? 'page' : undefined}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center"
+              >
               {user.avatar_url ? (
                 <img
                   src={user.avatar_url}
@@ -261,10 +294,12 @@ export default function Navbar() {
                   </span>
                 </div>
               )}
-            </Link>
+              </Link>
+            </div>
           )}
         </div>
       </nav>
+      {user && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />}
 
       {/* Desktop/tablet "All features" panoramic menu panel — mirrors mobile's
           categorized "More" drawer using the exact same lib/nav.ts sections. */}

@@ -1,4 +1,4 @@
-import type { User } from './core'
+import type { User, UserLiveStatus } from './core'
 
 export interface Expense {
   id: number
@@ -247,6 +247,17 @@ export interface FloorplanMarker {
   rotation_deg: number
 }
 
+export type MonitorOrientation = 'horizontal' | 'vertical'
+
+export interface SeatMonitorSpec {
+  size_in: number
+  orientation: MonitorOrientation
+}
+
+export interface SeatMonitorConfig {
+  monitors: SeatMonitorSpec[]
+}
+
 export interface FloorplanSeatBooking {
   seat_key: string
   seat_number: number
@@ -254,12 +265,25 @@ export interface FloorplanSeatBooking {
   username: string
   avatar_url: string | null
   booked_at: string | null
+  monitor_config?: SeatMonitorConfig | null
+  checked_in_at?: string | null
+  live_status?: UserLiveStatus | null
+  live_status_note?: string | null
 }
 
 export interface FloorplanPrevEvent {
   event_id: number
   title: string
   start_date: string | null
+}
+
+export interface FloorplanTemplateSummary {
+  id: number
+  name: string
+  room_width_m: number
+  room_depth_m: number
+  total_seats: number
+  created_at: string | null
 }
 
 export interface EventFloorplanData {
@@ -272,7 +296,34 @@ export interface EventFloorplanData {
   tables: FloorplanTable[]
   markers: FloorplanMarker[]
   total_seats: number
+  checked_in_count?: number
   seats: FloorplanSeatBooking[]
   previous_events: FloorplanPrevEvent[]
+  templates?: FloorplanTemplateSummary[]
   updated_at: string | null
+}
+
+export interface EventCarpoolPassenger {
+  user_id: number
+  username: string
+  avatar_url: string | null
+  needs_trunk: boolean
+}
+
+export interface EventCarpool {
+  id: number
+  event_id: number
+  driver_id: number
+  driver_username: string
+  driver_avatar: string | null
+  origin: string
+  departure_time: string
+  passenger_seats: number
+  trunk_slots: number
+  seats_taken: number
+  trunk_taken: number
+  note: string | null
+  is_driver: boolean
+  joined: boolean
+  passengers: EventCarpoolPassenger[]
 }

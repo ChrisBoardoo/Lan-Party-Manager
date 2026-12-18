@@ -30,6 +30,11 @@ class Tournament(Base):
     best_of = Column(Integer, nullable=False, default=1, server_default="1")
     final_best_of = Column(Integer, nullable=True)
     allow_draws = Column(Boolean, nullable=False, default=False, server_default="0")
+    third_place_match = Column(Boolean, nullable=False, default=False, server_default="0")
+    group_count = Column(Integer, nullable=True)
+    swiss_rounds = Column(Integer, nullable=True)
+    ffa_rounds = Column(Integer, nullable=True)
+    allow_bracket_reset = Column(Boolean, nullable=False, default=True, server_default="1")
     created_at = Column(DateTime, server_default=func.now())
 
     organizer = relationship("User", back_populates="tournaments")
@@ -37,6 +42,12 @@ class Tournament(Base):
     game = relationship("Game", foreign_keys=[game_id])
     teams = relationship("Team", back_populates="tournament", cascade="all, delete-orphan")
     matches = relationship("Match", back_populates="tournament", cascade="all, delete-orphan")
+    ffa_results = relationship(
+        "TournamentFfaResult",
+        back_populates="tournament",
+        order_by="TournamentFfaResult.round_number, TournamentFfaResult.placement",
+        cascade="all, delete-orphan",
+    )
 
 
 class Team(Base):
@@ -101,6 +112,13 @@ class Match(Base):
     reported_games = Column(Text, nullable=True)
     reported_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reported_at = Column(DateTime, nullable=True)
+    notified_ready_at = Column(DateTime, nullable=True)
+    stage = Column(String(20), nullable=False, default="main", server_default="main")
+    group_index = Column(Integer, nullable=True)
+    next_winner_match_id = Column(Integer, ForeignKey("matches.id"), nullable=True)
+    next_winner_slot = Column(String(1), nullable=True)
+    next_loser_match_id = Column(Integer, ForeignKey("matches.id"), nullable=True)
+    next_loser_slot = Column(String(1), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 
     tournament = relationship("Tournament", back_populates="matches")
@@ -135,6 +153,25 @@ class MatchGame(Base):
     winner_team = relationship("Team", foreign_keys=[winner_team_id])
 
     __table_args__ = (UniqueConstraint("match_id", "game_number", name="uq_match_game"),)
+
+
+class TournamentFfaResult(Base):
+    """Per-round rank & points entry for `ffa_points` (Grand Prix / BR) tournaments."""
+    __tablename__ = "tournament_ffa_results"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id"), nullable=False, index=True)
+    round_number = Column(Integer, nullable=False)
+    team_id = Column(Integer, ForeignKey("teams.id"), nullable=False, index=True)
+    placement = Column(Integer, nullable=True)
+    points = Column(Integer, nullable=False, default=0, server_default="0")
+
+    tournament = relationship("Tournament", back_populates="ffa_results")
+    team = relationship("Team")
+
+    __table_args__ = (
+        UniqueConstraint("tournament_id", "round_number", "team_id", name="uq_ffa_tournament_round_team"),
+    )
 
 # ── Trophies ─────────────────────────────────────────────────────────────────
 # Crew-defined honours awarded per event. Deliberately NOT badges.py: badges are

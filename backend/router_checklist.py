@@ -21,6 +21,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
 
+import achievements
 from database import get_db
 from models import EventChecklist, EventChecklistField, LanEvent, User
 from schemas import (
@@ -153,6 +154,8 @@ def update_my_checklist(
             checked=field.checked, sort_order=i,
         ))
 
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(checklist)
     return _serialize(event_id, checklist)
@@ -215,6 +218,8 @@ def carryover(
         next_order += 1
         room -= 1
 
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(checklist)
     return _serialize(event_id, checklist)

@@ -63,6 +63,17 @@ export interface Match {
   reported_score_a: number | null   // pending self-service report (null = none)
   reported_score_b: number | null
   reported_by: number | null
+  notified_ready_at?: string | null
+  stage?: string
+  group_index?: number | null
+}
+
+export interface TournamentFfaResult {
+  id: number
+  round_number: number
+  team_id: number
+  placement: number | null
+  points: number
 }
 
 export interface Tournament {
@@ -78,13 +89,19 @@ export interface Tournament {
   best_of: number
   /** Elimination only; null = the final is played like every other match. */
   final_best_of: number | null
-  /** Round-robin BO1 only. */
+  /** Round-robin / Swiss / Groups BO1 only. */
   allow_draws: boolean
+  third_place_match?: boolean
+  group_count?: number | null
+  swiss_rounds?: number | null
+  ffa_rounds?: number | null
+  allow_bracket_reset?: boolean
   organizer_id: number
   event_id: number | null
   organizer: User
   teams: Team[]
   matches: Match[]
+  ffa_results?: TournamentFfaResult[]
   created_at: string
 }
 
@@ -101,6 +118,8 @@ export interface RoundRobinStanding {
   /** Summed over the matches that have games (0 for legacy ones). */
   games_won: number
   games_lost: number
+  buchholz?: number
+  group_index?: number | null
 }
 
 export interface HallOfFameEntry {
@@ -303,4 +322,42 @@ export interface TournamentPredictionsOut {
   max_wager: number
   presets: number[]
   matches: MatchPredictionSummary[]
+}
+
+export interface RivalrySourceLine {
+  source: 'tournaments' | 'duels' | 'tracked' | string
+  wins: number
+  losses: number
+  draws: number
+  played: number
+}
+
+export interface RivalrySummary {
+  viewer_id: number
+  opponent_id: number
+  opponent_username: string
+  opponent_avatar_url: string | null
+  wins: number
+  losses: number
+  draws: number
+  played: number
+  win_rate: number | null
+  label: 'nemesis' | 'punching_bag' | 'even' | null
+  by_source: RivalrySourceLine[]
+}
+
+export interface MyRivalriesOut {
+  nemesis: RivalrySummary | null
+  punching_bag: RivalrySummary | null
+  opponents: RivalrySummary[]
+}
+
+export interface WeeklyChallenge {
+  week_key: string
+  challenge_key: string
+  current: number
+  target: number
+  completed: boolean
+  completed_at: string | null
+  days_remaining: number
 }

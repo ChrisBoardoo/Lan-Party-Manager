@@ -1,7 +1,9 @@
 import logging
 import re
 import smtplib
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -19,7 +21,13 @@ def render_template(template: str, **kwargs) -> str:
     return _PLACEHOLDER_RE.sub(_sub, template)
 
 
-def send_email(db: Session, to_address: str, subject: str, body: str) -> bool:
+def send_email(
+    db: Session,
+    to_address: str,
+    subject: str,
+    body: str,
+    html_body: Optional[str] = None,
+) -> bool:
     host = get_setting(db, "smtp_host")
     if not host:
         logger.info("SMTP not configured, skipping email to %s", to_address)
@@ -31,7 +39,12 @@ def send_email(db: Session, to_address: str, subject: str, body: str) -> bool:
     from_address = get_setting(db, "smtp_from_address") or username or "noreply@localhost"
     use_tls = (get_setting(db, "smtp_use_tls") or "true").lower() != "false"
 
-    msg = MIMEText(body, "plain")
+    if html_body:
+        msg: MIMEMultipart | MIMEText = MIMEMultipart("alternative")
+        msg.attach(MIMEText(body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+    else:
+        msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"] = subject
     msg["From"] = from_address
     msg["To"] = to_address

@@ -343,6 +343,7 @@ const ROUTE_FOR_ENTITY = {
   gear_item: () => "/",
   announcement: () => "/",
   chat_message: () => "/craving-chat",
+  achievement: () => "/profile#achievements",
   // A game of chess between two members (1.6.0): the game's own page.
   duel: (id) => (id ? `/duels/${id}` : "/minigames"),
 };

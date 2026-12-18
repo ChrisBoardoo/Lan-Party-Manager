@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, ListOrdered, Swords, Table2, Trash2, TrendingUp } from 'lucide-react'
+import { AlertTriangle, ListOrdered, Pencil, Swords, Table2, Trash2, TrendingUp } from 'lucide-react'
+import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { eventsApi, trackingApi } from '../lib/api'
@@ -32,14 +33,25 @@ type Scope = number | 'all'
 // (else the latest one) or every match, each member's board, the records and
 // the matches themselves. `games` is what the viewer may see (visibleGames):
 // never empty — the tab doesn't exist otherwise.
-export default function TrackedGamesTab({ games, isAdmin }: { games: TrackedGameInfo[]; isAdmin: boolean }) {
+export default function TrackedGamesTab({
+  games,
+  isAdmin,
+  selectedGameKey,
+  hidePicker = false,
+}: {
+  games: TrackedGameInfo[]
+  isAdmin: boolean
+  selectedGameKey?: string | null
+  hidePicker?: boolean
+}) {
   const { t } = useTranslation()
   const events = useLoad(() => eventsApi.getAll(), [])
   const [pickedGame, setPickedGame] = useState<string | null>(null)
   const [pickedScope, setPickedScope] = useState<Scope | null>(null)
   const [viewMode, setViewMode] = useState<'table' | 'curves'>('table')
 
-  const game = games.find((g) => g.key === pickedGame) ?? games[0]
+  const effectiveKey = selectedGameKey ?? pickedGame
+  const game = games.find((g) => g.key === effectiveKey) ?? games[0]
   const sorted = useMemo(
     () => [...(events.data ?? [])].sort((a, b) => b.start_date.localeCompare(a.start_date)),
     [events.data],
@@ -51,23 +63,25 @@ export default function TrackedGamesTab({ games, isAdmin }: { games: TrackedGame
 
   return (
     <div className="space-y-6">
-      <div role="group" aria-label={t('tracking.gamePicker')} className="flex flex-wrap gap-2">
-        {games.map((g) => (
-          <button
-            key={g.key}
-            type="button"
-            onClick={() => setPickedGame(g.key)}
-            aria-pressed={g.key === game.key}
-            className={`px-3 py-1.5 border font-mono-label text-xs transition-colors max-w-full truncate ${
-              g.key === game.key
-                ? 'border-accent text-accent bg-accent/10'
-                : 'border-border text-muted-foreground hover:text-foreground hover:border-border-hover'
-            }`}
-          >
-            {g.name}
-          </button>
-        ))}
-      </div>
+      {!hidePicker && (
+        <div role="group" aria-label={t('tracking.gamePicker')} className="flex flex-wrap gap-2">
+          {games.map((g) => (
+            <button
+              key={g.key}
+              type="button"
+              onClick={() => setPickedGame(g.key)}
+              aria-pressed={g.key === game.key}
+              className={`px-3 py-1.5 border font-mono-label text-xs transition-colors max-w-full truncate ${
+                g.key === game.key
+                  ? 'border-accent text-accent bg-accent/10'
+                  : 'border-border text-muted-foreground hover:text-foreground hover:border-border-hover'
+              }`}
+            >
+              {g.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Only an admin can see a game that is off (visibleGames). */}
       {isAdmin && !game.enabled && (
@@ -423,6 +437,7 @@ function Matches({
   onDeleted: () => void
 }) {
   const { t } = useTranslation()
+  const { user } = useAuth()
   const { push } = useToast()
   const { confirm } = useConfirm()
   const list = useLoad(async () => {
@@ -431,6 +446,28 @@ function Matches({
   }, [game.key, eventId])
   const [loadingMore, setLoadingMore] = useState(false)
   const [busy, setBusy] = useState<number | null>(null)
+
+  const savePlayerResult = async (
+    matchId: number,
+    userId: number,
+    payload: { result: 'win' | 'loss' | 'draw' | null; stats: Record<string, number> },
+  ) => {
+    setBusy(matchId)
+    try {
+      const updated = await trackingApi.updatePlayerResult(game.key, matchId, userId, payload)
+      list.setData((prev) => prev && {
+        ...prev,
+        items: prev.items.map((m) => (m.id === matchId ? updated : m)),
+      })
+      onDeleted()
+      push(t('tracking.resultSaved'))
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
+      throw e
+    } finally {
+      setBusy(null)
+    }
+  }
 
   const loadMore = async () => {
     if (!list.data || loadingMore) return
@@ -481,8 +518,10 @@ function Matches({
             game={game}
             match={m}
             isAdmin={isAdmin}
+            currentUserId={user?.id ?? null}
             busy={busy === m.id}
             onDelete={() => remove(m)}
+            onSaveResult={(uid, payload) => savePlayerResult(m.id, uid, payload)}
           />
         ))}
       </ul>
@@ -509,17 +548,55 @@ function ResultTag({ result }: { result: NonNullable<TrackingMatchPlayer['result
 }
 
 function MatchRow({
-  game, match, isAdmin, busy, onDelete,
+  game, match, isAdmin, currentUserId, busy, onDelete, onSaveResult,
 }: {
   game: TrackedGameInfo
   match: TrackingMatch
   isAdmin: boolean
+  currentUserId: number | null
   busy: boolean
   onDelete: () => void
+  onSaveResult: (
+    userId: number,
+    payload: { result: 'win' | 'loss' | 'draw' | null; stats: Record<string, number> },
+  ) => Promise<void>
 }) {
   const { t } = useTranslation()
   const text = useStatText(game)
   const teams = groupByTeam(match.players)
+  const [editingUid, setEditingUid] = useState<number | null>(null)
+  const [editResult, setEditResult] = useState<'win' | 'loss' | 'draw' | null>(null)
+  const [editStats, setEditStats] = useState<Record<string, string>>({})
+
+  const startEdit = (p: TrackingMatchPlayer) => {
+    if (p.user_id === null) return
+    setEditingUid(p.user_id)
+    setEditResult(p.result)
+    const initial: Record<string, string> = {}
+    for (const s of game.stats) {
+      initial[s.key] = p.stats[s.key] != null ? String(p.stats[s.key]) : ''
+    }
+    setEditStats(initial)
+  }
+
+  const submitEdit = async (e: React.FormEvent, uid: number) => {
+    e.preventDefault()
+    const parsed: Record<string, number> = {}
+    for (const s of game.stats) {
+      const raw = (editStats[s.key] ?? '').trim()
+      if (!raw) continue
+      const num = Number(raw.replace(',', '.'))
+      if (Number.isFinite(num) && num >= 0) {
+        parsed[s.key] = s.kind === 'int' ? Math.round(num) : num
+      }
+    }
+    try {
+      await onSaveResult(uid, { result: editResult, stats: parsed })
+      setEditingUid(null)
+    } catch {
+      // toast already shown
+    }
+  }
   // A mode or map named in the translations (tracking.games.<game>.modes.<code>),
   // else its code as words for a game that asks for it (TRACKED_GAME_DISPLAY).
   const codeText = (kind: 'modes' | 'maps', code: string | null) => {
@@ -579,6 +656,8 @@ function MatchRow({
             <ul>
               {team.players.map((p, j) => {
                 const line = statLine(p)
+                const canEdit = game.stats.length > 0 && p.user_id !== null && (p.user_id === currentUserId || isAdmin)
+                const isEditing = canEdit && editingUid === p.user_id
                 return (
                   <li key={`${p.player_name}-${j}`} className="px-3 py-1.5 border-b border-border last:border-0 min-w-0">
                     <div className="flex items-center justify-between gap-2 min-w-0">
@@ -589,14 +668,86 @@ function MatchRow({
                       ) : (
                         <span className="text-sm text-muted-foreground truncate" title={t('tracking.notLinked')}>{p.player_name}</span>
                       )}
-                      {!team.result && p.result && <ResultTag result={p.result} />}
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {!team.result && p.result && <ResultTag result={p.result} />}
+                        {canEdit && !isEditing && (
+                          <button
+                            type="button"
+                            onClick={() => startEdit(p)}
+                            disabled={busy}
+                            title={t('tracking.editResult')}
+                            aria-label={t('tracking.editResult')}
+                            className="p-0.5 text-muted-foreground hover:text-accent transition-colors inline-flex items-center gap-1 font-mono-label text-[10px]"
+                          >
+                            <Pencil size={11} />
+                            {!p.result && !line && <span>{t('tracking.editResult')}</span>}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {p.pick && (
                       <p className="font-mono text-[11px] flex min-w-0">
                         <PickName game={game} pick={p.pick} info={p.pick_info} />
                       </p>
                     )}
-                    {line && <p className="font-mono text-[11px] text-muted-foreground break-words">{line}</p>}
+                    {line && !isEditing && <p className="font-mono text-[11px] text-muted-foreground break-words">{line}</p>}
+                    {isEditing && p.user_id !== null && (
+                      <form onSubmit={(e) => submitEdit(e, p.user_id!)} className="mt-2 p-2.5 border border-border bg-background/70 space-y-2.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(['win', 'loss', 'draw'] as const).map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => setEditResult((prev) => (prev === r ? null : r))}
+                              className={`px-2.5 py-1 border font-mono-label text-[10px] transition-colors ${
+                                editResult === r
+                                  ? 'border-accent bg-accent/15 text-accent'
+                                  : 'border-border text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              {t(`tracking.result.${r}`)}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {game.stats.map((s) => {
+                            const inputId = `track-stat-${match.id}-${p.user_id}-${s.key}`
+                            return (
+                              <label key={s.key} htmlFor={inputId} className="block">
+                                <span className="font-mono-label text-[9px] text-muted-foreground block mb-1">
+                                  {text.label(s.key)}
+                                </span>
+                                <input
+                                  id={inputId}
+                                  type="number"
+                                  min={0}
+                                  step={s.kind === 'float' ? '0.1' : '1'}
+                                  value={editStats[s.key] ?? ''}
+                                  onChange={(e) => setEditStats((prev) => ({ ...prev, [s.key]: e.target.value }))}
+                                  className="w-full h-8 px-2 bg-input border border-border text-xs text-foreground focus:border-accent outline-none tabular-nums"
+                                />
+                              </label>
+                            )
+                          })}
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingUid(null)}
+                            className="px-2.5 py-1 font-mono-label text-[10px] text-muted-foreground hover:text-foreground"
+                          >
+                            {t('common.cancel')}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="px-3 py-1 border border-accent bg-accent text-accent-foreground font-mono-label text-[10px] hover:opacity-90 disabled:opacity-50"
+                          >
+                            {t('tracking.saveResult')}
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </li>
                 )
               })}

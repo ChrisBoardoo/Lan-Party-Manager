@@ -55,12 +55,12 @@ describe('isNavActive', () => {
 })
 
 describe('desktopPrimaryTabs', () => {
-  it('keeps the 5 named essentials when Craving Chat is on', () => {
-    expect(desktopPrimaryTabs(ALL_FLAGS).map((t) => t.id)).toEqual(['hub', 'chat', 'events', 'arena', 'media'])
+  it('keeps the 6 named essentials when Craving Chat and Games are on', () => {
+    expect(desktopPrimaryTabs(ALL_FLAGS).map((t) => t.id)).toEqual(['hub', 'chat', 'events', 'arena', 'games', 'media'])
   })
 
-  it('omits Chat when disabled', () => {
-    expect(desktopPrimaryTabs({ ...ALL_FLAGS, cravingChatEnabled: false }).map((t) => t.id)).toEqual([
+  it('omits Chat and Games when disabled', () => {
+    expect(desktopPrimaryTabs({ ...BASE_FLAGS, cravingChatEnabled: false }).map((t) => t.id)).toEqual([
       'hub', 'events', 'arena', 'media',
     ])
   })
@@ -109,13 +109,14 @@ describe('isDesktopMenuActive', () => {
     expect(isDesktopMenuActive('/craving-chat', ALL_FLAGS, true)).toBe(false)
     expect(isDesktopMenuActive('/events/12', ALL_FLAGS, true)).toBe(false)
     expect(isDesktopMenuActive('/tournaments/4/bracket', ALL_FLAGS, true)).toBe(false)
+    expect(isDesktopMenuActive('/games', ALL_FLAGS, true)).toBe(false)
+    expect(isDesktopMenuActive('/games-finder', ALL_FLAGS, true)).toBe(false)
     expect(isDesktopMenuActive('/media', ALL_FLAGS, true)).toBe(false)
     expect(isDesktopMenuActive('/profile', ALL_FLAGS, true)).toBe(false)
     expect(isDesktopMenuActive('/settings', ALL_FLAGS, true)).toBe(false)
 
     expect(isDesktopMenuActive('/planning', ALL_FLAGS, true)).toBe(true)
     expect(isDesktopMenuActive('/finances', ALL_FLAGS, true)).toBe(true)
-    expect(isDesktopMenuActive('/games-finder', ALL_FLAGS, true)).toBe(true)
     expect(isDesktopMenuActive('/collection', ALL_FLAGS, true)).toBe(true)
     expect(isDesktopMenuActive('/duels/9', ALL_FLAGS, true)).toBe(true)
     expect(isDesktopMenuActive('/audit', ALL_FLAGS, true)).toBe(true)

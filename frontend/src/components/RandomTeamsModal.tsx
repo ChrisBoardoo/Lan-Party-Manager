@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { eventsApi, tournamentsApi } from '../lib/api'
 import { DRAW_COLORS, Draw, drawTeams, maxTeams } from '../lib/randomTeams'
+import { BRACKET_TYPE_CHOICES } from './TournamentFormatFields'
 import { formatSettings } from '../lib/matchSeries'
 import { apiErrorMessage } from '../lib/apiError'
 import { Tournament, User } from '../types'
@@ -156,9 +157,9 @@ export default function RandomTeamsModal({
           <div>
             <label className="font-mono-label text-muted-foreground block mb-1.5">{t('tournaments.modal.bracketTypeLabel')}</label>
             <select className={selectCls} value={format} onChange={(e) => setFormat(e.target.value)} disabled={busy}>
-              <option value="single_elimination">{t('tournaments.modal.bracketSingleElim')}</option>
-              <option value="round_robin">{t('tournaments.modal.bracketRoundRobin')}</option>
-              <option value="groups_then_knockout">{t('tournaments.modal.bracketGroupsKnockout')}</option>
+              {BRACKET_TYPE_CHOICES.map((opt) => (
+                <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+              ))}
             </select>
           </div>
 

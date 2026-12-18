@@ -85,7 +85,7 @@ def test_format_and_team_size_change_until_the_brackets_are_generated(client):
     assert resp.status_code == 200
     assert (resp.json()["bracket_type"], resp.json()["max_team_size"]) == ("round_robin", 5)
 
-    assert client.put(f"/api/tournaments/{tid}", json={"bracket_type": "swiss"}, headers=h).status_code == 422
+    assert client.put(f"/api/tournaments/{tid}", json={"bracket_type": "unknown_format"}, headers=h).status_code == 422
     assert client.put(f"/api/tournaments/{tid}", json={"max_team_size": 11}, headers=h).status_code == 422
 
     client.put(

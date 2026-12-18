@@ -24,7 +24,7 @@ HANDED_OUT = {"card_boosters", "cards", "card_listings", "souvenir_withdrawal_re
 PAID = {"transfers", "settlement_payments"}
 REFUSED = HANDED_OUT | PAID
 # Kept with event_id set to NULL: the players' history outlives the event.
-DETACHED = {"expenses", "media_items", "tournaments", "lol_matches", "game_sessions", "captured_matches"}
+DETACHED = {"expenses", "media_items", "tournaments", "lol_matches", "game_sessions", "captured_matches", "warmup_sessions"}
 
 _MODELS = {m.class_.__tablename__: m.class_ for m in models.Base.registry.mappers}
 

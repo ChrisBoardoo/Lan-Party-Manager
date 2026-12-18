@@ -32,6 +32,8 @@ import asyncio
 import logging
 import re
 import time
+
+import achievements
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 from typing import Optional
@@ -58,8 +60,9 @@ from database import SessionLocal, get_db
 from limiter import account_key, limiter
 from models import (
     AppSetting, ChatMessage, ChatMessageMention, ChatMessageReaction, ChatPollOption, ChatPollVote, ChatRead,
-    LanEvent, User,
+    LanEvent, User, WarmUpRSVP, WarmUpSession,
 )
+from router_warmups import serialize_warmup
 from schemas import (
     ChatLinkPreviewOut, ChatMentionOut, ChatMessageCreate, ChatMessageOut, ChatMessageReplyPreview,
     ChatMessageUpdate, ChatNotifyIn, ChatPollOptionOut, ChatPollOut, ChatReactionIn, ChatReactionOut, ChatReadIn,
@@ -108,6 +111,8 @@ _MESSAGE_LOAD_OPTIONS = (
     selectinload(ChatMessage.mentions).selectinload(ChatMessageMention.user),
     selectinload(ChatMessage.poll_options),
     selectinload(ChatMessage.poll_votes).selectinload(ChatPollVote.user),
+    selectinload(ChatMessage.warmup).selectinload(WarmUpSession.creator),
+    selectinload(ChatMessage.warmup).selectinload(WarmUpSession.rsvps).selectinload(WarmUpRSVP.user),
 )
 
 
@@ -314,6 +319,7 @@ def _serialize(msg: ChatMessage, viewer_id: int) -> ChatMessageOut:
         mentions=[ChatMentionOut(user_id=m.user_id, username=m.user.username) for m in msg.mentions],
         image_url=msg.image_url,
         poll=_poll_out(msg, viewer_id),
+        warmup=serialize_warmup(msg.warmup, viewer_id) if msg.warmup is not None else None,
     )
 
 
@@ -539,6 +545,10 @@ def _after_post(db: Session, msg: ChatMessage, user: User, background_tasks: Bac
     # The author has read their own message.
     row = _read_row(db, user.id)
     row.last_read_message_id = max(row.last_read_message_id or 0, msg.id)
+    achievements.check_clock_message_unlocks(db, user, is_chat_message=True)
+    achievements.sync_user_achievements(db, user, notify=True)
+    for member in mentioned:
+        achievements.sync_user_achievements(db, member, notify=True)
     db.commit()
 
     url = link_preview.first_url(content)
@@ -627,6 +637,12 @@ def react_to_message(
     # Not a content edit (edited_at stays), but updated_at must move: it's the
     # only sign the WebSocket poll has that this row changed.
     msg.updated_at = datetime.utcnow()
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
+    if msg.user_id and msg.user_id != user.id:
+        author = db.query(User).filter(User.id == msg.user_id).first()
+        if author:
+            achievements.sync_user_achievements(db, author, notify=True)
     db.commit()
     return _serialize(_message_or_404(db, message_id), user.id)
 
@@ -660,6 +676,8 @@ def vote(
         db.add(ChatPollVote(message_id=msg.id, option_id=data.option_id, user_id=user.id))
     msg.updated_at = datetime.utcnow()
     try:
+        db.flush()
+        achievements.sync_user_achievements(db, user, notify=True)
         db.commit()
     except IntegrityError:
         # Two clicks at once: the other one just recorded this member's vote
@@ -699,6 +717,9 @@ def delete_message(
     )
     db.query(LanEvent).filter(LanEvent.pinned_message_id == msg.id).update(
         {LanEvent.pinned_message_id: None}, synchronize_session=False
+    )
+    db.query(WarmUpSession).filter(WarmUpSession.chat_message_id == msg.id).update(
+        {WarmUpSession.chat_message_id: None}, synchronize_session=False
     )
     if _pin_id(db) == msg.id:
         _set_pin(db, None)

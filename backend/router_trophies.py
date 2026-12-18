@@ -28,6 +28,8 @@ Why this isn't badges.py: badges are facts derivable from other data, so they
 are recomputed on read. A vote isn't derivable from anything, so it's stored.
 """
 from collections import Counter
+
+import achievements
 from datetime import datetime
 from typing import Iterable, Optional
 
@@ -526,6 +528,10 @@ def reveal(
             "trophy_edition", e.id,
         )
     add_audit(db, admin.id, "trophy_revealed", clip(f"{_audit_label(e)}: {_winner_names(e)}"))
+    db.flush()
+    for w in winners:
+        if w.user:
+            achievements.sync_user_achievements(db, w.user, notify=True)
     db.commit()
 
     if data.post_to_discord:

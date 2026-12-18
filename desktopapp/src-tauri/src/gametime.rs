@@ -268,7 +268,7 @@ fn steam_root() -> Option<PathBuf> {
 
 /// The `"key"  "value"` pairs of a Valve KeyValues text file (.vdf/.acf),
 /// flattened — enough for `path`, `appid`, `name` and `installdir`.
-fn vdf_pairs(text: &str) -> Vec<(String, String)> {
+pub(crate) fn vdf_pairs(text: &str) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     for line in text.lines() {
         let parts: Vec<&str> = line.split('"').collect();
@@ -280,7 +280,7 @@ fn vdf_pairs(text: &str) -> Vec<(String, String)> {
     pairs
 }
 
-fn steam_games(ignore: &HashSet<u64>) -> Vec<(String, Game)> {
+pub(crate) fn steam_libraries() -> Vec<PathBuf> {
     let Some(root) = steam_root() else {
         return Vec::new();
     };
@@ -294,6 +294,14 @@ fn steam_games(ignore: &HashSet<u64>) -> Vec<(String, Game)> {
                 }
             }
         }
+    }
+    libraries
+}
+
+fn steam_games(ignore: &HashSet<u64>) -> Vec<(String, Game)> {
+    let libraries = steam_libraries();
+    if libraries.is_empty() {
+        return Vec::new();
     }
     let mut games = Vec::new();
     for library in libraries {

@@ -70,8 +70,11 @@ def test_full_chain_to_0063_head_and_back(monkeypatch):
         cols_down = {c["name"] for c in inspect(eng).get_columns("users")}
         assert "is_architect" not in cols_down
         command.upgrade(cfg, "head")
-        head = ScriptDirectory.from_config(cfg).get_current_head()
-        assert head == "0063_user_architect"
+        script = ScriptDirectory.from_config(cfg)
+        head = script.get_current_head()
+        revisions = {rev.revision for rev in script.walk_revisions()}
+        assert "0063_user_architect" in revisions
+        assert head is not None
         with eng.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).all() == [(head,)]
     finally:

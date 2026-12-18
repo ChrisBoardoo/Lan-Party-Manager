@@ -13,6 +13,7 @@ off; admins always pass so they can configure it first), mirroring Planning.
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, selectinload
 
+import achievements
 from database import get_db
 from models import GearItem, LanEvent, User
 from schemas import (
@@ -156,6 +157,7 @@ def pledge_item(
     db.commit()
     db.refresh(item)
     add_activity(db, user.id, "gear_pledged", f"Bringing {item.name}", "gear_item", item.id)
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     return _serialize(item)
 
@@ -221,8 +223,9 @@ def carryover(
         existing.add(entry.name.strip().lower())
         added += 1
     if added:
-        db.commit()
+        db.flush()
         add_activity(db, user.id, "gear_carryover", f"Brought {added} usual item(s)", "lan_event", event_id)
+        achievements.sync_user_achievements(db, user, notify=True)
         db.commit()
     return _event_payload(db, event_id)
 
@@ -245,6 +248,7 @@ def claim_item(
     db.commit()
     db.refresh(item)
     add_activity(db, user.id, "gear_claimed", f"Claimed {item.name}", "gear_item", item.id)
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     return _serialize(item)
 

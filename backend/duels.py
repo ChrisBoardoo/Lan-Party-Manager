@@ -316,6 +316,12 @@ def _finish(db: Session, duel: Duel, result: str, reason: str, by_user_id: Optio
                 db, recipient_user_id=player_id, actor_id=actor.id, action="duel_finished",
                 description=description, entity_type="duel", entity_id=duel.id,
             )
+    import achievements
+
+    db.flush()
+    for p in (duel.white, duel.black):
+        if p is not None and not getattr(p, "deleted_at", None):
+            achievements.sync_user_achievements(db, p, notify=True)
 
 
 def _stale(db: Session, now: datetime):

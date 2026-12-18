@@ -28,6 +28,8 @@ it's off; admins always pass so they can configure it first).
 """
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+
+import achievements
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -488,6 +490,8 @@ def set_response(
             # vote on that very hour becomes the answer.
             row.available = data.available
             row.hour_vote = False
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     return _block_out(db, block, _Viewer(user=user, pro=not can_propose and not can_vote))
 

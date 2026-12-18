@@ -12,9 +12,11 @@ import Button from './ui/Button'
 
 /** The name of a match's round: "Semi-Final", or "Round 2" in a round-robin. */
 export function roundName(match: Pick<Match, 'round' | 'round_number'>, t: (k: string, o?: Record<string, unknown>) => string): string {
-  return match.round.startsWith('round_')
-    ? t('tournaments.result.roundN', { n: match.round_number })
-    : t(`roundLabels.${match.round}`, { defaultValue: match.round.replace(/_/g, ' ') })
+  if (match.round.startsWith('round_')) return t('tournaments.result.roundN', { n: match.round_number })
+  if (match.round.startsWith('wb_round_')) return t('roundLabels.wbRoundN', { n: match.round.slice(9) })
+  if (match.round.startsWith('lb_round_')) return t('roundLabels.lbRoundN', { n: match.round.slice(9) })
+  if (match.round.startsWith('swiss_')) return t('roundLabels.swissRoundN', { n: match.round.slice(6) })
+  return t(`roundLabels.${match.round}`, { defaultValue: match.round.replace(/_/g, ' ') })
 }
 
 /**

@@ -144,6 +144,13 @@ export interface Recap {
     top_dish_title: string | null
     top_dish_photo_url: string | null
   } | null
+  bingo?: {
+    grid_size: number
+    validated_count: number
+    total_cells: number
+    lines_completed: number
+    top_claimer: { user_id: number; username: string; avatar_url: string | null; count: number } | null
+  } | null
   generated_at: string
   shared: boolean
 }
@@ -268,7 +275,7 @@ export interface RecycleStatus {
 }
 
 /** Avatar frames (backend cosmetics.py): the Souvenir foils. */
-export type FrameKey = 'holo' | 'gold' | 'rainbow'
+export type FrameKey = 'holo' | 'gold' | 'rainbow' | 'damascus' | 'chroma_tron'
 /** A name colour, unlocked by owning a frame (cosmetics.NAME_COLORS, lib/nameColors.ts). */
 export type NameColorKey = 'gold' | 'coral' | 'rose' | 'lilac' | 'sky' | 'cyan' | 'mint' | 'lime'
 

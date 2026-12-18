@@ -1,5 +1,7 @@
 import type { MediaItem, MediaReactionCount } from './social'
 
+export type UserLiveStatus = 'gaming' | 'available' | 'eating' | 'napping'
+
 export interface User {
   id: number
   username: string
@@ -21,6 +23,63 @@ export interface User {
   has_password?: boolean  // false for Discord-only accounts; gates the unlink action
   last_seen?: string | null  // last presence heartbeat (server UTC)
   is_online?: boolean  // computed server-side: heartbeat within the online window
+  login_streak?: number
+  best_login_streak?: number
+  live_status?: UserLiveStatus | null
+  live_status_note?: string | null
+  live_status_until?: string | null
+  last_nudge_email_at?: string | null
+  weekly_digest_opt_in?: boolean
+}
+
+export interface NudgePreview {
+  user_id: number
+  username: string
+  email: string
+  days_inactive: number
+  last_nudge_email_at: string | null
+  cooldown_active: boolean
+  smtp_configured: boolean
+  subject: string
+  plain_body: string
+  html_body: string
+  highlights: string[]
+}
+
+export interface UpdateCheckResult {
+  current_version: string
+  latest_version: string | null
+  update_available: boolean
+  release_url: string
+  status: 'ok' | 'offline'
+}
+
+export interface AchievementItem {
+  code: string
+  category: 'onboarding' | 'social' | 'lan' | 'gaming' | 'cards' | 'night' | string
+  xp: number
+  repeatable: boolean
+  max_tier: number
+  secret: boolean
+  requires_feature: string | null
+  unlocked: boolean
+  tier: number
+  times_earned: number
+  xp_awarded: number
+  progress: number
+  target: number
+  unlocked_at: string | null
+  last_unlocked_at: string | null
+}
+
+export interface AchievementSummary {
+  user_id: number
+  username: string
+  unlocked_count: number
+  total_count: number
+  login_streak: number
+  best_login_streak: number
+  items: AchievementItem[]
 }
 
 // One row of the admin-only deleted-accounts history (Settings). Not a User —
@@ -43,6 +102,12 @@ export interface ActivityLogEntry {
   /** Hydrated only when entity_type is "media" — lets the Hub feed show a
    *  thumbnail and open it in the same Lightbox as the gallery. */
   media: MediaItem | null
+  achievement?: {
+    code: string
+    times_earned: number
+    tier: number
+    xp_delta: number
+  } | null
   reactions: MediaReactionCount[]
   reaction_total: number
 }

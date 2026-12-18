@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, useFieldArray, UseFormRegister } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
-import { useAppConfig } from '../contexts/AppConfigContext'
 import { tournamentsApi, usersApi, eventsApi } from '../lib/api'
 import { useLoad } from '../hooks/useLoad'
 import LoadError from '../components/ui/LoadError'
@@ -24,11 +23,11 @@ import { formatSummary } from '../components/TournamentFormatFields'
 import { canRedraw } from '../lib/matchSeries'
 import { chainErrorMessage, redrawTournament } from '../lib/quickTournament'
 import SponsorStrip from '../components/SponsorStrip'
-import MiniGames from '../components/MiniGames'
 import GameStatsTab from '../components/GameStatsTab'
+import NemesisBanner from '../components/rivalries/NemesisBanner'
 import {
-  Plus, Trophy, Users, User as UserIcon, ChevronRight, X,
-  Zap, Trash2, RefreshCw, Table2, Check, Pencil, ExternalLink, Gamepad2, BarChart3, Dices,
+  Plus, Trophy, Users, User as UserIcon, ChevronRight, ChevronDown, ChevronUp, X,
+  Zap, Trash2, RefreshCw, Table2, Check, Pencil, ExternalLink, BarChart3, Dices, Swords,
 } from 'lucide-react'
 
 // ── Add Team Modal ────────────────────────────────────────────────────────────
@@ -309,7 +308,7 @@ function AddTeamModal({
 
 // ── Round-Robin Standings Table ───────────────────────────────────────────────
 
-function StandingsTable({ standings }: { standings: RoundRobinStanding[] }) {
+function StandingsTable({ standings, isSwiss = false }: { standings: RoundRobinStanding[]; isSwiss?: boolean }) {
   const { t } = useTranslation()
   if (standings.length === 0) return (
     <p className="text-center font-mono-label text-muted-foreground py-6">{t('tournaments.standingsTable.noMatchesYet')}</p>
@@ -336,6 +335,9 @@ function StandingsTable({ standings }: { standings: RoundRobinStanding[] }) {
             {withGames && (
               <th className={`${th} text-center`} title={t('tournaments.standingsTable.gamesTitle')}>{t('tournaments.standingsTable.games')}</th>
             )}
+            {isSwiss && (
+              <th className={`${th} text-center`} title={t('tournaments.standingsTable.buchholzTitle')}>{t('tournaments.standingsTable.buchholz')}</th>
+            )}
             <th className={`${th} text-center`}>{t('tournaments.standingsTable.pts')}</th>
           </tr>
         </thead>
@@ -358,6 +360,9 @@ function StandingsTable({ standings }: { standings: RoundRobinStanding[] }) {
               <td className={`${td} text-muted-foreground`}>{row.losses}</td>
               {withGames && (
                 <td className={`${td} text-muted-foreground whitespace-nowrap`}>{row.games_won}–{row.games_lost}</td>
+              )}
+              {isSwiss && (
+                <td className={`${td} text-muted-foreground`}>{row.buchholz ?? 0}</td>
               )}
               <td className={`${td} font-black text-accent`}>{row.points}</td>
             </tr>
@@ -392,8 +397,8 @@ export default function Tournaments() {
   const bracketRef = useRef<HTMLDivElement>(null)
   const [searchParams] = useSearchParams()
 
-  const { minigamesEnabled } = useAppConfig()
-  const [tab, setTab] = useState<'tournaments' | 'stats' | 'minigames'>('tournaments')
+  const [tab, setTab] = useState<'tournaments' | 'stats'>('tournaments')
+  const [completedOpen, setCompletedOpen] = useState(false)
 
   const canCreateTournament = user?.is_tournament_organizer || user?.role === 'admin' || user?.role === 'treasurer'
   const isOrganizer = selected ? selected.organizer_id === user?.id || user?.role === 'admin' : false
@@ -415,14 +420,14 @@ export default function Tournaments() {
     const fresh = await tournamentsApi.get(selected.id)
     setSelected(fresh)
     setTournaments((prev) => prev.map((t) => (t.id === fresh.id ? fresh : t)))
-    if (fresh.bracket_type === 'round_robin' && fresh.matches.length > 0) {
+    if ((fresh.bracket_type === 'round_robin' || fresh.bracket_type === 'swiss') && fresh.matches.length > 0) {
       const s = await tournamentsApi.getStandings(fresh.id)
       setStandings(s)
     }
   }
 
   const loadStandings = async (t: Tournament) => {
-    if (t.bracket_type === 'round_robin' && t.matches.length > 0) {
+    if ((t.bracket_type === 'round_robin' || t.bracket_type === 'swiss') && t.matches.length > 0) {
       const s = await tournamentsApi.getStandings(t.id)
       setStandings(s)
     } else {
@@ -526,7 +531,48 @@ export default function Tournaments() {
     return 'accent'
   }
 
+  const activeTournaments = useMemo(
+    () => tournaments.filter((tr) => tr.status !== 'completed'),
+    [tournaments],
+  )
+  const completedTournaments = useMemo(
+    () => tournaments.filter((tr) => tr.status === 'completed'),
+    [tournaments],
+  )
+  const liveCount = useMemo(
+    () => tournaments.filter((tr) => tr.status === 'in_progress').length,
+    [tournaments],
+  )
+  const openCount = useMemo(
+    () => tournaments.filter((tr) => tr.status === 'pending').length,
+    [tournaments],
+  )
+
+  // Highlight the logged-in member's next ready match in an active tournament.
+  const myNextMatch = useMemo(() => {
+    if (!user) return null
+    for (const tr of activeTournaments) {
+      if (tr.status !== 'in_progress') continue
+      const myTeam = tr.teams.find((tm) => tm.members.some((m) => m.user_id === user.id))
+      if (!myTeam) continue
+      const next = tr.matches.find(
+        (m) => m.status !== 'completed' && m.team_a_id != null && m.team_b_id != null && (m.team_a_id === myTeam.id || m.team_b_id === myTeam.id),
+      )
+      if (!next) continue
+      const oppId = next.team_a_id === myTeam.id ? next.team_b_id : next.team_a_id
+      const oppName = tr.teams.find((tm) => tm.id === oppId)?.team_name ?? 'TBD'
+      return { tournament: tr, opponent: oppName, round: next.round }
+    }
+    return null
+  }, [activeTournaments, user])
+
   const isRoundRobin = selected?.bracket_type === 'round_robin'
+  const showStandingsPanel =
+    (selected?.bracket_type === 'round_robin' || selected?.bracket_type === 'swiss') &&
+    (selected?.matches.length ?? 0) > 0
+  const showBracketPanel =
+    (selected?.matches.length ?? 0) > 0 ||
+    (selected?.bracket_type === 'ffa_points' && selected?.status !== 'pending')
 
   return (
     <main className="max-w-6xl 2xl:max-w-[1440px] 3xl:max-w-[1600px] 4xl:max-w-[2240px] 5xl:max-w-[2880px] mx-auto px-6 py-12">
@@ -553,19 +599,17 @@ export default function Tournaments() {
         )}
       </div>
 
-      {/* Stats and mini-games ride as tabs here rather than as navbar items: Arena is
-          already where competition lives, and the navbar has no room left above its
-          3xl label breakpoint (see CLAUDE.md). Further games become further tabs. */}
+      {/* Arena stays 100% focused on structured competition: Tournaments & Hall of Fame.
+          Mini-games live on their dedicated /minigames route (no duplicate tab). */}
       <div className="flex gap-px border-b border-border mb-8 overflow-x-auto">
         {([
           ['tournaments', t('tournaments.tabTournaments'), Trophy],
           ['stats', t('tournaments.tabStats'), BarChart3],
-          ...(minigamesEnabled ? [['minigames', t('tournaments.tabMiniGames'), Gamepad2] as const] : []),
         ] as const).map(([key, label, Icon]) => (
           <button
             key={key}
             onClick={() => setTab(key)}
-            className={`flex items-center gap-2 px-4 py-3 font-mono-label border-b-2 -mb-px transition-colors duration-150 ${
+            className={`flex items-center gap-2 px-4 py-3 font-mono-label border-b-2 -mb-px transition-colors duration-150 whitespace-nowrap ${
               tab === key
                 ? 'border-accent text-accent'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -577,55 +621,150 @@ export default function Tournaments() {
         ))}
       </div>
 
-      {/* Asymmetric on purpose: the tournaments grid is merely hidden, so switching
-          tabs doesn't lose the selected tournament — while MiniGames is unmounted, so
-          leaving the tab actually stops the game. `display:none` does not pause
-          requestAnimationFrame, so keeping it mounted would run the game invisibly and
-          let the player die off-screen. */}
-      {tab === 'minigames' && <MiniGames />}
-      {tab === 'stats' && <GameStatsTab />}
+      {tab === 'stats' && (
+        <>
+          <NemesisBanner />
+          <GameStatsTab />
+        </>
+      )}
+
+      {/* Arena command strip: quick status counters + next ready match shortcut */}
+      {tab === 'tournaments' && !loading && tournaments.length > 0 && (
+        <div className="mb-6 space-y-3">
+          <div className="grid grid-cols-3 gap-px bg-border border border-border">
+            <div className="bg-card px-4 py-3">
+              <p className="font-mono-label text-[10px] text-muted-foreground flex items-center gap-1.5">
+                {liveCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />}
+                {t('tournaments.kpiLive')}
+              </p>
+              <p className={`text-xl font-black tracking-tight tabular-nums mt-0.5 ${liveCount > 0 ? 'text-accent' : 'text-foreground'}`}>
+                {liveCount}
+              </p>
+            </div>
+            <div className="bg-card px-4 py-3">
+              <p className="font-mono-label text-[10px] text-muted-foreground">{t('tournaments.kpiOpen')}</p>
+              <p className="text-xl font-black tracking-tight text-foreground tabular-nums mt-0.5">{openCount}</p>
+            </div>
+            <div className="bg-card px-4 py-3">
+              <p className="font-mono-label text-[10px] text-muted-foreground">{t('tournaments.kpiCompleted')}</p>
+              <p className="text-xl font-black tracking-tight text-foreground tabular-nums mt-0.5">{completedTournaments.length}</p>
+            </div>
+          </div>
+
+          {myNextMatch && (
+            <div className="border border-accent/60 bg-accent/[0.06] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Swords size={16} strokeWidth={1.75} className="text-accent flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-mono-label text-[10px] text-accent">{t('tournaments.nextMatchBadge')}</p>
+                  <p className="text-sm font-bold text-foreground truncate">
+                    {myNextMatch.tournament.game_name} · <span className="text-muted-foreground font-normal">vs</span> {myNextMatch.opponent}
+                  </p>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setSelected(myNextMatch.tournament)
+                  setScrollToDetail(true)
+                }}
+              >
+                {t('tournaments.nextMatchOpen')}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* List + detail: 1/3 + 2/3, then 1/4 + 3/4 from 4xl so the bracket gets
           the room; from 5xl the detail itself splits (teams | bracket). */}
       <div className={`grid grid-cols-1 lg:grid-cols-3 4xl:grid-cols-4 gap-8 ${tab === 'tournaments' ? '' : 'hidden'}`}>
         {/* Tournament list */}
-        <div className="space-y-px">
-          <p className="font-mono-label text-muted-foreground mb-3">
-            {t('tournaments.tournamentCount', { count: tournaments.length })}
-          </p>
+        <div className="space-y-4">
           {loading ? (
-            Array.from({ length: 3 }).map((_, i) => <div key={i} className="h-20 bg-muted animate-pulse" />)
+            <div className="space-y-px">
+              {Array.from({ length: 3 }).map((_, i) => <div key={i} className="h-20 bg-muted animate-pulse" />)}
+            </div>
           ) : tournaments.length === 0 ? (
             <div className="border border-border p-8 text-center">
               <Trophy size={24} strokeWidth={1} className="text-muted-foreground mx-auto mb-3" />
               <p className="font-mono-label text-muted-foreground">{t('tournaments.noTournamentsYet')}</p>
             </div>
           ) : (
-            tournaments.map((tr) => (
-              <button
-                key={tr.id}
-                onClick={() => setSelected(tr)}
-                className={`w-full text-left p-4 border flex items-center justify-between transition-all duration-150 ${
-                  selected?.id === tr.id
-                    ? 'border-accent bg-accent/5'
-                    : 'border-border hover:border-border-hover hover:bg-muted/30'
-                }`}
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="font-bold text-sm text-foreground truncate">{tr.game_name}</p>
-                  <div className="flex items-center gap-2 mt-1">
-                    <Badge variant={statusVariant(tr.status) as any}>{tr.status.toUpperCase()}</Badge>
-                    <span className="font-mono-label text-muted-foreground text-[10px]">
-                      {t(tr.event_type === 'individual' ? 'tournaments.playersCount' : 'tournaments.teamsCount', { count: tr.teams.length })}
-                    </span>
-                    {tr.bracket_type === 'round_robin' && (
-                      <span className="font-mono-label text-muted-foreground text-[10px]">{t('tournaments.rrBadge')}</span>
-                    )}
-                  </div>
+            <>
+              {activeTournaments.length > 0 && (
+                <div className="space-y-px">
+                  <p className="font-mono-label text-muted-foreground mb-2">
+                    {t('tournaments.activeSection', { count: activeTournaments.length })}
+                  </p>
+                  {activeTournaments.map((tr) => (
+                    <button
+                      key={tr.id}
+                      onClick={() => setSelected(tr)}
+                      className={`w-full text-left p-4 border flex items-center justify-between transition-all duration-150 ${
+                        selected?.id === tr.id
+                          ? 'border-accent bg-accent/10 shadow-[0_0_16px_rgba(255,61,0,0.14)]'
+                          : tr.status === 'in_progress'
+                            ? 'border-accent/40 bg-card hover:border-accent hover:bg-muted/30'
+                            : 'border-border hover:border-border-hover hover:bg-muted/30'
+                      }`}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <p className="font-bold text-sm text-foreground truncate">{tr.game_name}</p>
+                        <div className="flex items-center gap-2 mt-1 flex-wrap">
+                          <Badge variant={statusVariant(tr.status) as any}>{tr.status.toUpperCase()}</Badge>
+                          <span className="font-mono-label text-muted-foreground text-[10px]">
+                            {t(tr.event_type === 'individual' ? 'tournaments.playersCount' : 'tournaments.teamsCount', { count: tr.teams.length })}
+                          </span>
+                          {tr.bracket_type !== 'single_elimination' && (
+                            <span className="font-mono-label text-muted-foreground text-[10px]">
+                              {tr.bracket_type === 'round_robin' ? t('tournaments.rrBadge') : tr.bracket_type.replace(/_/g, ' ').toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <ChevronRight size={14} strokeWidth={1.5} className="text-muted-foreground flex-shrink-0" />
+                    </button>
+                  ))}
                 </div>
-                <ChevronRight size={14} strokeWidth={1.5} className="text-muted-foreground flex-shrink-0" />
-              </button>
-            ))
+              )}
+
+              {completedTournaments.length > 0 && (
+                <div className="space-y-px">
+                  <button
+                    type="button"
+                    onClick={() => setCompletedOpen((v) => !v)}
+                    className="w-full flex items-center justify-between py-1.5 font-mono-label text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <span>{t('tournaments.completedSection', { count: completedTournaments.length })}</span>
+                    {activeTournaments.length === 0 || completedOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  </button>
+                  {(activeTournaments.length === 0 || completedOpen) &&
+                    completedTournaments.map((tr) => (
+                      <button
+                        key={tr.id}
+                        onClick={() => setSelected(tr)}
+                        className={`w-full text-left p-4 border flex items-center justify-between transition-all duration-150 ${
+                          selected?.id === tr.id
+                            ? 'border-accent bg-accent/5'
+                            : 'border-border/80 hover:border-border-hover hover:bg-muted/30'
+                        }`}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <p className="font-bold text-sm text-foreground truncate">{tr.game_name}</p>
+                          <div className="flex items-center gap-2 mt-1 flex-wrap">
+                            <Badge variant={statusVariant(tr.status) as any}>{tr.status.toUpperCase()}</Badge>
+                            <span className="font-mono-label text-muted-foreground text-[10px]">
+                              {t(tr.event_type === 'individual' ? 'tournaments.playersCount' : 'tournaments.teamsCount', { count: tr.teams.length })}
+                            </span>
+                          </div>
+                        </div>
+                        <ChevronRight size={14} strokeWidth={1.5} className="text-muted-foreground flex-shrink-0" />
+                      </button>
+                    ))}
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -657,6 +796,9 @@ export default function Tournaments() {
                           single_elimination: t('tournaments.modal.bracketSingleElim'),
                           round_robin: t('tournaments.modal.bracketRoundRobin'),
                           groups_then_knockout: t('tournaments.modal.bracketGroupsKnockout'),
+                          double_elimination: t('tournaments.modal.bracketDoubleElim'),
+                          swiss: t('tournaments.modal.bracketSwiss'),
+                          ffa_points: t('tournaments.modal.bracketFfaPoints'),
                         }[selected.bracket_type] ?? selected.bracket_type.replace(/_/g, ' ')}
                       </span>
                       {selected.event_type === 'individual' ? (
@@ -809,8 +951,8 @@ export default function Tournaments() {
                 </div>
               )}
 
-              {/* Round-robin standings */}
-              {isRoundRobin && selected.matches.length > 0 && (
+              {/* Round-robin / Swiss standings */}
+              {showStandingsPanel && (
                 <div className="border border-border bg-card">
                   <div className="flex items-center justify-between p-4 border-b border-border">
                     <div className="flex items-center gap-2">
@@ -824,18 +966,22 @@ export default function Tournaments() {
                       <RefreshCw size={10} /> {t('tournaments.refresh')}
                     </button>
                   </div>
-                  <StandingsTable standings={standings} />
+                  <StandingsTable standings={standings} isSwiss={selected?.bracket_type === 'swiss'} />
                 </div>
               )}
 
               </div>
 
-              {/* Match list / Bracket */}
-              {selected.matches.length > 0 && (
+              {/* Match list / Bracket / Grand Prix */}
+              {showBracketPanel && selected && (
                 <div ref={bracketRef} className="border border-border bg-card p-6 5xl:col-span-2 scroll-mt-4">
                   <div className="flex items-center justify-between mb-4">
                     <p className="font-mono-label text-accent">
-                      {isRoundRobin ? t('tournaments.matchList') : t('tournaments.bracket')}
+                      {selected.bracket_type === 'ffa_points'
+                        ? t('tournaments.ffa.standingsTitle')
+                        : isRoundRobin
+                          ? t('tournaments.matchList')
+                          : t('tournaments.bracket')}
                     </p>
                     <div className="flex items-center gap-3">
                       {isEmbeddedInDesktop() ? (

@@ -103,6 +103,21 @@ def cards_since(db: Session) -> date:
 
 # ── Editions & pools ──────────────────────────────────────────────────────────
 
+def active_members(db: Session) -> List[User]:
+    """Every active non-deleted crew member — the pool for Players boosters
+    (1.9.0-rc3: having an active account is enough to be collectable, no LAN
+    RSVP required; deactivating an account removes it from decks and draws)."""
+    return (
+        db.query(User)
+        .filter(
+            User.is_active == True,  # noqa: E712
+            User.deleted_at.is_(None),
+        )
+        .order_by(User.id)
+        .all()
+    )
+
+
 def attendees(db: Session, event_id: int) -> List[User]:
     """Who can be drawn in a booster of this LAN: its active "in" attendees."""
     return (
@@ -186,7 +201,7 @@ def _draw_members(
     md/2.features/cards/cards_souvenirs.md §6.7): it's drawn last, among the
     attendees not drawn yet plus the owner — if the owner was at that LAN. A
     common of oneself never comes out: the signature card is that."""
-    everyone = attendees(db, event.id)
+    everyone = active_members(db)
     pool = [u for u in everyone if u.id != owner.id]
     size = booster_size(len(pool)) if size is None else min(size, booster_size(len(pool)))
     if size == 0:
@@ -402,7 +417,7 @@ class _DailyPool:
 
     def _edition(self, edition: LanEvent) -> Tuple[List[int], bool]:
         if edition.id not in self._players:
-            ids = [u.id for u in attendees(self.db, edition.id)]
+            ids = [u.id for u in active_members(self.db)]
             self._players[edition.id] = ([i for i in ids if i != self.owner.id], self.owner.id in ids)
             self.players_held[edition.id] = set(
                 self.db.query(CardFace.user_id, Card.rarity)
@@ -932,13 +947,7 @@ class CardView:
 
     def _edition_ids(self, event_id: int) -> List[int]:
         if event_id not in self._numbers:
-            rows = (
-                self.db.query(EventRSVP.user_id)
-                .filter(EventRSVP.event_id == event_id, EventRSVP.status == "in")
-                .order_by(EventRSVP.user_id)
-                .all()
-            )
-            self._numbers[event_id] = [r[0] for r in rows]
+            self._numbers[event_id] = [u.id for u in active_members(self.db)]
         return self._numbers[event_id]
 
     def _edition_trophies(self, event_id: int) -> Dict[int, List[str]]:
@@ -1080,12 +1089,23 @@ def booster_out(booster: CardBooster) -> dict:
 def owned_cards(db: Session, owner_id: int, *, exclude_booster: Optional[int] = None) -> List[Card]:
     """A member's cards that have been seen: the signature card and every card
     of an opened booster. Cards of an unopened booster don't exist yet, as far
-    as anyone can tell; a recycled one is gone."""
+    as anyone can tell; a recycled one is gone. Member cards of a deactivated
+    account (is_active=False, not deleted) are hidden from decks until
+    reactivated."""
     q = (
         db.query(Card)
+        .join(CardFace, CardFace.id == Card.face_id)
+        .outerjoin(User, User.id == CardFace.user_id)
         .outerjoin(CardBooster, CardBooster.id == Card.booster_id)
         .filter(Card.owner_id == owner_id, Card.recycled_at.is_(None))
         .filter((Card.booster_id.is_(None)) | (CardBooster.opened_at.isnot(None)))
+        .filter(
+            (CardFace.kind == "souvenir")
+            | (CardFace.user_id.is_(None))
+            | (User.id.is_(None))
+            | (User.deleted_at.isnot(None))
+            | (User.is_active == True)  # noqa: E712
+        )
     )
     if exclude_booster is not None:
         q = q.filter((Card.booster_id.is_(None)) | (Card.booster_id != exclude_booster))

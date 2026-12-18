@@ -68,6 +68,7 @@ class ChatMessage(Base):
         "ChatPollOption", order_by="ChatPollOption.position", cascade="all, delete-orphan", passive_deletes=False
     )
     poll_votes = relationship("ChatPollVote", cascade="all, delete-orphan", passive_deletes=False)
+    warmup = relationship("WarmUpSession", foreign_keys="WarmUpSession.chat_message_id", uselist=False)
 
 
 class ChatMessageReaction(Base):
@@ -182,6 +183,8 @@ class MediaItem(Base):
     caption = Column(String, nullable=True)
     event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=True)
     uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # "gallery" (default) | "bingo" (isolated to Bingo LAN & Wrapped) | "bingo_shared" (opt-in to gallery)
+    source = Column(String(24), nullable=False, default="gallery", server_default="gallery")
     created_at = Column(DateTime, server_default=func.now())
 
     uploader = relationship("User", foreign_keys=[uploaded_by])
@@ -315,3 +318,66 @@ class SetupReaction(Base):
     user = relationship("User")
 
     __table_args__ = (UniqueConstraint("setup_id", "user_id", "emoji"),)
+
+
+class WarmUpSession(Base):
+    """An express online gaming session ("WAN Warmup") organized between LANs.
+
+    Auto-links to the upcoming LAN for pre-LAN warm-up counters and optionally
+    posts an interactive card in Craving Chat via `chat_message_id`.
+    """
+
+    __tablename__ = "warmup_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    event_id = Column(Integer, ForeignKey("lan_events.id"), nullable=True, index=True)
+    chat_message_id = Column(Integer, ForeignKey("chat_messages.id"), nullable=True, index=True)
+    game_name = Column(String(60), nullable=False)
+    note = Column(String(140), nullable=True)
+    starts_at = Column(DateTime, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    max_players = Column(Integer, nullable=True)
+    status = Column(String(16), nullable=False, server_default="open")
+    reminded_at = Column(DateTime, nullable=True)
+    recap_posted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+
+    creator = relationship("User", foreign_keys=[created_by])
+    rsvps = relationship("WarmUpRSVP", cascade="all, delete-orphan", passive_deletes=False)
+
+
+class WarmUpRSVP(Base):
+    """One member's 1-tap RSVP status ('in' | 'late' | 'out') for a WAN Warmup."""
+
+    __tablename__ = "warmup_rsvps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("warmup_sessions.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    status = Column(String(12), nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, server_default=func.now())
+
+    user = relationship("User")
+
+    __table_args__ = (UniqueConstraint("session_id", "user_id", name="uq_warmup_rsvp_session_user"),)
+
+
+class UserAchievement(Base):
+    """Persisted Steam/GitHub-style achievements unlocked by a user (1.8.0 Jalon 5)."""
+
+    __tablename__ = "user_achievements"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    code = Column(String(40), nullable=False)
+    tier = Column(Integer, nullable=False, default=1, server_default="1")
+    times_earned = Column(Integer, nullable=False, default=1, server_default="1")
+    xp_awarded = Column(Integer, nullable=False, default=0, server_default="0")
+    meta_json = Column(Text, nullable=True)
+    unlocked_at = Column(DateTime, default=datetime.utcnow, server_default=func.now(), nullable=False)
+    last_unlocked_at = Column(DateTime, default=datetime.utcnow, server_default=func.now(), nullable=False)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+    __table_args__ = (UniqueConstraint("user_id", "code", name="uq_user_achievement"),)

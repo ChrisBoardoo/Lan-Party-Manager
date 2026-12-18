@@ -76,7 +76,7 @@ export default function AboutModal({ onClose, onWhatsNew }: { onClose: () => voi
           </div>
 
           <div className="pt-2 border-t border-border">
-            <p className="font-mono-label text-muted-foreground text-[10px]">1.7.0</p>
+            <p className="font-mono-label text-muted-foreground text-[10px]">1.9.0</p>
             {title && <p className="font-mono-label text-accent text-[11px] mt-1">{title}</p>}
             {onWhatsNew && hasWhatsNew() && (
               <button

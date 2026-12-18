@@ -80,13 +80,13 @@ def test_buying_a_frame_spends_xp_wears_it_and_never_moves_the_level(client):
     shop = client.get("/api/cosmetics/me", headers=_h(tok, "alice")).json()
     assert shop["balance"] == 300
     assert [(f["key"], f["price"], f["owned"]) for f in shop["frames"]] == [
-        ("holo", 200, False), ("gold", 250, False), ("rainbow", 300, False),
+        ("holo", 200, False), ("gold", 250, False), ("rainbow", 300, False), ("damascus", 400, False), ("chroma_tron", 500, False),
     ]
     resp = _buy(client, tok, "alice", "holo")
     assert resp.status_code == 200, resp.text
     shop = resp.json()
     assert (shop["balance"], shop["frame"], shop["name_color"]) == (100, "holo", None)
-    assert [f["owned"] for f in shop["frames"]] == [True, False, False]
+    assert [f["owned"] for f in shop["frames"]] == [True, False, False, False, False]
     s = database.SessionLocal()
     try:
         assert xp.user_xp(s, ids["alice"]).total == 300  # the level follows XP earned

@@ -47,24 +47,32 @@ export interface MenuSection {
   items: NavEntry[]
 }
 
+export function hasGamesNav(flags: NavFlags): boolean {
+  return flags.gamesEnabled || flags.lolStatsEnabled || flags.gametimeEnabled || flags.trackingEnabled
+}
+
 /** True when `pathname` belongs to the destination `to` (handles nested routes
  *  like /events/42, /tournaments/7/bracket, /collection/3 and /duels/5). */
 export function isNavActive(pathname: string, to: string): boolean {
   if (to === '/') return pathname === '/'
+  if (to === '/games') {
+    return pathname === '/games' || pathname.startsWith('/games/') || pathname === '/games-finder'
+  }
   if (to === '/minigames') {
     return pathname === '/minigames' || pathname === '/duels' || pathname.startsWith('/duels/')
   }
   return pathname === to || pathname.startsWith(`${to}/`)
 }
 
-/** Primary direct shortcuts in the desktop/web top bar (5 items max so every
- *  label stays readable from lg / 1024px up, including the 1456px desktop app). */
+/** Primary direct shortcuts in the desktop/web top bar (up to 6 crisp items so
+ *  every label stays readable from lg / 1024px up, including the 1456px desktop app). */
 export function desktopPrimaryTabs(flags: NavFlags): NavEntry[] {
   return [
     { id: 'hub', to: '/', labelKey: 'nav.hub' },
     ...(flags.cravingChatEnabled ? [{ id: 'chat' as const, to: '/craving-chat', labelKey: 'nav.cravingChat' }] : []),
     { id: 'events', to: '/events', labelKey: 'nav.lanParty', shortLabelKey: 'nav.lanShort' },
     { id: 'arena', to: '/tournaments', labelKey: 'nav.arena' },
+    ...(hasGamesNav(flags) ? [{ id: 'games' as const, to: '/games', labelKey: 'nav.games' }] : []),
     { id: 'media', to: '/media', labelKey: 'nav.media' },
   ]
 }
@@ -86,7 +94,7 @@ export function mobileBottomTabs(flags: NavFlags): NavEntry[] {
 /** Categorized complete feature map shared by the desktop "Menu" panel and the
  *  mobile "More" sheet. Only non-empty sections and enabled features appear. */
 export function menuSections(flags: NavFlags, isAdmin: boolean): MenuSection[] {
-  const hasGames = flags.gamesEnabled || flags.lolStatsEnabled || flags.gametimeEnabled || flags.trackingEnabled
+  const hasGames = hasGamesNav(flags)
 
   const lan: NavEntry[] = [
     { id: 'events', to: '/events', labelKey: 'nav.lanParty' },
@@ -97,7 +105,7 @@ export function menuSections(flags: NavFlags, isAdmin: boolean): MenuSection[] {
 
   const games: NavEntry[] = [
     { id: 'arena', to: '/tournaments', labelKey: 'nav.arena' },
-    ...(hasGames ? [{ id: 'games' as const, to: '/games-finder', labelKey: 'nav.games' }] : []),
+    ...(hasGames ? [{ id: 'games' as const, to: '/games', labelKey: 'nav.games' }] : []),
     ...(flags.minigamesEnabled ? [{ id: 'minigames' as const, to: '/minigames', labelKey: 'nav.minigames' }] : []),
     ...(flags.streamsEnabled ? [{ id: 'streams' as const, to: '/streams', labelKey: 'nav.live' }] : []),
   ]

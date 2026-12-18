@@ -40,7 +40,7 @@ from cards_rules import (
     LISTINGS_OPEN_MAX, TRADE_EXPIRY_DAYS, TRADE_MAX_CARDS_PER_SIDE, TRADE_PENDING_MAX,
 )
 from event_utils import _instance_tz
-from models import Card, CardBooster, CardListing, CardTrade, CardTradeItem, User
+from models import Card, CardBooster, CardFace, CardListing, CardTrade, CardTradeItem, User
 
 CardType = Tuple[int, str]  # (face_id, rarity)
 Holding = Dict[CardType, List[Card]]
@@ -91,9 +91,18 @@ class Holdings:
         rows = (
             self.db.query(Card)
             .options(joinedload(Card.face))
+            .join(CardFace, CardFace.id == Card.face_id)
+            .outerjoin(User, User.id == CardFace.user_id)
             .outerjoin(CardBooster, CardBooster.id == Card.booster_id)
             .filter(Card.owner_id.in_(missing), Card.recycled_at.is_(None))
             .filter((Card.booster_id.is_(None)) | (CardBooster.opened_at.isnot(None)))
+            .filter(
+                (CardFace.kind == "souvenir")
+                | (CardFace.user_id.is_(None))
+                | (User.id.is_(None))
+                | (User.deleted_at.isnot(None))
+                | (User.is_active == True)  # noqa: E712
+            )
             .order_by(Card.id)
             .all()
         )

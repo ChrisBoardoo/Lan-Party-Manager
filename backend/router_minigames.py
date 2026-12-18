@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+import achievements
 from activity import add_activity, add_audit, clip
 from auth import require_admin
 from database import get_db
@@ -209,6 +210,8 @@ def submit_run(
     )
     db.add(score)
     run.submitted_at = datetime.utcnow()
+    db.flush()
+    achievements.sync_user_achievements(db, current_user, notify=True)
     db.commit()
     db.refresh(score)
 

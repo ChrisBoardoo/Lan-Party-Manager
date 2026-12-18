@@ -70,6 +70,44 @@ class QuestContractOut(BaseModel):
     objectives: list[QuestObjectiveOut]
 
 
+class WeeklyChallengeOut(BaseModel):
+    week_key: str
+    challenge_key: str
+    current: int
+    target: int
+    completed: bool
+    completed_at: Optional[datetime] = None
+    days_remaining: int
+
+
+class RivalrySourceLine(BaseModel):
+    source: str  # "tournaments" | "duels" | "tracked"
+    wins: int = 0
+    losses: int = 0
+    draws: int = 0
+    played: int = 0
+
+
+class RivalrySummaryOut(BaseModel):
+    viewer_id: int
+    opponent_id: int
+    opponent_username: str
+    opponent_avatar_url: Optional[str] = None
+    wins: int = 0
+    losses: int = 0
+    draws: int = 0
+    played: int = 0
+    win_rate: Optional[float] = None
+    label: Optional[str] = None  # "nemesis" | "punching_bag" | "even" | None
+    by_source: list[RivalrySourceLine] = []
+
+
+class MyRivalriesOut(BaseModel):
+    nemesis: Optional[RivalrySummaryOut] = None
+    punching_bag: Optional[RivalrySummaryOut] = None
+    opponents: list[RivalrySummaryOut] = []
+
+
 class RecapEvent(BaseModel):
     id: int
     title: str
@@ -148,6 +186,14 @@ class RecapCulinary(BaseModel):
     top_dish_photo_url: Optional[str] = None
 
 
+class RecapBingo(BaseModel):
+    grid_size: int
+    validated_count: int
+    total_cells: int
+    lines_completed: int
+    top_claimer: Optional[RecapHighlightPerson] = None
+
+
 class RecapOut(BaseModel):
     event: RecapEvent
     attendance: RecapAttendance
@@ -168,6 +214,7 @@ class RecapOut(BaseModel):
     # and Culinary memory / Top Chef (safe on both).
     chat_awards: Optional[RecapChatAwards] = None
     culinary: Optional[RecapCulinary] = None
+    bingo: Optional[RecapBingo] = None
     generated_at: datetime
     shared: bool = False
 

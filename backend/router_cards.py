@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from typing import List, Optional
 
+import achievements
 import card_trades
 import cards
 import souvenirs
@@ -113,6 +114,8 @@ def open_booster(booster_id: int, db: Session = Depends(get_db), user: User = De
     """Reveal a booster's cards, in slot order (an Epic is always last).
     Calling it again returns the same cards."""
     booster = cards.open_booster(db, user, booster_id)
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     view = cards.CardView(db)
     return BoosterOpenOut(
@@ -193,7 +196,11 @@ def accept_trade(trade_id: int, db: Session = Depends(get_db), user: User = Depe
     """The cards change hands, after every rule is checked again. 409 when the
     offer can't go through any more (it's then cancelled)."""
     card_trades.lock(db)
-    return _answer(db, card_trades.accept(db, trade_id, user))
+    trade = card_trades.accept(db, trade_id, user)
+    db.flush()
+    achievements.sync_user_achievements(db, trade.proposer, notify=True)
+    achievements.sync_user_achievements(db, trade.recipient, notify=True)
+    return _answer(db, trade)
 
 
 @router.post("/trades/{trade_id}/decline", response_model=TradeOut)

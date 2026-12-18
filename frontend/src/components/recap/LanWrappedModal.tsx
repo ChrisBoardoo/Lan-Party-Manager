@@ -14,12 +14,15 @@ import {
   MessageSquare,
   ChefHat,
   Heart,
+  Grid3x3,
 } from 'lucide-react'
 import type { Recap } from '../../types'
 import { formatDate } from '../../lib/formatDate'
 import { renderWrappedPoster, triggerBlobDownload } from '../../lib/wrappedCard'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
+import { useOptionalAppConfig } from '../../contexts/AppConfigContext'
 import { useToast } from '../../contexts/ToastContext'
+import { achievementsApi } from '../../lib/api'
 import TrophyIcon from '../trophies/TrophyIcon'
 import BadgeList from '../BadgeList'
 import Button from '../ui/Button'
@@ -29,12 +32,14 @@ interface Props {
   onClose: () => void
 }
 
-type SlideId = 'intro' | 'numbers' | 'mvp' | 'champions' | 'trophies' | 'badges' | 'chat' | 'culinary' | 'photo' | 'finale'
+type SlideId = 'intro' | 'numbers' | 'mvp' | 'champions' | 'trophies' | 'badges' | 'chat' | 'culinary' | 'bingo' | 'photo' | 'finale'
 
 const AUTOPLAY_MS = 6500
 
 export default function LanWrappedModal({ recap, onClose }: Props) {
   const { t } = useTranslation()
+  const config = useOptionalAppConfig()
+  const achievementsEnabled = !!config?.achievementsEnabled
   const toast = useToast()
   useBodyScrollLock(true)
 
@@ -46,6 +51,7 @@ export default function LanWrappedModal({ recap, onClose }: Props) {
     if (recap.badges.length > 0) list.push('badges')
     if (recap.chat_awards && recap.chat_awards.total_messages > 0) list.push('chat')
     if (recap.culinary && recap.culinary.meals_count > 0) list.push('culinary')
+    if (recap.bingo && recap.bingo.total_cells > 0) list.push('bingo')
     if (recap.media.top.length > 0) list.push('photo')
     list.push('finale')
     return list
@@ -110,6 +116,9 @@ export default function LanWrappedModal({ recap, onClose }: Props) {
       triggerBlobDownload(blob, filename)
       setDownloadedFile(filename)
       toast.push(t('wrapped.savedToDownloads', { filename }), 'success')
+      if (achievementsEnabled) {
+        achievementsApi.recordClientEvent('lan_wrapped_poster').catch(() => {})
+      }
     } finally {
       setDownloading(false)
     }
@@ -428,6 +437,37 @@ export default function LanWrappedModal({ recap, onClose }: Props) {
                       <p className="font-mono-label text-[10px] text-accent mb-1">{t('wrapped.signatureDish')}</p>
                       <p className="font-black text-foreground">{recap.culinary.top_dish_title}</p>
                     </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {current === 'bingo' && recap.bingo && (
+            <div className="space-y-5">
+              <div>
+                <p className="font-mono-label text-accent mb-3 flex items-center gap-1.5">
+                  <Grid3x3 size={12} /> {t('wrapped.bingoKicker')}
+                </p>
+                <h2 className="text-3xl sm:text-5xl font-black tracking-tighter">
+                  {t('wrapped.bingoTitle', {
+                    validated: recap.bingo.validated_count,
+                    total: recap.bingo.total_cells,
+                  })}
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="border border-accent bg-accent/5 p-5">
+                  <p className="font-mono-label text-[10px] text-muted-foreground mb-1">{t('wrapped.bingoLines')}</p>
+                  <p className="text-4xl font-black tracking-tighter text-accent">{recap.bingo.lines_completed}</p>
+                </div>
+                {recap.bingo.top_claimer && (
+                  <div className="border border-border bg-card p-5 space-y-1">
+                    <p className="font-mono-label text-[10px] text-accent">{t('wrapped.bingoTopClaimer')}</p>
+                    <p className="text-2xl font-black text-foreground">{recap.bingo.top_claimer.username}</p>
+                    <p className="font-mono-label text-xs text-muted-foreground">
+                      {t('wrapped.bingoClaimCount', { count: recap.bingo.top_claimer.count })}
+                    </p>
                   </div>
                 )}
               </div>

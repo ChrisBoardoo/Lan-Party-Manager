@@ -22,7 +22,7 @@ export default function CravingChatPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { nextEvent } = useUpcomingEvent()
-  const { cravingChatEnabled, minigamesEnabled, duelsEnabled, serversEnabled } = useAppConfig()
+  const { cravingChatEnabled, minigamesEnabled, duelsEnabled, serversEnabled, warmupsEnabled } = useAppConfig()
   const isDesktop = useMediaQuery('(min-width: 640px)')
   const mobileFullScreen = !isDesktop && cravingChatEnabled
   const [viewportStyle, setViewportStyle] = useState<{ top: number; height: number } | null>(null)
@@ -101,6 +101,7 @@ export default function CravingChatPage() {
           activeEventId={nextEvent?.id ?? null}
           duelsEnabled={minigamesEnabled && duelsEnabled}
           serversEnabled={serversEnabled}
+          warmupsEnabled={warmupsEnabled}
         />
       </div>
     )
@@ -142,6 +143,7 @@ export default function CravingChatPage() {
               activeEventId={nextEvent?.id ?? null}
               duelsEnabled={minigamesEnabled && duelsEnabled}
               serversEnabled={serversEnabled}
+              warmupsEnabled={warmupsEnabled}
             />
           </>
         ) : (

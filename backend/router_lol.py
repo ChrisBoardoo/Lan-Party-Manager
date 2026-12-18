@@ -156,6 +156,11 @@ def submit_match(
     try:
         db.flush()
         db.add(LolMatchSubmitter(match_id=match.id, user_id=user.id))
+        import achievements
+
+        linked_uids = {p.user_id for p in match.players if p.user_id is not None} | {user.id}
+        for u in db.query(User).filter(User.id.in_(linked_uids)).all():
+            achievements.sync_user_achievements(db, u, notify=True)
         db.commit()
     except IntegrityError:
         # Every player's app sends the game at the same moment — another one

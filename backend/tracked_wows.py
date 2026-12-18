@@ -59,7 +59,7 @@ from typing import Any, Optional
 
 import tracked_games
 import wargaming
-from tracked_games import CaptureError, ParsedMatch, ParsedPlayer, TrackedGame
+from tracked_games import CaptureError, ParsedMatch, ParsedPlayer, StatField, TrackedGame
 
 KEY = "wows"
 # Spelled as the game time catalog spells it (gametime_catalog.json), which is
@@ -215,12 +215,17 @@ def parse(data: Any) -> ParsedMatch:
     )
 
 
+STATS = (
+    StatField("damage", max=1_000_000, kind="int", total=True, record=True),
+    StatField("kills", max=20, kind="int", total=True, record=True),
+)
+
 WOWS = TrackedGame(
     key=KEY,
     name=NAME,
     identity="account",
     parse=parse,
-    stats=(),
+    stats=STATS,
     categories=CATEGORIES,
     regions=(),
     account_pattern=ACCOUNT_PATTERN,

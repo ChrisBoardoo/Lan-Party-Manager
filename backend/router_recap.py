@@ -25,10 +25,12 @@ from sqlalchemy.orm import Session, selectinload
 import badges as badges_mod
 from auth import require_admin
 from database import get_db
+from bingo_utils import completed_line_indices
 from event_utils import event_prorata_inputs
 from models import (
     ChatMessage,
     ChatMessageReaction,
+    EventBingoCell,
     EventMeal,
     EventRSVP,
     LanEvent,
@@ -49,6 +51,7 @@ from schemas import (
     BadgeOut,
     MediaItemOut,
     RecapAttendance,
+    RecapBingo,
     RecapChampion,
     RecapChatAwards,
     RecapCulinary,
@@ -355,6 +358,34 @@ def _culinary(db: Session, event_id: int) -> Optional[RecapCulinary]:
     )
 
 
+def _bingo(db: Session, event_id: int) -> Optional[RecapBingo]:
+    if not is_feature_enabled(db, "bingo"):
+        return None
+    cells = db.query(EventBingoCell).filter(EventBingoCell.event_id == event_id).all()
+    if not cells:
+        return None
+    validated = [c for c in cells if c.status == "validated"]
+    claims: dict[int, int] = {}
+    for c in validated:
+        if c.claimed_by is not None:
+            claims[c.claimed_by] = claims.get(c.claimed_by, 0) + 1
+    top_claimer = None
+    if claims:
+        best_uid = max(claims, key=lambda uid: claims[uid])
+        u = db.query(User).filter(User.id == best_uid).first()
+        if u:
+            top_claimer = RecapHighlightPerson(
+                user_id=u.id, username=u.username, avatar_url=u.avatar_url, count=claims[best_uid]
+            )
+    return RecapBingo(
+        grid_size=cells[0].grid_size or 4,
+        validated_count=len(validated),
+        total_cells=len(cells),
+        lines_completed=len(completed_line_indices(cells)),
+        top_claimer=top_claimer,
+    )
+
+
 def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shared: bool) -> RecapOut:
     include_financial = not shared
     return RecapOut(
@@ -385,6 +416,7 @@ def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shar
         merch_owners=_merch_owners(db, event),
         chat_awards=None if shared else _chat_awards(db, event.id),
         culinary=_culinary(db, event.id),
+        bingo=_bingo(db, event.id),
         generated_at=datetime.utcnow(),
         shared=shared,
     )

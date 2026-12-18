@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { useParams, useNavigate, Navigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { Award, BarChart3, Cpu, Shield, CalendarDays, ArrowLeft, KeyRound, Pencil, Check, X, Trash2, Mail } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { useToast } from '../contexts/ToastContext'
@@ -11,6 +12,7 @@ import { formatDate } from '../lib/formatDate'
 import { User, LanEvent, BadgeAward, Setup, UserGameStatsLine } from '../types'
 import Badge from '../components/ui/Badge'
 import BadgeList from '../components/BadgeList'
+import CollapsibleCard from '../components/ui/CollapsibleCard'
 import XpCard from '../components/xp/XpCard'
 import { CollectionLink } from '../components/cards/CardsEntry'
 import SetupView from '../components/SetupView'
@@ -20,11 +22,15 @@ import Input from '../components/ui/Input'
 import SponsorStrip from '../components/SponsorStrip'
 import { formatWinRate } from '../components/GameStatsTab'
 import TrophyCase, { TrophyCountLine } from '../components/trophies/TrophyCase'
+import AchievementsShowcase from '../components/achievements/AchievementsShowcase'
 import LoadError from '../components/ui/LoadError'
 import { FramedAvatar, StyledName } from '../components/ui/Framed'
 import DuelRecordCard from '../components/duels/DuelRecordCard'
+import H2HRivalryCard from '../components/rivalries/H2HRivalryCard'
+import NudgeModal from '../components/admin/NudgeModal'
 import { useUserTrophies } from '../hooks/useUserTrophies'
-import { Shield, CalendarDays, ArrowLeft, KeyRound, Pencil, Check, X, Trash2 } from 'lucide-react'
+
+type PlayerTab = 'showcase' | 'stats' | 'setup' | 'admin'
 
 function isUpcoming(end: string) {
   return new Date(end) >= new Date(new Date().toDateString())
@@ -34,11 +40,10 @@ export default function PlayerProfile() {
   const { userId } = useParams<{ userId: string }>()
   const navigate = useNavigate()
   const { user: currentUser, isAdmin } = useAuth()
-  const { recapEnabled, setupEnabled, duelsEnabled } = useAppConfig()
+  const { recapEnabled, setupEnabled, duelsEnabled, achievementsEnabled } = useAppConfig()
   const { t } = useTranslation()
   const { push } = useToast()
   const { confirm, showSecret } = useConfirm()
-  // The admin actions below: a refusal or a lost connection gets said.
   const fail = (e: unknown) => push(apiErrorMessage(e, t), 'error')
   const [player, setPlayer] = useState<User | null>(null)
   const [badges, setBadges] = useState<BadgeAward[]>([])
@@ -49,15 +54,15 @@ export default function PlayerProfile() {
   const [upcomingEvents, setUpcomingEvents] = useState<LanEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [updating, setUpdating] = useState(false)
+  const [nudgeOpen, setNudgeOpen] = useState(false)
   const [editingUsername, setEditingUsername] = useState(false)
   const [usernameDraft, setUsernameDraft] = useState('')
   const [usernameError, setUsernameError] = useState('')
+  const [activeTab, setActiveTab] = useState<PlayerTab>('showcase')
 
   const id = Number(userId)
   const isSelf = currentUser?.id === id
-  // The showcase and the trophy line under the name: no request while
-  // trophies are off, an error shown (with a retry) rather than an empty case.
-  const trophyLoad = useUserTrophies(isSelf ? undefined : id)  // one's own page redirects to /profile
+  const trophyLoad = useUserTrophies(isSelf ? undefined : id)
   const trophies = trophyLoad.data ?? []
 
   const load = async () => {
@@ -74,13 +79,8 @@ export default function PlayerProfile() {
     }
   }
 
-  useEffect(() => { load() }, [id])
+  useEffect(() => { setActiveTab('showcase'); load() }, [id])
 
-  // Badges load in their OWN effect with their own catch, and never inside the
-  // Promise.all above. The endpoint is recap-gated, and require_feature answering
-  // 404 to a non-admin is a normal response — folding it into the page's critical
-  // path would blank this page for members only, and never for admins (who bypass
-  // the gate), making it invisible from an admin account.
   useEffect(() => {
     if (!recapEnabled) {
       setBadges([])
@@ -89,13 +89,10 @@ export default function PlayerProfile() {
     usersApi.badges(id).then(setBadges).catch(() => setBadges([]))
   }, [id, recapEnabled])
 
-  // Per-game tournament record — its own effect so a failure never blanks the page.
   useEffect(() => {
     usersApi.gameStats(id).then(setGameStats).catch(() => setGameStats([]))
   }, [id])
 
-  // Same shape, same reason: setup is feature-gated, so its 404 is a normal
-  // response and must not reach the page's critical path.
   useEffect(() => {
     if (!setupEnabled) {
       setSetup(null)
@@ -244,6 +241,31 @@ export default function PlayerProfile() {
     )
   }
 
+  const tabs: { id: PlayerTab; label: string; icon: JSX.Element; badge?: string }[] = [
+    {
+      id: 'showcase',
+      label: t('players.tabs.showcase'),
+      icon: <Award size={14} strokeWidth={1.75} />,
+      badge: trophies.length + badges.length > 0 ? String(trophies.length + badges.length) : undefined,
+    },
+    ...(duelsEnabled || gameStats.length > 0 || !isSelf ? [{
+      id: 'stats' as PlayerTab,
+      label: t('players.tabs.stats'),
+      icon: <BarChart3 size={14} strokeWidth={1.75} />,
+      badge: gameStats.length > 0 ? String(gameStats.length) : undefined,
+    }] : []),
+    ...(setup?.has_content ? [{
+      id: 'setup' as PlayerTab,
+      label: t('players.tabs.setup'),
+      icon: <Cpu size={14} strokeWidth={1.75} />,
+    }] : []),
+    ...(isAdmin ? [{
+      id: 'admin' as PlayerTab,
+      label: t('players.tabs.admin'),
+      icon: <Shield size={14} strokeWidth={1.75} />,
+    }] : []),
+  ]
+
   return (
     <main className="max-w-3xl mx-auto px-6 py-12">
       <button
@@ -255,25 +277,25 @@ export default function PlayerProfile() {
 
       <div className="flex items-center gap-6 mb-8">
         <FramedAvatar userId={player.id} large>
-        <div className="w-20 h-20 bg-muted border border-border overflow-hidden flex-shrink-0">
-          {player.avatar_url ? (
-            <button
-              type="button"
-              title={t('profile.viewAvatar')}
-              aria-label={t('profile.viewAvatar')}
-              onClick={() => setShowAvatar(true)}
-              className="w-full h-full cursor-zoom-in"
-            >
-              <img src={player.avatar_url} alt={player.username} className="w-full h-full object-cover" />
-            </button>
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <span className="text-3xl font-black text-muted-foreground">
-                {player.username[0].toUpperCase()}
-              </span>
-            </div>
-          )}
-        </div>
+          <div className="w-20 h-20 bg-muted border border-border overflow-hidden flex-shrink-0">
+            {player.avatar_url ? (
+              <button
+                type="button"
+                title={t('profile.viewAvatar')}
+                aria-label={t('profile.viewAvatar')}
+                onClick={() => setShowAvatar(true)}
+                className="w-full h-full cursor-zoom-in"
+              >
+                <img src={player.avatar_url} alt={player.username} className="w-full h-full object-cover" />
+              </button>
+            ) : (
+              <div className="w-full h-full flex items-center justify-center">
+                <span className="text-3xl font-black text-muted-foreground">
+                  {player.username[0].toUpperCase()}
+                </span>
+              </div>
+            )}
+          </div>
         </FramedAvatar>
         <div>
           {editingUsername ? (
@@ -336,6 +358,9 @@ export default function PlayerProfile() {
             {player.is_tournament_organizer && <Badge variant="muted">🏆 {t('dashboard.organizer')}</Badge>}
             {player.is_architect && <Badge variant="muted">📐 {t('dashboard.architect')}</Badge>}
             {player.clothing_size && <Badge variant="muted">{player.clothing_size}</Badge>}
+            {achievementsEnabled && (player.login_streak ?? 0) >= 2 && (
+              <Badge variant="accent">🔥 {player.login_streak}{t('achievements.daysLetter')}</Badge>
+            )}
             {!player.is_active && <Badge variant="danger">{t('dashboard.inactiveBadge')}</Badge>}
           </div>
           {trophies.length > 0 && (
@@ -346,56 +371,148 @@ export default function PlayerProfile() {
         </div>
       </div>
 
-      <div className="mb-6 space-y-4 empty:hidden">
-        <XpCard userId={id} />
-        <CollectionLink userId={id} />
-      </div>
-
-      {/* After the XP: the XP moves every month, the trophies at each LAN. */}
-      {trophyLoad.error ? (
-        <div className="mb-6">
-          <LoadError message={trophyLoad.error} onRetry={trophyLoad.retry} />
-        </div>
-      ) : trophies.length > 0 && (
-        <div className="mb-6">
-          <TrophyCase trophies={trophies} />
-        </div>
-      )}
-
-      {duelsEnabled && (
-        <div className="mb-6 empty:hidden">
-          <DuelRecordCard userId={id} username={player.username} />
-        </div>
-      )}
-
-      {badges.length > 0 && (
-        <div className="mb-6">
-          <p className="font-mono-label text-accent mb-4">{t('recap.badgesTitle')}</p>
-          <BadgeList badges={badges} />
-        </div>
-      )}
-
-      {gameStats.length > 0 && (
-        <div className="mb-6">
-          <p className="font-mono-label text-accent mb-4">{t('players.gameStatsTitle')}</p>
-          <div className="border border-border bg-card">
-            {gameStats.map((g) => (
-              <div key={g.game_id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 border-b border-border last:border-0">
-                <span className="font-bold text-sm text-foreground">{g.name}</span>
-                <span className="font-mono-label text-muted-foreground text-xs tabular-nums">
-                  {t('players.gameStatsLine', { played: g.played, wins: g.wins, losses: g.losses })}
-                  {g.draws > 0 && ` ${t('players.gameStatsDraws', { draws: g.draws })}`}
-                  {g.win_rate != null && ` · ${formatWinRate(g.win_rate)}`}
-                  {g.titles > 0 && <span className="text-accent"> · 🏆×{g.titles}</span>}
+      {/* Sticky Sub-Menu Switcher */}
+      <nav
+        aria-label={player.username}
+        className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 -mx-6 px-6 py-2 mb-6 bg-background/95 backdrop-blur border-y border-border flex items-center gap-1.5 overflow-x-auto scrollbar-thin"
+      >
+        {tabs.map((tab) => {
+          const active = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`min-h-[38px] px-3.5 py-1.5 border font-mono-label text-[11px] inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                active
+                  ? 'border-accent bg-accent text-accent-foreground'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground hover:border-accent/60'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  className={`px-1.5 py-0.5 text-[9px] font-mono ${
+                    active ? 'bg-background/25 text-accent-foreground' : 'bg-muted text-foreground'
+                  }`}
+                >
+                  {tab.badge}
                 </span>
+              )}
+            </button>
+          )
+        })}
+      </nav>
+
+      {activeTab === 'showcase' && (
+        <div className="space-y-6">
+          <div className="space-y-4 empty:hidden">
+            <XpCard userId={id} />
+            <CollectionLink userId={id} />
+          </div>
+
+          {achievementsEnabled && <AchievementsShowcase userId={id} />}
+
+          {trophyLoad.error ? (
+            <LoadError message={trophyLoad.error} onRetry={trophyLoad.retry} />
+          ) : trophies.length > 0 && (
+            <CollapsibleCard
+              storageKey={`player_${id}_trophies`}
+              title={t('profile.tabs.trophiesSection')}
+              summary={String(trophies.length)}
+              defaultOpen
+            >
+              <TrophyCase trophies={trophies} />
+            </CollapsibleCard>
+          )}
+
+          {badges.length > 0 && (
+            <div>
+              <p className="font-mono-label text-accent mb-4">{t('recap.badgesTitle')}</p>
+              <BadgeList badges={badges} />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="border border-border bg-card p-6 space-y-3">
+              <p className="font-mono-label text-muted-foreground">{t('profile.account')}</p>
+              {player.email && (
+                <div>
+                  <p className="font-mono-label text-muted-foreground text-[10px]">{t('profile.email')}</p>
+                  <p className="font-semibold text-foreground text-sm">{player.email}</p>
+                </div>
+              )}
+              <div>
+                <p className="font-mono-label text-muted-foreground text-[10px]">{t('profile.role')}</p>
+                <p className="font-semibold text-foreground text-sm">{t(`nav.role.${player.role}`)}</p>
               </div>
-            ))}
+            </div>
+
+            {upcomingEvents.length > 0 && (
+              <div className="border border-border bg-card p-6 space-y-3">
+                <p className="font-mono-label text-muted-foreground flex items-center gap-1.5">
+                  <CalendarDays size={12} strokeWidth={1.5} /> {t('profile.upcomingEvents')}
+                </p>
+                <div className="space-y-2">
+                  {upcomingEvents.map((e) => {
+                    const attendee = e.attendees.find((a) => a.user_id === id)
+                    return (
+                      <div key={e.id} className="border-t border-border pt-2 first:border-t-0 first:pt-0">
+                        <p className="text-sm font-semibold text-foreground truncate">{e.title}</p>
+                        {attendee?.arrival_date && attendee.departure_date && (
+                          <p className="font-mono-label text-accent text-[10px] mt-0.5">
+                            {formatDate(attendee.arrival_date)} → {formatDate(attendee.departure_date)}
+                          </p>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {setup?.has_content && (
-        <div className="mb-6">
+      {activeTab === 'stats' && (
+        <div className="space-y-6">
+          {!isSelf && (
+            <div className="empty:hidden">
+              <H2HRivalryCard opponentId={id} opponentUsername={player.username} />
+            </div>
+          )}
+
+          {duelsEnabled && (
+            <div className="empty:hidden">
+              <DuelRecordCard userId={id} username={player.username} />
+            </div>
+          )}
+
+          {gameStats.length > 0 && (
+            <div>
+              <p className="font-mono-label text-accent mb-4">{t('players.gameStatsTitle')}</p>
+              <div className="border border-border bg-card">
+                {gameStats.map((g) => (
+                  <div key={g.game_id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 border-b border-border last:border-0">
+                    <span className="font-bold text-sm text-foreground">{g.name}</span>
+                    <span className="font-mono-label text-muted-foreground text-xs tabular-nums">
+                      {t('players.gameStatsLine', { played: g.played, wins: g.wins, losses: g.losses })}
+                      {g.draws > 0 && ` ${t('players.gameStatsDraws', { draws: g.draws })}`}
+                      {g.win_rate != null && ` · ${formatWinRate(g.win_rate)}`}
+                      {g.titles > 0 && <span className="text-accent"> · 🏆×{g.titles}</span>}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'setup' && setup?.has_content && (
+        <div>
           <p className="font-mono-label text-accent mb-4">
             {t('setup.playerTitle', { username: player.username })}
           </p>
@@ -423,47 +540,8 @@ export default function PlayerProfile() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-        <div className="border border-border bg-card p-6 space-y-3">
-          <p className="font-mono-label text-muted-foreground">{t('profile.account')}</p>
-          {player.email && (
-            <div>
-              <p className="font-mono-label text-muted-foreground text-[10px]">{t('profile.email')}</p>
-              <p className="font-semibold text-foreground text-sm">{player.email}</p>
-            </div>
-          )}
-          <div>
-            <p className="font-mono-label text-muted-foreground text-[10px]">{t('profile.role')}</p>
-            <p className="font-semibold text-foreground text-sm">{t(`nav.role.${player.role}`)}</p>
-          </div>
-        </div>
-
-        {upcomingEvents.length > 0 && (
-          <div className="border border-border bg-card p-6 space-y-3">
-            <p className="font-mono-label text-muted-foreground flex items-center gap-1.5">
-              <CalendarDays size={12} strokeWidth={1.5} /> {t('profile.upcomingEvents')}
-            </p>
-            <div className="space-y-2">
-              {upcomingEvents.map((e) => {
-                const attendee = e.attendees.find((a) => a.user_id === id)
-                return (
-                  <div key={e.id} className="border-t border-border pt-2 first:border-t-0 first:pt-0">
-                    <p className="text-sm font-semibold text-foreground truncate">{e.title}</p>
-                    {attendee?.arrival_date && attendee.departure_date && (
-                      <p className="font-mono-label text-accent text-[10px] mt-0.5">
-                        {formatDate(attendee.arrival_date)} → {formatDate(attendee.departure_date)}
-                      </p>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {isAdmin && (
-        <div className="border border-border bg-card p-6 mt-6">
+      {activeTab === 'admin' && isAdmin && (
+        <div className="border border-border bg-card p-6">
           <p className="font-mono-label text-accent mb-4">{t('players.adminControls')}</p>
           <div className="flex flex-wrap items-center gap-6">
             <div>
@@ -537,6 +615,26 @@ export default function PlayerProfile() {
                 <KeyRound size={12} strokeWidth={1.5} /> {t('players.resetPassword')}
               </button>
             </div>
+            {player.is_active && !player.deleted_at && (
+              <div>
+                <label className="font-mono-label text-muted-foreground block mb-1.5">
+                  {t('nudge.actionLabel')}
+                  {player.last_nudge_email_at && (
+                    <span className="ml-1.5 text-[10px] text-accent">
+                      ({formatDate(player.last_nudge_email_at)})
+                    </span>
+                  )}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setNudgeOpen(true)}
+                  disabled={updating}
+                  className="h-10 px-4 font-mono-label text-xs border border-accent/60 bg-accent/10 text-accent hover:bg-accent hover:text-accent-foreground transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Mail size={12} strokeWidth={1.5} /> {t('nudge.openButton')}
+                </button>
+              </div>
+            )}
             {!player.deleted_at && (
               <div>
                 <label className="font-mono-label text-muted-foreground block mb-1.5">{t('players.deleteAccount')}</label>
@@ -562,6 +660,14 @@ export default function PlayerProfile() {
           photos={[{ id: player.id, url: player.avatar_url, caption: player.username }]}
           index={0}
           onClose={() => setShowAvatar(false)}
+        />
+      )}
+      {nudgeOpen && (
+        <NudgeModal
+          userId={player.id}
+          username={player.username}
+          onClose={() => setNudgeOpen(false)}
+          onSent={(sentAt) => setPlayer((prev) => (prev ? { ...prev, last_nudge_email_at: sentAt } : prev))}
         />
       )}
     </main>

@@ -66,7 +66,7 @@ export default function ServersCard({
   )
 }
 
-function ServerRow({ server }: { server: GameServer }) {
+export function ServerRow({ server }: { server: GameServer }) {
   const { t } = useTranslation()
   const [reveal, setReveal] = useState(false)
   const where = connectString(server)

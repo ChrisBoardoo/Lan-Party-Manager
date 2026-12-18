@@ -200,6 +200,24 @@ export function tableBounds(t: FloorplanTable): { minX: number; maxX: number; mi
   }
 }
 
+/** Real physical 16:9 width & height (meters) of a monitor from diagonal inches. */
+export function monitorDimsMeters(sizeIn: number, orientation: 'horizontal' | 'vertical' = 'horizontal'): { w: number; h: number } {
+  const clamped = Math.max(15, Math.min(65, sizeIn))
+  const diagM = clamped * 0.0254
+  const w16 = diagM * (16 / Math.sqrt(337))
+  const h9 = diagM * (9 / Math.sqrt(337))
+  return orientation === 'vertical' ? { w: h9, h: w16 } : { w: w16, h: h9 }
+}
+
+/** Total physical width (meters) of a seat's configured monitors (1–2 screens + 2.5 cm gap). */
+export function monitorSetupWidthM(
+  monitors?: { size_in: number; orientation: 'horizontal' | 'vertical' }[] | null,
+): number {
+  const list = monitors && monitors.length > 0 ? monitors.slice(0, 2) : [{ size_in: 27, orientation: 'horizontal' as const }]
+  const sum = list.reduce((acc, m) => acc + monitorDimsMeters(m.size_in, m.orientation).w, 0)
+  return sum + (list.length > 1 ? 0.025 : 0)
+}
+
 /** Deterministic seat coordinates & numbering matching backend router_floorplan.seat_catalog(). */
 export function computeSeats(tables: FloorplanTable[]): ComputedSeat[] {
   const out: ComputedSeat[] = []
@@ -215,11 +233,18 @@ export function computeSeats(tables: FloorplanTable[]): ComputedSeat[] {
     const seatsLeft = t.seats_left ?? 0
     const seatsRight = t.seats_right ?? 0
 
+    // Reserve 45 cm corner clearance when perpendicular end-cap seats exist so
+    // side monitors/PC towers never intersect end-cap setups at 90°.
+    const cornerPadLeft = seatsLeft > 0 ? Math.min(0.45, t.length_m * 0.22) : 0
+    const cornerPadRight = seatsRight > 0 ? Math.min(0.45, t.length_m * 0.22) : 0
+    const usableLen = Math.max(0.4, t.length_m - cornerPadLeft - cornerPadRight)
+    const startX = -hw + cornerPadLeft
+
     // Front side (+Z in local table space, player faces -Z)
     if (t.seats_front > 0) {
-      const step = t.length_m / t.seats_front
+      const step = usableLen / t.seats_front
       for (let i = 0; i < t.seats_front; i++) {
-        const lx = -hw + step * (i + 0.5)
+        const lx = startX + step * (i + 0.5)
         const chair = localToWorld(t.x, t.z, lx, hd + chairOffset, t.rotation_deg)
         const desk = localToWorld(t.x, t.z, lx, hd - deskInsetZ, t.rotation_deg)
         out.push({
@@ -240,9 +265,9 @@ export function computeSeats(tables: FloorplanTable[]): ComputedSeat[] {
 
     // Back side (-Z in local table space, player faces +Z)
     if (t.seats_back > 0) {
-      const step = t.length_m / t.seats_back
+      const step = usableLen / t.seats_back
       for (let i = 0; i < t.seats_back; i++) {
-        const lx = -hw + step * (i + 0.5)
+        const lx = startX + step * (i + 0.5)
         const chair = localToWorld(t.x, t.z, lx, -(hd + chairOffset), t.rotation_deg)
         const desk = localToWorld(t.x, t.z, lx, -(hd - deskInsetZ), t.rotation_deg)
         out.push({

@@ -132,15 +132,14 @@ def _hold_everything(lan, who, event_id, *, but_epic_of=None, rarities=BOTH, but
 
 
 def _hold_players(lan, who, *, rarities=BOTH, but=()):
-    """Give `who` the LAN's Players cards in `rarities`: the others' commons
-    (never one's own: that's the signature card) and every attendee's Epic,
-    their own included (they were there). `but`: names left out. nina wasn't
-    at the LAN."""
+    """Give `who` the Players cards of every active crew member in `rarities`:
+    the others' commons (never one's own: that's the signature card) and every
+    active member's Epic, their own included. `but`: names left out."""
     s = database.SessionLocal()
     try:
         owner = lan["ids"][who]
         for name, user_id in lan["ids"].items():
-            if name == "nina" or name in but:
+            if name in but:
                 continue
             face = s.query(models.CardFace).filter(
                 models.CardFace.event_id == lan["event_id"], models.CardFace.user_id == user_id,
@@ -371,10 +370,10 @@ def test_without_a_deck_the_daily_booster_is_players(client, lan):
 
 
 def test_nothing_to_draw_from_means_no_daily_booster(client, lan):
-    """No locked deck, and nobody else at the latest LAN: nothing to talk about."""
+    """No locked deck, and no other active member in the crew: nothing to talk about."""
     s = database.SessionLocal()
     try:
-        s.query(models.EventRSVP).filter(models.EventRSVP.user_id != lan["ids"]["alice"]).update({"status": "out"})
+        s.query(models.User).filter(models.User.id != lan["ids"]["alice"]).update({"is_active": False})
         s.commit()
     finally:
         s.close()

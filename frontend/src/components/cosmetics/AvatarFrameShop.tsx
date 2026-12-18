@@ -62,7 +62,7 @@ export default function AvatarFrameShop({ username, avatarUrl }: { username: str
         <p className="font-mono-label text-muted-foreground animate-pulse">{t('common.loading')}</p>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-px bg-border border border-border">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-px bg-border border border-border">
             {data.frames.map((f) => {
               const worn = data.frame === f.key
               const affordable = data.balance != null && data.balance >= f.price

@@ -239,9 +239,10 @@ def crew(client, admin):
 def test_wows_is_registered_off_with_no_region(client, admin):
     games = {g["key"]: g for g in client.get("/api/tracking/games", headers=admin).json()}
     wows = games["wows"]
-    assert (wows["name"], wows["enabled"], wows["identity"], wows["regions"], wows["stats"], wows["sort"]) == (
-        "World of Warships", False, "account", [], [], "games",
+    assert (wows["name"], wows["enabled"], wows["identity"], wows["regions"], wows["sort"]) == (
+        "World of Warships", False, "account", [], "games",
     )
+    assert [s["key"] for s in wows["stats"]] == ["damage", "kills"]
     assert wows["categories"] == list(tracked_wows.CATEGORIES)
     bob = _member(client, "bob")
     _nick(client, bob, BOB[1])
@@ -414,4 +415,130 @@ def test_p2_4_caps_private_unlinked_rows_skips_them_in_stats_and_allows_admin_pu
     assert db.query(models.CapturedMatchPlayer).count() == 0
     audit = db.query(models.AuditLog).filter(models.AuditLog.action == "tracked_matches_purged").first()
     assert audit is not None
+
+
+def test_wows_level2_manual_result_and_stats_patch(client, admin, crew, db):
+    bob, alice = crew
+    res = _send(client, bob, bobs_random())
+    assert res.status_code == 201
+    match_id = res.json()["match_id"]
+
+    bob_id = db.query(models.User.id).filter(models.User.username == "bob").scalar()
+    alice_id = db.query(models.User.id).filter(models.User.username == "alice").scalar()
+
+    # Alice cannot overwrite Bob's line
+    assert client.patch(
+        f"/api/tracking/wows/matches/{match_id}/players/{bob_id}",
+        json={"result": "win", "stats": {"damage": 92500, "kills": 3}},
+        headers=alice,
+    ).status_code == 403
+
+    # Out-of-range damage is refused
+    assert client.patch(
+        f"/api/tracking/wows/matches/{match_id}/players/{bob_id}",
+        json={"result": "win", "stats": {"damage": 9_999_999, "kills": 1}},
+        headers=bob,
+    ).status_code == 422
+
+    # Bob saves his own battle result + damage + kills
+    upd = client.patch(
+        f"/api/tracking/wows/matches/{match_id}/players/{bob_id}",
+        json={"result": "win", "stats": {"damage": 92500, "kills": 3}},
+        headers=bob,
+    )
+    assert upd.status_code == 200, upd.text
+    by_uid = {p["user_id"]: p for p in upd.json()["players"]}
+    assert by_uid[bob_id]["result"] == "win"
+    assert by_uid[bob_id]["stats"] == {"damage": 92500, "kills": 3}
+
+    # Admin can update Alice's line
+    upd_alice = client.patch(
+        f"/api/tracking/wows/matches/{match_id}/players/{alice_id}",
+        json={"result": "win", "stats": {"damage": 64000, "kills": 1}},
+        headers=admin,
+    )
+    assert upd_alice.status_code == 200
+
+    # Boards and records now expose damage, kills, wins
+    stats = client.get("/api/tracking/wows/stats", headers=bob).json()
+    boards = {p["username"]: p for p in stats["players"]}
+    assert boards["bob"]["wins"] == 1
+    assert boards["bob"]["totals"] == {"damage": 92500, "kills": 3}
+    records = {r["stat"]: (r["username"], r["value"]) for r in stats["records"]}
+    assert records == {"damage": ("bob", 92500), "kills": ("bob", 3)}
+
+
+def test_wows_level2_wargaming_api_auto_enrichment_delta(client, admin, crew, db, monkeypatch):
+    import httpx
+    from urllib.parse import parse_qs
+
+    bob, _alice = crew
+    res = _send(client, bob, bobs_random())
+    assert res.status_code == 201
+    match_id = res.json()["match_id"]
+    match = db.get(models.CapturedMatch, match_id)
+    bob_row = next(p for p in match.players if p.player_name == BOB[1])
+    alice_row = next(p for p in match.players if p.player_name == ALICE[1])
+
+    # Configure Wargaming key in DB
+    wargaming.store(db, "0123456789abcdef0123456789abcdef", "eu")
+    db.commit()
+
+    # Pure delta helper edge cases
+    c0 = wargaming.ShipCounters(battles=10, wins=5, losses=5, draws=0, damage_dealt=500_000, frags=12)
+    assert wargaming.compute_battle_delta(c0, c0) is None
+    c_win = wargaming.ShipCounters(battles=11, wins=6, losses=5, draws=0, damage_dealt=584_200, frags=15)
+    assert wargaming.compute_battle_delta(c0, c_win) == ("win", 84_200, 3)
+    c_two = wargaming.ShipCounters(battles=12, wins=7, losses=5, draws=0, damage_dealt=650_000, frags=17)
+    assert wargaming.compute_battle_delta(c0, c_two) is None
+
+    # Mock WG HTTP transport: Bob public (battles 10 -> 10 -> 11), Alice hidden profile
+    bob_polls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        if request.url.path == wargaming.ACCOUNT_LIST_PATH:
+            return httpx.Response(200, json={
+                "status": "ok",
+                "meta": {"count": 2},
+                "data": [
+                    {"account_id": 500000101, "nickname": BOB[1]},
+                    {"account_id": 500000102, "nickname": ALICE[1]},
+                ],
+            })
+        if request.url.path == wargaming.SHIP_STATS_PATH:
+            aid = int(form["account_id"])
+            if aid == 500000102:
+                return httpx.Response(200, json={"status": "ok", "meta": {"hidden": [500000102]}, "data": {"500000102": None}})
+            bob_polls["n"] += 1
+            if bob_polls["n"] <= 2:
+                # Poll 1 = before snapshot, Poll 2 = battle still in progress
+                pvp = {"battles": 10, "wins": 5, "losses": 5, "draws": 0, "damage_dealt": 500_000, "frags": 12}
+            else:
+                # Poll 3 = battle ended!
+                pvp = {"battles": 11, "wins": 6, "losses": 5, "draws": 0, "damage_dealt": 584_200, "frags": 15}
+            return httpx.Response(200, json={"status": "ok", "meta": {"count": 1}, "data": {"500000101": [{"ship_id": SHIP_A, "pvp": pvp}]}})
+        raise AssertionError(f"Unexpected URL: {request.url}")
+
+    wargaming._account_cache.clear()
+    monkeypatch.setattr(wargaming, "new_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(wargaming, "_sleep", lambda _s: None)
+
+    wargaming._enrich_battle(
+        match_id,
+        "random",
+        [(bob_row.id, BOB[1], str(SHIP_A)), (alice_row.id, ALICE[1], str(SHIP_B))],
+        poll_s=0.0,
+        max_polls=4,
+    )
+
+    db.expire_all()
+    bob_fresh = db.get(models.CapturedMatchPlayer, bob_row.id)
+    alice_fresh = db.get(models.CapturedMatchPlayer, alice_row.id)
+    assert bob_fresh.result == "win"
+    assert bob_fresh.stats == {"damage": 84_200, "kills": 3}
+    # Alice's profile was private, yet she was on Bob's team -> outcome propagated without fabricating damage/kills
+    assert alice_fresh.result == "win"
+    assert not alice_fresh.stats
+
 

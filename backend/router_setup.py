@@ -34,6 +34,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from sqlalchemy.orm import Session, selectinload
 
+import achievements
 from database import get_db
 from limiter import limiter
 from models import SetupReaction, User, UserSetup, UserSetupField, UserSetupPhoto
@@ -269,6 +270,8 @@ def update_my_setup(
             value=(field.value or "").strip() or None, sort_order=i,
         ))
 
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     db.refresh(setup)
     return _serialize(db, _load(db, user.id), user, user.id)

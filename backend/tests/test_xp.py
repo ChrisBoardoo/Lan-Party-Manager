@@ -34,8 +34,10 @@ def test_level_progress_boundaries():
 
 
 def test_titles_by_band():
-    assert [title_for(n) for n in (1, 2, 3, 5, 7, 9, 10, 25)] == [
-        "recruit", "recruit", "regular", "pillar", "veteran", "veteran", "legend", "legend",
+    assert [title_for(n) for n in (1, 2, 3, 5, 7, 9, 10, 19, 20, 29, 30, 39, 40, 49, 50, 75)] == [
+        "recruit", "recruit", "regular", "pillar", "veteran", "veteran",
+        "legend", "legend", "lan_elite", "lan_elite", "rj45_masturu",
+        "rj45_masturu", "lan_master", "lan_master", "lan_god", "lan_god",
     ]
 
 

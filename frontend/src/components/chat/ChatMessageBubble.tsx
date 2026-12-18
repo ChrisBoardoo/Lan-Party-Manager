@@ -12,11 +12,12 @@ import {
 } from '../../lib/chatThreadUtils'
 import { isEmojiOnlyMessage } from '../../lib/chatHelpers'
 import { formatDate } from '../../lib/formatDate'
-import type { ChatMessage, PinnedMessage } from '../../types'
+import type { ChatMessage, PinnedMessage, WarmUpSession } from '../../types'
 import ExternalLink from '../ui/ExternalLink'
 import { FramedAvatar, StyledName } from '../ui/Framed'
 import { CHAT_EMOJI_GRID } from './ChatEmojiPicker'
 import ChatPollCard from './ChatPollCard'
+import WarmUpCard from '../warmups/WarmUpCard'
 import type { TouchHandlerProps } from './ChatHeaderBar'
 
 interface ChatMessageBubbleProps {
@@ -55,6 +56,7 @@ interface ChatMessageBubbleProps {
   onOpenPhotoViewer: (messageId: number) => void
   onVote: (messageId: number, optionId: number) => void
   onTogglePollVoters: (messageId: number) => void
+  onWarmupUpdate?: (messageId: number, next: WarmUpSession) => void
 }
 
 /** Single chat thread message bubble with swipe-reply, hover toolbar, menus, polls, link previews, and reactions. */
@@ -94,6 +96,7 @@ export default function ChatMessageBubble({
   onOpenPhotoViewer,
   onVote,
   onTogglePollVoters,
+  onWarmupUpdate,
 }: ChatMessageBubbleProps) {
   const { t } = useTranslation()
 
@@ -440,6 +443,14 @@ export default function ChatMessageBubble({
               votersExpanded={votersExpanded}
               onToggleVoters={() => onTogglePollVoters(m.id)}
               onVote={onVote}
+            />
+          )}
+
+          {m.warmup && (
+            <WarmUpCard
+              session={m.warmup}
+              compact
+              onUpdate={(next) => onWarmupUpdate?.(m.id, next)}
             />
           )}
 

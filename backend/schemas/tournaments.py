@@ -104,6 +104,13 @@ class MatchOut(BaseModel):
     reported_score_b: Optional[int] = None
     reported_games: Optional[List[MatchGameIn]] = None
     reported_by: Optional[int] = None
+    notified_ready_at: Optional[datetime] = None
+    stage: str = "main"
+    group_index: Optional[int] = None
+    next_winner_match_id: Optional[int] = None
+    next_winner_slot: Optional[str] = None
+    next_loser_match_id: Optional[int] = None
+    next_loser_slot: Optional[str] = None
 
     @field_validator("reported_games", mode="before")
     @classmethod
@@ -119,21 +126,56 @@ class MatchOut(BaseModel):
 
 # ── Tournaments ───────────────────────────────────────────────────────────────
 
+class TournamentFfaEntryIn(BaseModel):
+    team_id: int
+    placement: Optional[int] = Field(None, ge=1, le=200)
+    points: int = Field(0, ge=-1000, le=100000)
+
+
+class TournamentFfaRoundIn(BaseModel):
+    entries: List[TournamentFfaEntryIn] = Field(..., min_length=1)
+
+
+class TournamentFfaResultOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    round_number: int
+    team_id: int
+    placement: Optional[int] = None
+    points: int
+
+
+ALL_BRACKET_TYPES = Literal[
+    "single_elimination",
+    "round_robin",
+    "groups_then_knockout",
+    "double_elimination",
+    "swiss",
+    "ffa_points",
+]
+
+
 class TournamentCreate(BaseModel):
     game_name: str = Field(..., min_length=1)
     # A catalog pick. When absent, game_name is looked up (case-insensitively)
     # or added to the catalog as a custom game — either way the tournament ends
     # up linked, and game_name is rewritten to the catalog's spelling.
     game_id: Optional[int] = None
-    bracket_type: str = "single_elimination"
+    bracket_type: ALL_BRACKET_TYPES = "single_elimination"
     event_type: str = "team"
     max_team_size: int = Field(default=2, ge=1, le=10)
     event_id: Optional[int] = None
     # Best-of format. The final's own (knockout only; None = same as best_of),
-    # and draws (round robin best-of-1 only): another combination is a 422.
+    # and draws (round robin / swiss / groups best-of-1 only): another combination is a 422.
     best_of: Literal[1, 3, 5] = 1
     final_best_of: Optional[Literal[1, 3, 5]] = None
     allow_draws: bool = False
+    third_place_match: bool = False
+    group_count: Optional[Literal[2, 4]] = None
+    swiss_rounds: Optional[int] = Field(default=None, ge=2, le=7)
+    ffa_rounds: Optional[int] = Field(default=None, ge=1, le=12)
+    allow_bracket_reset: bool = True
 
 
 class TournamentUpdate(BaseModel):
@@ -141,13 +183,18 @@ class TournamentUpdate(BaseModel):
     game_id: Optional[int] = None
     status: Optional[str] = None
     # Only while the tournament is pending (the random team draw sets both).
-    bracket_type: Optional[Literal["single_elimination", "round_robin", "groups_then_knockout"]] = None
+    bracket_type: Optional[ALL_BRACKET_TYPES] = None
     max_team_size: Optional[int] = Field(default=None, ge=1, le=10)
     # Only while pending too. An explicit null final_best_of means "same as
     # best_of"; a null best_of or allow_draws is ignored.
     best_of: Optional[Literal[1, 3, 5]] = None
     final_best_of: Optional[Literal[1, 3, 5]] = None
     allow_draws: Optional[bool] = None
+    third_place_match: Optional[bool] = None
+    group_count: Optional[Literal[2, 4]] = None
+    swiss_rounds: Optional[int] = Field(default=None, ge=2, le=7)
+    ffa_rounds: Optional[int] = Field(default=None, ge=1, le=12)
+    allow_bracket_reset: Optional[bool] = None
 
 
 class TeamsReplace(BaseModel):
@@ -168,11 +215,17 @@ class TournamentOut(BaseModel):
     best_of: int = 1
     final_best_of: Optional[int] = None
     allow_draws: bool = False
+    third_place_match: bool = False
+    group_count: Optional[int] = None
+    swiss_rounds: Optional[int] = None
+    ffa_rounds: Optional[int] = None
+    allow_bracket_reset: bool = True
     organizer_id: int
     event_id: Optional[int] = None
     organizer: UserPublic
     teams: List[TeamOut] = []
     matches: List[MatchOut] = []
+    ffa_results: List[TournamentFfaResultOut] = []
     created_at: datetime
 
 
@@ -189,6 +242,8 @@ class RoundRobinStanding(BaseModel):
     # Games of the decided matches recorded game by game (0 for older ones).
     games_won: int = 0
     games_lost: int = 0
+    buchholz: int = 0
+    group_index: Optional[int] = None
 
 
 class HallOfFameEntry(BaseModel):

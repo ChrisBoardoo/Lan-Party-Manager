@@ -64,13 +64,13 @@ def test_treasury_read_allowed_by_default(client, founder_token):
 def test_treasury_read_blocked_for_member_when_disabled(client, founder_token):
     make_user("bob")
     bob_token = login(client, "bob")
-    _set(client, founder_token, "prizes_enabled", "true")  # auto-hides treasury
+    _set(client, founder_token, "treasury_enabled", "false")
     resp = client.get("/api/expenses/", headers=auth_header(bob_token))
     assert resp.status_code == 404
 
 
 def test_admin_still_reads_disabled_feature(client, founder_token):
-    _set(client, founder_token, "prizes_enabled", "true")  # treasury off
+    _set(client, founder_token, "treasury_enabled", "false")
     # Admin retains access to manage/configure.
     assert client.get("/api/expenses/", headers=auth_header(founder_token)).status_code == 200
 

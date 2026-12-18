@@ -284,32 +284,31 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
   )
 }
 
-// Inside the desktop app: where its switches are. In a browser: the download.
+// Inside the desktop app: compact 1-line status bar. In a browser: the download prompt.
 function DesktopCard() {
   const { t } = useTranslation()
+  if (isEmbeddedInDesktop()) {
+    return (
+      <div className="border border-border bg-card/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono-label text-xs text-accent flex items-center gap-1.5">
+          <Check size={13} strokeWidth={2} /> {t('games.gametime.desktopReady')}
+        </span>
+        <span className="text-xs text-muted-foreground">{t('games.gametime.desktopReadyHint')}</span>
+      </div>
+    )
+  }
   return (
     <div className="border border-border bg-card p-4 space-y-2">
       <p className="font-mono-label text-muted-foreground flex items-center gap-1.5">
         <Monitor size={12} strokeWidth={1.5} /> {t('games.lol.desktopTitle')}
       </p>
-      {isEmbeddedInDesktop() ? (
-        <>
-          <p className="font-semibold text-foreground flex items-center gap-1.5">
-            <Check size={14} strokeWidth={2} className="text-accent" /> {t('games.gametime.desktopReady')}
-          </p>
-          <p className="text-xs text-muted-foreground">{t('games.gametime.desktopReadyHint')}</p>
-        </>
-      ) : (
-        <>
-          <p className="text-xs text-muted-foreground">{t('games.gametime.desktopHint')}</p>
-          <ExternalLink
-            href={DESKTOP_DOWNLOAD_URL}
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-accent text-accent font-mono-label text-xs hover:bg-accent/10 transition-colors"
-          >
-            <Download size={12} strokeWidth={1.5} /> {t('games.lol.desktopDownload')}
-          </ExternalLink>
-        </>
-      )}
+      <p className="text-xs text-muted-foreground">{t('games.gametime.desktopHint')}</p>
+      <ExternalLink
+        href={DESKTOP_DOWNLOAD_URL}
+        className="inline-flex items-center gap-1.5 px-3 py-2 border border-accent text-accent font-mono-label text-xs hover:bg-accent/10 transition-colors"
+      >
+        <Download size={12} strokeWidth={1.5} /> {t('games.lol.desktopDownload')}
+      </ExternalLink>
     </div>
   )
 }

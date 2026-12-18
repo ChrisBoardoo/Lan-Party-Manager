@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+import achievements
 import push
 from auth import get_current_user
 from database import get_db
@@ -157,6 +158,7 @@ def subscribe(
     ]
     if extra:
         db.query(PushSubscription).filter(PushSubscription.id.in_(extra)).delete(synchronize_session=False)
+    achievements.unlock(db, user, "pwa_push_enabled")
     db.commit()
     return PushSubscriptionOut(endpoint=sub.endpoint, announcements=sub.announcements)
 

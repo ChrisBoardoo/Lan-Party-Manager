@@ -126,3 +126,32 @@ export function playSoundboardJingle(id: SoundboardId): boolean {
       return false
   }
 }
+
+/** Synthesize a crisp dual-click camera shutter for Flash LAN photo drops. */
+export function playCameraShutter(): boolean {
+  const ctx = getAudioContext()
+  if (!ctx) return false
+  const t = ctx.currentTime + 0.01
+  const dur = 0.045
+  const bufSize = Math.floor(ctx.sampleRate * dur)
+  const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate)
+  const data = buf.getChannelData(0)
+  for (let i = 0; i < bufSize; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.28))
+  }
+  const src = ctx.createBufferSource()
+  src.buffer = buf
+  const filter = ctx.createBiquadFilter()
+  filter.type = 'highpass'
+  filter.frequency.setValueAtTime(1800, t)
+  const gain = ctx.createGain()
+  gain.gain.setValueAtTime(0.28, t)
+  gain.gain.exponentialRampToValueAtTime(0.001, t + dur)
+  src.connect(filter)
+  filter.connect(gain)
+  gain.connect(ctx.destination)
+  src.start(t)
+  // Soft mechanical mirror snap right after
+  tone(ctx, 180, t + 0.045, 0.04, 'triangle', 0.16, 95)
+  return true
+}

@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { notifyDesktopLogout } from './desktopBridge'
 import type {
-  User, DeletedUser, Expense, Tournament, Team, Match, GameInput, ProRataResult, LanEvent,
+  User, UserLiveStatus, DeletedUser, Expense, Tournament, Team, Match, GameInput, ProRataResult, LanEvent, EventLiveSummary,
   LiveStream, MediaItem, ActivityLogEntry, AuditLogEntry, AppSetting,
   RoundRobinStanding, HallOfFameEntry, LiveStatus, EventInvite, EventInviteValidation,
   TournamentGame, GameStatsSummary, GameStatsDetail, UserGameStatsLine, UnlinkedTournament,
@@ -27,6 +27,8 @@ import type {
   BotEnd, BotFinishResult, BotLeaderboardEntry, BotMe, BotRating, BotStartResult,
   MatchPredictionSummary, TournamentPredictionsOut, EventMeal, MealSlot,
   EventFloorplanData, FloorplanTable, FloorplanMarker, SoundboardStatus,
+  WarmUpActiveResponse, WarmUpRsvpStatus, WarmUpSession,
+  AchievementSummary,
 } from '../types'
 
 const client = axios.create({ baseURL: '/api' })
@@ -140,6 +142,18 @@ export const usersApi = {
 
   get: (id: number) => client.get<User>(`/users/${id}`).then((r) => r.data),
 
+  nudgePreview: (id: number, lang: 'fr' | 'en' = 'fr', customNote?: string) =>
+    client
+      .get<import('../types').NudgePreview>(`/users/${id}/nudge-preview`, {
+        params: { lang, ...(customNote?.trim() ? { custom_note: customNote.trim() } : {}) },
+      })
+      .then((r) => r.data),
+
+  sendNudge: (id: number, data: { lang: 'fr' | 'en'; custom_note?: string; force?: boolean }) =>
+    client
+      .post<{ sent: boolean; last_nudge_email_at: string; subject: string }>(`/users/${id}/nudge`, data)
+      .then((r) => r.data),
+
   update: (
     id: number,
     data: Partial<{
@@ -200,6 +214,12 @@ export const usersApi = {
   badges: (id: number) => client.get<BadgeAward[]>(`/users/${id}/badges`).then((r) => r.data),
 
   gameStats: (id: number) => client.get<UserGameStatsLine[]>(`/users/${id}/game-stats`).then((r) => r.data),
+
+  getRivalry: (id: number) =>
+    client.get<import('../types').RivalrySummary>(`/users/${id}/rivalry`).then((r) => r.data),
+
+  setDigestOptIn: (enabled: boolean) =>
+    client.put<User>('/users/me/digest', { enabled }).then((r) => r.data),
 }
 
 // ── Expenses ──────────────────────────────────────────────────────────────────
@@ -270,6 +290,20 @@ export const eventsApi = {
   getAll: () => client.get<LanEvent[]>('/events/').then((r) => r.data),
 
   get: (id: number) => client.get<LanEvent>(`/events/${id}`).then((r) => r.data),
+
+  getLive: (id: number) => client.get<EventLiveSummary>(`/events/${id}/live`).then((r) => r.data),
+
+  downloadIcs: async (id: number, filename = `lan-${id}.ics`) => {
+    const res = await client.get<Blob>(`/events/${id}/calendar.ics`, { responseType: 'blob' })
+    const url = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  },
 
   create: (data: {
     title: string
@@ -370,14 +404,23 @@ export const mediaApi = {
     }
   },
 
-  getRecent: (limit: number) =>
-    client.get<MediaItem[]>('/media/', { params: { limit } }).then((r) => r.data),
+  getRecent: (limit: number, fileType?: 'image' | 'video') =>
+    client
+      .get<MediaItem[]>('/media/', { params: { limit, ...(fileType ? { file_type: fileType } : {}) } })
+      .then((r) => r.data),
 
-  upload: (file: File, caption?: string, eventId?: number, onProgress?: (percent: number) => void) => {
+  upload: (
+    file: File,
+    caption?: string,
+    eventId?: number,
+    onProgress?: (percent: number) => void,
+    flashKiosk?: boolean,
+  ) => {
     const form = new FormData()
     form.append('file', file)
     if (caption) form.append('caption', caption)
     if (eventId != null) form.append('event_id', String(eventId))
+    if (flashKiosk) form.append('flash_kiosk', 'true')
     return client
       .post<MediaItem>('/media/upload', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -507,6 +550,11 @@ export const tournamentsApi = {
     best_of?: number
     final_best_of?: number | null
     allow_draws?: boolean
+    third_place_match?: boolean
+    group_count?: 2 | 4 | null
+    swiss_rounds?: number | null
+    ffa_rounds?: number | null
+    allow_bracket_reset?: boolean
   }) => client.post<Tournament>('/tournaments/', data).then((r) => r.data),
 
   // bracket_type / max_team_size / best_of / final_best_of / allow_draws: only
@@ -523,6 +571,11 @@ export const tournamentsApi = {
       best_of?: number
       final_best_of?: number | null
       allow_draws?: boolean
+      third_place_match?: boolean
+      group_count?: 2 | 4 | null
+      swiss_rounds?: number | null
+      ffa_rounds?: number | null
+      allow_bracket_reset?: boolean
     }
   ) => client.put<Tournament>(`/tournaments/${id}`, data).then((r) => r.data),
 
@@ -590,14 +643,40 @@ export const tournamentsApi = {
   confirmMatch: (tid: number, matchId: number) =>
     client.post<Match>(`/tournaments/${tid}/matches/${matchId}/confirm`).then((r) => r.data),
 
+  callMatch: (tid: number, matchId: number) =>
+    client
+      .post<{ ok: boolean; notified: number; notified_ready_at: string }>(
+        `/tournaments/${tid}/matches/${matchId}/call`,
+      )
+      .then((r) => r.data),
+
   rejectReport: (tid: number, matchId: number) =>
     client.delete<Match>(`/tournaments/${tid}/matches/${matchId}/report`).then((r) => r.data),
 
-  getStandings: (tid: number) =>
-    client.get<RoundRobinStanding[]>(`/tournaments/${tid}/standings`).then((r) => r.data),
+  getStandings: (tid: number, groupIndex?: number) =>
+    client
+      .get<RoundRobinStanding[]>(`/tournaments/${tid}/standings`, {
+        params: groupIndex != null ? { group_index: groupIndex } : {},
+      })
+      .then((r) => r.data),
+
+  saveFfaRound: (
+    tid: number,
+    roundNumber: number,
+    entries: { team_id: number; placement?: number | null; points: number }[],
+  ) => client.post<Tournament>(`/tournaments/${tid}/ffa/rounds/${roundNumber}`, { entries }).then((r) => r.data),
+
+  completeFfa: (tid: number) =>
+    client.post<Tournament>(`/tournaments/${tid}/ffa/complete`).then((r) => r.data),
+
+  reopenFfa: (tid: number) =>
+    client.post<Tournament>(`/tournaments/${tid}/ffa/reopen`).then((r) => r.data),
 
   getHallOfFame: () =>
     client.get<HallOfFameEntry[]>('/tournaments/hall-of-fame').then((r) => r.data),
+
+  myRivalries: () =>
+    client.get<import('../types').MyRivalriesOut>('/tournaments/rivalries/me').then((r) => r.data),
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────
@@ -607,6 +686,13 @@ export const settingsApi = {
 
   update: (key: string, value: string | null) =>
     client.put<AppSetting>(`/settings/${key}`, { value }).then((r) => r.data),
+
+  checkForUpdates: (force = false) =>
+    client
+      .get<import('../types').UpdateCheckResult>('/settings/update-check', {
+        params: force ? { force: true } : undefined,
+      })
+      .then((r) => r.data),
 
   getDiscordInvite: () =>
     client.get<{ discord_invite_url: string | null }>('/settings/discord-invite').then((r) => r.data),
@@ -649,6 +735,13 @@ export const settingsApi = {
         meals_enabled?: boolean
         floorplan_enabled?: boolean
         soundboard_enabled?: boolean
+        kiosk_enabled?: boolean
+        warmups_enabled?: boolean
+        achievements_enabled?: boolean
+        bingo_enabled?: boolean
+        carpool_enabled?: boolean
+        weekly_challenge_enabled?: boolean
+        weekly_digest_enabled?: boolean
       }>('/settings/public-config')
       .then((r) => r.data),
 
@@ -705,6 +798,8 @@ export const xpApi = {
 export const questsApi = {
   // This month's contract and my progress (the first look of the month draws it).
   current: () => client.get<QuestContract>('/quests/current').then((r) => r.data),
+  weeklyChallenge: () =>
+    client.get<import('../types').WeeklyChallenge>('/quests/weekly-challenge').then((r) => r.data),
 }
 
 // ── Cosmetics (avatar frames) ─────────────────────────────────────────────────
@@ -919,7 +1014,15 @@ export const planningApi = {
 // ── Presence ──────────────────────────────────────────────────────────────────
 
 export const presenceApi = {
-  ping: () => client.post<{ ok: boolean }>('/presence/ping').then((r) => r.data),
+  ping: (clientKind: 'desktop' | 'web' = 'web') =>
+    client.post<{ ok: boolean }>('/presence/ping', { client: clientKind }).then((r) => r.data),
+  setStatus: (status: UserLiveStatus | null, note?: string | null, durationMinutes = 120) =>
+    client
+      .put<{ live_status: UserLiveStatus | null; live_status_note: string | null; live_status_until: string | null }>(
+        '/presence/status',
+        { status, note: note ?? null, duration_minutes: durationMinutes },
+      )
+      .then((r) => r.data),
 }
 
 // ── Announcements / PA ────────────────────────────────────────────────────────
@@ -1261,6 +1364,15 @@ export const trackingApi = {
       })
       .then((r) => r.data),
   deleteMatch: (matchId: number) => client.delete(`/tracking/matches/${matchId}`).then((r) => r.data),
+  updatePlayerResult: (
+    game: string,
+    matchId: number,
+    userId: number,
+    payload: { result: 'win' | 'loss' | 'draw' | null; stats: Record<string, number> },
+  ) =>
+    client
+      .patch<TrackingMatch>(`/tracking/${game}/matches/${matchId}/players/${userId}`, payload)
+      .then((r) => r.data),
   accounts: () => client.get<GameAccountInfo[]>('/tracking/accounts').then((r) => r.data),
   setAccount: (game: string, name: string, region?: string | null) =>
     client.put<GameAccountInfo>(`/tracking/accounts/${game}`, { name, region: region ?? null }).then((r) => r.data),
@@ -1431,8 +1543,29 @@ export const floorplanApi = {
   ) => client.put<EventFloorplanData>(`/floorplan/event/${eventId}`, data).then((r) => r.data),
   copyFrom: (eventId: number, sourceEventId: number) =>
     client.post<EventFloorplanData>(`/floorplan/event/${eventId}/copy-from/${sourceEventId}`).then((r) => r.data),
-  bookSeat: (eventId: number, seatKey: string) =>
-    client.post<EventFloorplanData>(`/floorplan/event/${eventId}/seats/${encodeURIComponent(seatKey)}`).then((r) => r.data),
+  bookSeat: (eventId: number, seatKey: string, monitorConfig?: import('../types').SeatMonitorConfig | null) =>
+    client
+      .post<EventFloorplanData>(
+        `/floorplan/event/${eventId}/seats/${encodeURIComponent(seatKey)}`,
+        monitorConfig ? { monitor_config: monitorConfig } : undefined,
+      )
+      .then((r) => r.data),
+  updateMyMonitors: (eventId: number, monitorConfig: import('../types').SeatMonitorConfig) =>
+    client
+      .patch<EventFloorplanData>(`/floorplan/event/${eventId}/seats/me/monitors`, monitorConfig)
+      .then((r) => r.data),
+  checkin: (eventId: number) =>
+    client.post<EventFloorplanData>(`/floorplan/event/${eventId}/checkin`).then((r) => r.data),
+  saveTemplate: (name: string, eventId: number) =>
+    client
+      .post<import('../types').FloorplanTemplateSummary>('/floorplan/templates', { name, event_id: eventId })
+      .then((r) => r.data),
+  deleteTemplate: (templateId: number) =>
+    client.delete(`/floorplan/templates/${templateId}`).then((r) => r.data),
+  applyTemplate: (eventId: number, templateId: number) =>
+    client
+      .post<EventFloorplanData>(`/floorplan/event/${eventId}/apply-template/${templateId}`)
+      .then((r) => r.data),
   releaseMySeat: (eventId: number) =>
     client.delete<EventFloorplanData>(`/floorplan/event/${eventId}/seats/me`).then((r) => r.data),
   assignSeat: (eventId: number, seatKey: string, userId: number | null) =>
@@ -1441,10 +1574,93 @@ export const floorplanApi = {
       .then((r) => r.data),
 }
 
+export const carpoolApi = {
+  forEvent: (eventId: number) =>
+    client.get<import('../types').EventCarpool[]>(`/carpool/event/${eventId}`).then((r) => r.data),
+  create: (
+    eventId: number,
+    data: { origin: string; departure_time: string; passenger_seats: number; trunk_slots: number; note?: string },
+  ) => client.post<import('../types').EventCarpool[]>(`/carpool/event/${eventId}`, data).then((r) => r.data),
+  remove: (carpoolId: number) =>
+    client.delete<import('../types').EventCarpool[]>(`/carpool/${carpoolId}`).then((r) => r.data),
+  join: (carpoolId: number, needsTrunk: boolean) =>
+    client
+      .post<import('../types').EventCarpool[]>(`/carpool/${carpoolId}/join`, { needs_trunk: needsTrunk })
+      .then((r) => r.data),
+  leave: (carpoolId: number) =>
+    client.delete<import('../types').EventCarpool[]>(`/carpool/${carpoolId}/join`).then((r) => r.data),
+}
+
 // ── Kiosk Soundboard (1.7.0 Lot 4.1) ──────────────────────────────────────────
 
 export const soundboardApi = {
   status: () => client.get<SoundboardStatus>('/soundboard/status').then((r) => r.data),
   play: (soundId: string) =>
     client.post<SoundboardStatus>(`/soundboard/play/${encodeURIComponent(soundId)}`).then((r) => r.data),
+}
+
+// ── WAN Warmups (1.8.0-rc1 Jalon 1) ───────────────────────────────────────────
+
+export const warmupsApi = {
+  active: () => client.get<WarmUpActiveResponse>('/warmups/active').then((r) => r.data),
+  create: (data: {
+    game_name: string
+    note?: string | null
+    starts_at: string
+    max_players?: number | null
+    notify_crew?: boolean
+  }) => client.post<WarmUpSession>('/warmups/', data).then((r) => r.data),
+  rsvp: (id: number, status: WarmUpRsvpStatus) =>
+    client.put<WarmUpSession>(`/warmups/${id}/rsvp`, { status }).then((r) => r.data),
+  cancel: (id: number) => client.post<WarmUpSession>(`/warmups/${id}/cancel`).then((r) => r.data),
+  postRecap: (id: number) => client.post<WarmUpSession>(`/warmups/${id}/recap`).then((r) => r.data),
+  downloadIcs: async (id: number) => {
+    const res = await client.get<Blob>(`/warmups/${id}/calendar.ics`, { responseType: 'blob' })
+    const url = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `wan-warmup-${id}.ics`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  },
+}
+
+// ── 100 Achievements (« Succès », 1.8.0-rc1 Jalon 5) ─────────────────────────
+
+export const achievementsApi = {
+  me: () => client.get<AchievementSummary>('/achievements/me').then((r) => r.data),
+  forUser: (userId: number) => client.get<AchievementSummary>(`/achievements/user/${userId}`).then((r) => r.data),
+  recordClientEvent: (event: 'lan_wrapped_poster' | 'secret_easter_egg') =>
+    client.post<{ unlocked: boolean }>('/achievements/client-event', { event }).then((r) => r.data),
+}
+
+// ── Collaborative LAN Bingo (1.8.0-rc2 Jalon 4) ───────────────────────────────
+
+export const bingoApi = {
+  getPresets: (lang: 'fr' | 'en' = 'fr') =>
+    client.get<import('../types').BingoPreset[]>('/bingo/presets', { params: { lang } }).then((r) => r.data),
+  getEvent: (eventId: number) =>
+    client.get<import('../types').EventBingoGrid>(`/bingo/event/${eventId}`).then((r) => r.data),
+  generate: (eventId: number, data: { grid_size?: 3 | 4; lang?: 'fr' | 'en'; custom_labels?: string[] }) =>
+    client.post<import('../types').EventBingoGrid>(`/bingo/event/${eventId}/generate`, data).then((r) => r.data),
+  updateCells: (eventId: number, cells: { position: number; label: string }[]) =>
+    client.put<import('../types').EventBingoGrid>(`/bingo/event/${eventId}/cells`, { cells }).then((r) => r.data),
+  claimCell: (cellId: number, file?: File | null, note?: string, shareToGallery = false) => {
+    const form = new FormData()
+    if (file) form.append('file', file)
+    if (note?.trim()) form.append('note', note.trim())
+    if (shareToGallery) form.append('share_to_gallery', 'true')
+    return client
+      .post<import('../types').EventBingoGrid>(`/bingo/cells/${cellId}/claim`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 0,
+      })
+      .then((r) => r.data)
+  },
+  voteCell: (cellId: number, force = false) =>
+    client.post<import('../types').EventBingoGrid>(`/bingo/cells/${cellId}/vote`, { force }).then((r) => r.data),
+  rejectCell: (cellId: number, reason?: string) =>
+    client.post<import('../types').EventBingoGrid>(`/bingo/cells/${cellId}/reject`, { reason }).then((r) => r.data),
 }

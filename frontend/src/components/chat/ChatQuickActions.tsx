@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Server, Swords, Vote } from 'lucide-react'
+import { Server, Swords, Vote, Zap } from 'lucide-react'
 import { serversApi } from '../../lib/api'
 import { connectString } from '../../lib/servers'
 import type { GameServer } from '../../types'
@@ -9,7 +9,9 @@ interface Props {
   eventId?: number | null
   duelsEnabled: boolean
   serversEnabled: boolean
+  warmupsEnabled?: boolean
   onExpressPoll: () => void
+  onStartWarmup?: () => void
   onChessChallenge: () => void
   onShareServer: (server: GameServer) => void
   onClose: () => void
@@ -23,7 +25,9 @@ export default function ChatQuickActions({
   eventId,
   duelsEnabled,
   serversEnabled,
+  warmupsEnabled = false,
   onExpressPoll,
+  onStartWarmup,
   onChessChallenge,
   onShareServer,
   onClose,
@@ -84,6 +88,20 @@ export default function ChatQuickActions({
             <span className="block text-[11px] text-muted-foreground truncate">{t('cravingChat.quickPollQuestion')}</span>
           </span>
         </button>
+
+        {warmupsEnabled && onStartWarmup && (
+          <button
+            type="button"
+            onClick={() => { onStartWarmup(); onClose() }}
+            className="w-full px-3 py-2.5 flex items-start gap-2.5 text-left hover:bg-muted active:bg-muted transition-colors"
+          >
+            <Zap size={15} strokeWidth={1.75} className="text-accent flex-shrink-0 mt-0.5" />
+            <span className="min-w-0">
+              <span className="block font-bold text-foreground">{t('warmups.quickActionLabel')}</span>
+              <span className="block text-[11px] text-muted-foreground truncate">{t('warmups.quickActionHint')}</span>
+            </span>
+          </button>
+        )}
 
         {duelsEnabled && (
           <button

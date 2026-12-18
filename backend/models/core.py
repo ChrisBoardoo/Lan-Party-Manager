@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Boolean, Date, DateTime, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database import Base
@@ -90,6 +90,18 @@ class User(Base):
     # (holo, gold, rainbow) reads as cosmetics.LEGACY_NAME_EFFECTS says.
     avatar_frame = Column(String, nullable=True)
     name_effect = Column(String, nullable=True)
+    # Daily login streak (1.8.0 Achievements, Jalon 5)
+    login_streak = Column(Integer, nullable=False, default=0, server_default="0")
+    best_login_streak = Column(Integer, nullable=False, default=0, server_default="0")
+    last_streak_day = Column(Date, nullable=True)
+    # 1-tap LIVE LAN player status (1.8.0-rc2 Jalon 3, auto-expires at live_status_until)
+    live_status = Column(String(16), nullable=True)
+    live_status_note = Column(String(40), nullable=True)
+    live_status_until = Column(DateTime, nullable=True)
+    # Last admin FOMO re-engagement email sent to this member (1.9.0-rc1 Jalon 1.7)
+    last_nudge_email_at = Column(DateTime, nullable=True)
+    # Opt-in Sunday evening weekly digest email (1.9.0-rc3 Jalon 3.4)
+    weekly_digest_opt_in = Column(Boolean, nullable=False, default=False, server_default="0")
 
     expenses = relationship("Expense", foreign_keys="Expense.created_by", back_populates="creator")
     tournaments = relationship("Tournament", back_populates="organizer")

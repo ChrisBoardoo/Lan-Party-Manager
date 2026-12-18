@@ -416,6 +416,52 @@ def queue_announcement(db: Session, announcement) -> None:
     ))
 
 
+def queue_warmup_alert(db: Session, *, creator_id: int, session_id: int, text: str) -> None:
+    """Broadcast a new WAN Warmup alert to opted-in members AND confirm to the creator."""
+    if not _push_on(db):
+        return
+    # Everyone else who opted in to crew announcements
+    _hold(db, Job(
+        audience="announcements", user_id=creator_id, actor_id=None,
+        text=text, url="/", tag=f"warmup-{session_id}", ttl=TTL_S,
+    ))
+    # Echo back to the creator's own push-enabled devices so they have visual confirmation it went out
+    _hold(db, Job(
+        audience="user", user_id=creator_id, actor_id=None,
+        text=text, url="/", tag=f"warmup-{session_id}", ttl=TTL_S,
+    ))
+
+
+def queue_warmup_reminder(db: Session, *, user_id: int, session_id: int, text: str) -> None:
+    """Remind an attendee 15 minutes before their WAN Warmup starts."""
+    if not _push_on(db):
+        return
+    _hold(db, Job(
+        audience="user", user_id=user_id, actor_id=None,
+        text=text, url="/", tag=f"warmup-rem-{session_id}", ttl=1800,
+    ))
+
+
+def queue_achievement(
+    db: Session, *, user_id: int, code: str, xp: int = 0, times_earned: int = 1, tier: int = 1,
+) -> None:
+    """Send an achievement unlocked Web Push directly to the player's devices (no actor prefix)."""
+    if not _push_on(db):
+        return
+    label = code.replace("_", " ").title()
+    suffix = f" (×{times_earned})" if times_earned > 1 else (f" (Tier {tier})" if tier > 1 else "")
+    xp_part = f" · +{xp} XP" if xp > 0 and is_feature_enabled(db, "xp") else ""
+    _hold(db, Job(
+        audience="user",
+        user_id=user_id,
+        actor_id=None,
+        text=f"🏆 {label}{suffix}{xp_part}",
+        url="/profile#achievements",
+        tag=f"ach-{code}-{times_earned}-{tier}",
+        ttl=TTL_S,
+    ))
+
+
 def make_test_job(user_id: int) -> Job:
     """POST /api/push/test: a notification to the member's own devices."""
     return Job(

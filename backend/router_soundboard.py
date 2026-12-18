@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+import achievements
 from auth import get_current_user
 from database import get_db
 from models import AppSetting, User
@@ -144,6 +145,7 @@ def trigger_sound(
         row.value = json.dumps(payload, ensure_ascii=False)
     else:
         db.add(AppSetting(key=LAST_KEY, value=json.dumps(payload, ensure_ascii=False)))
+    achievements.unlock(db, current_user, "soundboard_dj")
     db.commit()
 
     return {

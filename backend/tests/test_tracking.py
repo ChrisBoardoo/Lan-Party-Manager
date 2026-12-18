@@ -119,7 +119,9 @@ def _p(name, region="eu", **kw):
 def _lan_today(client, admin, db, *usernames):
     """A LAN running today with these members "in". The RSVPs go straight to
     the database: attendance is locked from an event's first day."""
-    start = date.today()
+    from event_utils import local_today
+
+    start = local_today(db)
     event_id = client.post(
         "/api/events/",
         json={"title": "LAN", "start_date": start.isoformat(), "end_date": (start + timedelta(days=1)).isoformat()},

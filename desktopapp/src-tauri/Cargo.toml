@@ -1,6 +1,6 @@
 [package]
 name = "lpm-desktop"
-version = "1.7.0"
+version = "1.9.0"
 description = "LAN Party Manager desktop client"
 edition = "2021"
 

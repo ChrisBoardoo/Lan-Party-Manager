@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Optional, List
+from typing import Optional, List, Literal
 from datetime import date, datetime
 from .auth import UserOut, UserPublic
 
@@ -65,6 +65,7 @@ class MediaItemOut(BaseModel):
     caption: Optional[str] = None
     event_id: Optional[int] = None
     uploaded_by: int
+    source: str = "gallery"
     created_at: datetime
     # UserPublic, not UserOut: the gallery shows every item to every member (and
     # the recap's photos can reach a public share link), so nesting UserOut here
@@ -89,6 +90,13 @@ class MediaReact(BaseModel):
 
 # ── Activity & Audit ──────────────────────────────────────────────────────────
 
+class ActivityAchievementOut(BaseModel):
+    code: str
+    times_earned: int = 1
+    tier: int = 1
+    xp_delta: int = 0
+
+
 class ActivityLogOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -106,6 +114,9 @@ class ActivityLogOut(BaseModel):
     # onto this entry's own reactions/reaction_total below — one source of
     # truth per photo, not a second reaction bar per surface it appears on.
     media: Optional[MediaItemOut] = None
+    # Populated only for entity_type == "achievement" (via _hydrate_achievements)
+    # so `description` stays human-readable for older Desktop clients (1.7.0).
+    achievement: Optional[ActivityAchievementOut] = None
     # For a media entry: a mirror of media.reactions/media.reaction_total.
     # For every other activity type (no reaction-bearing entity of its own):
     # this entry's own activity_reactions tally.
@@ -358,6 +369,109 @@ class ChatMessageOut(BaseModel):
     mentions: List[ChatMentionOut] = []
     image_url: Optional[str] = None
     poll: Optional[ChatPollOut] = None
+    warmup: Optional["WarmUpSessionOut"] = None
+
+
+# ── WAN Warmups ───────────────────────────────────────────────────────────────
+
+class WarmUpCreate(BaseModel):
+    game_name: str = Field(..., min_length=1, max_length=60)
+    note: Optional[str] = Field(None, max_length=140)
+    starts_at: datetime
+    max_players: Optional[int] = Field(None, ge=2, le=32)
+    notify_crew: bool = True
+
+    @field_validator("game_name")
+    @classmethod
+    def trim_game(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Game name cannot be empty")
+        return s
+
+    @field_validator("note")
+    @classmethod
+    def trim_note(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class WarmUpRsvpIn(BaseModel):
+    status: Literal["in", "late", "out"]
+
+
+class WarmUpRsvpOut(BaseModel):
+    user_id: int
+    username: str
+    avatar_url: Optional[str] = None
+    status: str
+    updated_at: Optional[datetime] = None
+
+
+class WarmUpSessionOut(BaseModel):
+    id: int
+    created_by: int
+    creator_username: str
+    creator_avatar_url: Optional[str] = None
+    event_id: Optional[int] = None
+    chat_message_id: Optional[int] = None
+    game_name: str
+    note: Optional[str] = None
+    starts_at: datetime
+    expires_at: datetime
+    max_players: Optional[int] = None
+    status: str
+    in_count: int
+    late_count: int
+    my_status: Optional[str] = None
+    rsvps: List[WarmUpRsvpOut] = []
+    recap_posted_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+
+class WarmUpActiveOut(BaseModel):
+    sessions: List[WarmUpSessionOut] = []
+    pre_lan_count: int = 0
+    next_lan_title: Optional[str] = None
+
+
+# ── Achievements (100 Succès & Streaks, 1.8.0 Jalon 5) ────────────────────────
+
+class AchievementItemOut(BaseModel):
+    code: str
+    category: str
+    xp: int
+    repeatable: bool = False
+    max_tier: int = 1
+    secret: bool = False
+    requires_feature: Optional[str] = None
+    unlocked: bool = False
+    tier: int = 0
+    times_earned: int = 0
+    xp_awarded: int = 0
+    progress: int = 0
+    target: int = 1
+    unlocked_at: Optional[datetime] = None
+    last_unlocked_at: Optional[datetime] = None
+
+
+class AchievementSummaryOut(BaseModel):
+    user_id: int
+    username: str
+    unlocked_count: int
+    total_count: int
+    login_streak: int = 0
+    best_login_streak: int = 0
+    items: List[AchievementItemOut] = []
+
+
+class AchievementClientEventIn(BaseModel):
+    event: str = Field(..., min_length=1, max_length=64)
+
+
+ChatMessageOut.model_rebuild()
 
 
 class ChatLanOut(BaseModel):

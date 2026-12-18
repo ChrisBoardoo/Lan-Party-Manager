@@ -79,9 +79,14 @@ export function gamesOfMatch(match: Pick<Match, 'team_a_id' | 'team_b_id'> & { g
  *  allowed on the tournament, and a BO1 match. */
 export function drawsAllowed(
   tournament: Pick<Tournament, 'bracket_type' | 'allow_draws'>,
-  match: Pick<Match, 'best_of'>,
+  match: Pick<Match, 'best_of' | 'stage'>,
 ): boolean {
-  return tournament.bracket_type === 'round_robin' && tournament.allow_draws && match.best_of === 1
+  const stageOk =
+    tournament.bracket_type === 'round_robin' ||
+    ((tournament.bracket_type === 'groups_then_knockout' || tournament.bracket_type === 'swiss') &&
+      match.stage !== 'knockout' &&
+      match.stage !== 'third_place')
+  return stageOk && tournament.allow_draws && match.best_of === 1
 }
 
 /** True when the bracket can still be thrown away and drawn again: matches
@@ -132,10 +137,11 @@ export function formatSettings(
   finalBestOf: number | null,
   allowDraws: boolean,
 ): FormatSettings {
-  const roundRobin = bracketType === 'round_robin'
+  const hasFinal = bracketType === 'single_elimination' || bracketType === 'groups_then_knockout' || bracketType === 'double_elimination'
+  const supportsDraws = bracketType === 'round_robin' || bracketType === 'groups_then_knockout' || bracketType === 'swiss'
   return {
-    best_of: bestOf,
-    final_best_of: roundRobin ? null : finalBestOf,
-    allow_draws: roundRobin && bestOf === 1 ? allowDraws : false,
+    best_of: bracketType === 'ffa_points' ? 1 : bestOf,
+    final_best_of: hasFinal ? finalBestOf : null,
+    allow_draws: supportsDraws && bestOf === 1 ? allowDraws : false,
   }
 }

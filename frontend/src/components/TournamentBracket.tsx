@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronUp, Coins } from 'lucide-react'
+import { ChevronDown, ChevronUp, Coins, Megaphone } from 'lucide-react'
 import { Tournament, Match, MatchPredictionSummary } from '../types'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
@@ -10,6 +10,7 @@ import { apiErrorMessage } from '../lib/apiError'
 import { gamesOfMatch, seriesState } from '../lib/matchSeries'
 import MatchResultDialog, { GameLines, roundName } from './MatchResultDialog'
 import MatchPredictionsBar from './tournaments/MatchPredictionsBar'
+import FfaGrandPrixView from './tournaments/FfaGrandPrixView'
 
 interface TournamentBracketProps {
   tournament: Tournament
@@ -22,6 +23,8 @@ interface MatchCardProps {
   onEnter: (match: Match, mode: 'save' | 'report') => void
   onConfirm: (matchId: number) => void
   onReject: (matchId: number) => void
+  onCall?: (matchId: number) => void
+  callingMatchId?: number | null
   predictionSummary?: MatchPredictionSummary
   xpBalance?: number
   wagerPresets?: number[]
@@ -36,6 +39,8 @@ function MatchCard({
   onEnter,
   onConfirm,
   onReject,
+  onCall,
+  callingMatchId,
   predictionSummary,
   xpBalance,
   wagerPresets,
@@ -121,16 +126,42 @@ function MatchCard({
         </div>
       )}
 
-      {/* Organizer: enter, correct or reopen the result */}
+      {/* Organizer: enter, correct or reopen the result + Call players push */}
       {canEdit && teamA && teamB && (
-        <div className="px-3 py-1 border-t border-border bg-muted/50">
+        <div className="px-3 py-1 border-t border-border bg-muted/50 flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => onEnter(match, 'save')}
-            className={`${actionBtn} text-muted-foreground hover:text-foreground`}
+            className={`${actionBtn} flex-1 text-muted-foreground hover:text-foreground`}
           >
             {hasGames || isDone ? t('tournaments.result.edit') : t('tournaments.result.enter')}
           </button>
+          {!isDone && onCall && (
+            <button
+              type="button"
+              disabled={callingMatchId === match.id}
+              onClick={() => onCall(match.id)}
+              title={
+                match.notified_ready_at
+                  ? t('tournaments.bracketView.calledPlayers')
+                  : t('tournaments.bracketView.callPlayers')
+              }
+              className={`min-h-[36px] px-2 font-mono-label text-[10px] border inline-flex items-center gap-1 transition-colors disabled:opacity-50 ${
+                match.notified_ready_at
+                  ? 'border-accent/50 text-accent bg-accent/10 hover:bg-accent/20'
+                  : 'border-border text-muted-foreground hover:text-accent hover:border-accent/60'
+              }`}
+            >
+              <Megaphone size={11} />
+              <span>
+                {callingMatchId === match.id
+                  ? t('tournaments.bracketView.calling')
+                  : match.notified_ready_at
+                    ? t('tournaments.bracketView.calledPlayers')
+                    : t('tournaments.bracketView.callPlayers')}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -281,6 +312,34 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
 
   const handleReject = (matchId: number) => run(() => tournamentsApi.rejectReport(tournament.id, matchId))
 
+  const [callingMatchId, setCallingMatchId] = useState<number | null>(null)
+  const handleCall = async (matchId: number) => {
+    setCallingMatchId(matchId)
+    try {
+      const res = await tournamentsApi.callMatch(tournament.id, matchId)
+      push(t('tournaments.bracketView.calledToast', { count: res.notified }), 'success')
+      onUpdate()
+    } catch (e) {
+      push(apiErrorMessage(e, t), 'error')
+    } finally {
+      setCallingMatchId(null)
+    }
+  }
+
+  if (tournament.bracket_type === 'ffa_points') {
+    if (tournament.status === 'pending' && !(tournament.ffa_results?.length)) {
+      return (
+        <div className="text-center py-16 border border-border">
+          <p className="font-mono-label text-muted-foreground mb-2">{t('tournaments.bracketView.noBracketsGenerated')}</p>
+          <p className="text-sm text-muted-foreground">
+            {t('tournaments.bracketView.addTeamsHint')}
+          </p>
+        </div>
+      )
+    }
+    return <FfaGrandPrixView tournament={tournament} canEdit={canEdit} onUpdate={onUpdate} />
+  }
+
   if (tournament.matches.length === 0) {
     return (
       <div className="text-center py-16 border border-border">
@@ -290,6 +349,120 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
         </p>
       </div>
     )
+  }
+
+  const renderColumns = (subset: Match[], flatGap: boolean) => {
+    const rns = Array.from(new Set(subset.map((m) => m.round_number))).sort((a, b) => a - b)
+    const minRn = rns[0] ?? 1
+    return (
+      <div className="overflow-x-auto scrollbar-thin pb-3">
+        <div className="flex gap-8 items-start min-w-max">
+          {rns.map((rn) => {
+            const roundMatches = subset
+              .filter((m) => m.round_number === rn)
+              .sort((a, b) => a.match_number - b.match_number)
+            return (
+              <div key={rn} className="flex flex-col gap-2">
+                <div className="font-mono-label text-accent text-center pb-2 border-b border-border">
+                  {roundMatches[0] ? roundName(roundMatches[0], t) : ''}
+                </div>
+                <div
+                  className="flex flex-col"
+                  style={{ gap: `${flatGap ? 8 : Math.min(64, Math.pow(2, rn - minRn) * 8)}px` }}
+                >
+                  {roundMatches.map((match) => (
+                    <MatchCard
+                      key={match.id}
+                      match={match}
+                      canEdit={canEdit}
+                      onEnter={(m, mode) => setEntry({ matchId: m.id, mode })}
+                      onConfirm={handleConfirm}
+                      onReject={handleReject}
+                      onCall={handleCall}
+                      callingMatchId={callingMatchId}
+                      predictionSummary={predictionsEnabled ? predByMatch[match.id] : undefined}
+                      xpBalance={xpBalance}
+                      wagerPresets={wagerPresets}
+                      onPredictionUpdated={handlePredictionUpdated}
+                    />
+                  ))}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  const renderBracketContent = () => {
+    if (tournament.bracket_type === 'double_elimination') {
+      const wb = tournament.matches.filter((m) => m.stage === 'winner')
+      const lb = tournament.matches.filter((m) => m.stage === 'loser')
+      const gf = tournament.matches.filter((m) => m.stage === 'grand_final' || m.stage === 'grand_final_reset')
+      return (
+        <div className="space-y-6">
+          {wb.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-mono-label text-xs text-accent border-l-2 border-accent pl-2">{t('tournaments.bracketView.winnerBracket')}</p>
+              {renderColumns(wb, false)}
+            </div>
+          )}
+          {lb.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-mono-label text-xs text-muted-foreground border-l-2 border-border pl-2">{t('tournaments.bracketView.loserBracket')}</p>
+              {renderColumns(lb, true)}
+            </div>
+          )}
+          {gf.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-mono-label text-xs text-accent border-l-2 border-accent pl-2">{t('tournaments.bracketView.grandFinal')}</p>
+              {renderColumns(gf, true)}
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    if (tournament.bracket_type === 'groups_then_knockout') {
+      const groupMatches = tournament.matches.filter((m) => m.stage === 'group')
+      const koMatches = tournament.matches.filter((m) => m.stage === 'knockout' || m.stage === 'third_place')
+      const groupIndices = Array.from(
+        new Set(groupMatches.map((m) => m.group_index).filter((g): g is number => g != null)),
+      ).sort((a, b) => a - b)
+
+      return (
+        <div className="space-y-6">
+          {groupIndices.length > 0 && (
+            <div className="space-y-4">
+              <p className="font-mono-label text-xs text-accent border-l-2 border-accent pl-2">{t('tournaments.bracketView.groupStage')}</p>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {groupIndices.map((gi) => {
+                  const gMatches = groupMatches.filter((m) => m.group_index === gi)
+                  const groupLetter = String.fromCharCode(65 + gi)
+                  return (
+                    <div key={gi} className="border border-border bg-background/50 p-3 space-y-3">
+                      <p className="font-mono-label text-xs text-foreground">
+                        {t('tournaments.bracketView.groupN', { name: groupLetter })}
+                      </p>
+                      {renderColumns(gMatches, true)}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          {koMatches.length > 0 && (
+            <div className="space-y-2">
+              <p className="font-mono-label text-xs text-accent border-l-2 border-accent pl-2">{t('tournaments.bracketView.playoffsStage')}</p>
+              {renderColumns(koMatches, false)}
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    return renderColumns(tournament.matches, isRoundRobin || tournament.bracket_type === 'swiss')
   }
 
   return (
@@ -304,44 +477,8 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
           </span>
         </div>
       )}
-      <div className="overflow-x-auto scrollbar-thin pb-4">
-      <div className="flex gap-8 items-start min-w-max">
-        {rounds.map((rn) => {
-          const roundMatches = matchesByRound(rn)
 
-          return (
-            <div key={rn} className="flex flex-col gap-2">
-              {/* Round header */}
-              <div className="font-mono-label text-accent text-center pb-2 border-b border-border">
-                {roundMatches[0] ? roundName(roundMatches[0], t) : ''}
-              </div>
-
-              {/* Matches: spread out round after round in a bracket; a
-                  round-robin's rounds are plain lists (the doubling gap
-                  reached 512 px by round 7). */}
-              <div
-                className="flex flex-col"
-                style={{ gap: `${isRoundRobin ? 8 : Math.pow(2, rn - 1) * 8}px` }}
-              >
-                {roundMatches.map((match) => (
-                  <MatchCard
-                    key={match.id}
-                    match={match}
-                    canEdit={canEdit}
-                    onEnter={(m, mode) => setEntry({ matchId: m.id, mode })}
-                    onConfirm={handleConfirm}
-                    onReject={handleReject}
-                    predictionSummary={predictionsEnabled ? predByMatch[match.id] : undefined}
-                    xpBalance={xpBalance}
-                    wagerPresets={wagerPresets}
-                    onPredictionUpdated={handlePredictionUpdated}
-                  />
-                ))}
-              </div>
-            </div>
-          )
-        })}
-      </div>
+      {renderBracketContent()}
 
       {entry && entryMatch && (
         <MatchResultDialog
@@ -352,7 +489,6 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
           onDone={onUpdate}
         />
       )}
-      </div>
     </div>
   )
 }

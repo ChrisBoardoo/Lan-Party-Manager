@@ -249,6 +249,10 @@ def finish(db: Session, user: User, game_id: int, moves: List[str], end: str) ->
             raise HTTPException(409, "The game didn't end that way")
         result = "draw" if winner == "draw" else "win" if winner == game.color else "loss"
     _close(game, _rating_row(db, user.id), result, reason, moves, _now())
+    import achievements
+
+    db.flush()
+    achievements.sync_user_achievements(db, user, notify=True)
     db.commit()
     return game
 
