@@ -1,0 +1,67 @@
+name: Propose a LAN Game
+description: Suggest a game to add to the LAN Games Catalog (lanpartymanager.com/games)
+title: "[Game]: "
+labels: ["games-catalog"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help expand the built-in **LAN Games Catalog** (currently 203 games sorted by player count)!
+        Approved games are added to `games.json` in the next update.
+
+  - type: input
+    id: game_name
+    attributes:
+      label: Game Name
+      placeholder: "e.g. FlatOut 2, Wreckfest, Chivalry 2..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: player_tier
+    attributes:
+      label: Max Players per Match / Server
+      options:
+        - "4 players"
+        - "8 players"
+        - "16 players"
+        - "32 players"
+        - "64 players"
+        - "100+ players"
+        - "Persistent dedicated server (survival / coop)"
+    validations:
+      required: true
+
+  - type: input
+    id: genre
+    attributes:
+      label: Genre
+      placeholder: "e.g. Arcade Racing, Arena FPS, Co-op Survival"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: lan_mode
+    attributes:
+      label: LAN / Hosting Mode
+      options:
+        - True offline LAN (no internet required)
+        - Self-hosted dedicated server (SteamCMD / Docker)
+        - Private online lobby (internet required)
+    validations:
+      required: true
+
+  - type: textarea
+    id: hosting_notes
+    attributes:
+      label: Dedicated server details (optional)
+      description: SteamCMD AppID, default ports, Docker image, or gotchas your crew ran into.
+      placeholder: "e.g. SteamCMD AppID 123456, UDP 27015, works cleanly on Linux amd64."
+
+  - type: textarea
+    id: why_fun
+    attributes:
+      label: Why is it great at a LAN? (1–2 sentences)
+      placeholder: "e.g. Instant chaos, runs on any laptop, great late-night filler between tournaments."
+    validations:
+      required: true

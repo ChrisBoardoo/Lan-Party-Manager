@@ -1,0 +1,32 @@
+name: Feature Request
+description: Suggest an improvement for friend-group LAN parties
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        LAN Party Manager is built for **private friend-group LANs (6–30 players)**, not public ticketing events.
+        Tell us what pain point this solves for your crew!
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve during a LAN?
+      placeholder: "e.g. When we run a 10-player tournament..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How would you expect it to work?
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Crew size & extra context (optional)
+      placeholder: "e.g. Crew of 12, self-hosted on a Pi 5..."

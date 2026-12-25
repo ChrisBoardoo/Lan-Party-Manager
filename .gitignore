@@ -7,11 +7,14 @@ data/
 uploads/
 .claude
 
-# ── Markdown — only README.md, commands.md and update/ patchnotes are tracked ─
+# ── Markdown — only README.md, community files, commands.md and update/ patchnotes are tracked ─
 *.md
 md/
 !README.md
 !README_FR.md
+!SECURITY.md
+!CONTRIBUTING.md
+!CODE_OF_CONDUCT.md
 !commands.md
 !update/*.md
 

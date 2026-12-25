@@ -1,0 +1,58 @@
+name: Bug Report
+description: Something broke during setup or during your LAN
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check [Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions) first if it's a setup question.
+        **For security vulnerabilities, use [Private Vulnerability Reporting](https://github.com/ChrisBoardoo/Lan-Party-Manager/security/advisories/new) instead.**
+
+  - type: input
+    id: version
+    attributes:
+      label: LPM Version
+      description: Found in Settings → About or your Docker image tag.
+      placeholder: "e.g. 1.9.0 (or latest pulled on 2026-12-25)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Host Environment
+      options:
+        - Raspberry Pi (arm64)
+        - Linux server / NAS (amd64)
+        - Windows / macOS (Docker Desktop)
+        - Windows Desktop App (.msi)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click '...'
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots (optional)
+      description: Paste `docker compose logs backend --tail 50` (remove any secrets or private URLs first).
+      render: text

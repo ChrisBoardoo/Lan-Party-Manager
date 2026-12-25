@@ -1,65 +1,79 @@
 <div align="center">
 
-<img src="assets/images/favicon_LPM.png" alt="LAN Party Manager logo" width="200" height="200" />
+<img src="assets/images/favicon_LPM.png" alt="LAN Party Manager logo" width="180" height="180" />
 
 # LAN Party Manager
 
-**The self-hosted HQ for your LAN party weekends.**
-Invites, brackets, shared costs, photos, big-screen hype — on a box you own.
+**Free, open-source, self-hosted app for groups of friends (6–30 players) who run their own LAN parties:**
+invites, brackets, cost splitting by nights stayed, 3D seating, photos, and a projector screen — on a Raspberry Pi, with no account anywhere.
 
-[![Version](https://img.shields.io/badge/version-1.9.0-FF3D00?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.9.0-FF3D00?style=flat-square)](https://github.com/ChrisBoardoo/Lan-Party-Manager/releases/latest)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-4C566A?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#)
+[![Platform](https://img.shields.io/badge/platform-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#get-it-running-5-minutes)
 [![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/crosswax/lanpartymanager-backend)
 [![i18n](https://img.shields.io/badge/i18n-EN%20%7C%20FR-3B82F6?style=flat-square)](#)
 
-[Website](https://lanpartymanager.com) · [Docker Hub](https://hub.docker.com/r/crosswax/lanpartymanager-backend) · [Desktop app](https://lanpartymanager.com/#desktop) · [Full technical docs](docs/README.md) · [Version française](README_FR.md)
+[Website](https://lanpartymanager.com) · [LAN Games Catalog (203)](https://lanpartymanager.com/games/) · [Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions) · [Docker Hub](https://hub.docker.com/r/crosswax/lanpartymanager-backend) · [Technical Docs](docs/README.md) · [Version française](README_FR.md)
 
 </div>
 
 ---
 
-## The origin story
-
-We've been throwing LAN parties **since 2015**. Somewhere along the way, organizing them
-turned into a second job: a spreadsheet for the money, a Discord thread for the RSVPs, a
-whiteboard for the bracket, and someone's phone holding all the photos hostage.
-
-We were playing **Spreadsheet Simulator** more than we were playing games.
-
-LPM fixes that. One app, on your own machine, that follows the whole weekend: who's coming
-and when, who owes what, who won, who brought the projector, and which photo of the pizza
-got the most 🔥. **No cloud, no account with anyone, no telemetry, no subscription.** Your
-crew's chaos stays on your box.
-
-## What's in the box
-
-| | |
-|---|---|
-| 🎟️ **Invites & RSVP** | Per-event invite codes (QR-shareable, revocable). Arrival/departure dates feed everything else. |
-| 🏆 **Tournaments** | Single-elim brackets & round-robins, team or solo, for any game. Scores in, standings out, champion on the big screen. |
-| 💸 **Treasury** | Pro-rata cost splitting by *nights actually stayed*. The "who owes what" argument, retired forever. |
-| 📸 **Media vault** | Shared photo/video gallery with emoji reactions and video thumbnails. |
-| 📺 **Big-screen kiosk** | A token-authorized projector page: live matches, arrivals, photo wall, trophy ceremonies with confetti. |
-| 🗓️ **Planning** | Propose time blocks, vote, lock the schedule. The projector counts down to the next one. |
-| 🎮 **The rest** | Twitch embeds, Discord SSO & announcements, gear checklist ("who brings the switch?"), groceries, trophies, post-event recap… **30+ features**, each one switchable off. |
-
-Bilingual **EN/FR**, per player. Full tour — including a playable demo of LPM's built-in chess bot — on the [website](https://lanpartymanager.com).
-
-## Screenshots
-
 <p align="center">
   <img src="docs/screenshots/lpm-hub-desktop.webp" alt="LAN Party Manager Hub on desktop" width="100%" />
 </p>
 
-| Desktop — LAN & RSVP | Mobile PWA — LAN & Chess bot |
+## Who it's for (and who it's not for)
+
+We've been running friend-group LAN parties **since 2015**, and got tired of playing *Spreadsheet Simulator* across Tricount, Challonge, WhatsApp, and three Discord threads.
+
+| LAN Party Manager **is** for | LAN Party Manager **is NOT** for |
 |---|---|
-| <img src="docs/screenshots/lpm-lan-event-desktop.webp" alt="LAN event card on desktop" width="100%" /> | <img src="docs/screenshots/lpm-lan-event-mobile.webp" alt="LAN event card on iOS PWA" width="48%" /> <img src="docs/screenshots/lpm-chess-game-mobile.webp" alt="Chess bot on iOS PWA" width="48%" /> |
+| Private crews of **6 to 30 friends** running their own weekend LANs | Public 300-seat LANs needing paid ticketing & checkout (check out **BYCEPS** or **Eventula**) |
+| Self-hosters who want one **Docker + SQLite** box (Raspberry Pi 4/5 or any PC) | A hosted SaaS — there is no cloud tier, no subscription, and zero telemetry |
+| Crews who already use **Discord** (LPM connects to it with SSO & announcements) | A Discord replacement — keep your voice channels where they are |
 
-## Get it running (~10 minutes)
+## What's in the box
 
-You need [Docker](https://docs.docker.com/get-docker/). A laptop, a spare PC or a
-**Raspberry Pi 4/5** is plenty — images ship for amd64 and arm64.
+Every optional module can be switched off in Admin Settings (3 quick presets: *Essential*, *Friends LAN*, *Full Crew*) so your instance stays as minimal or playful as your crew wants.
+
+| | |
+|---|---|
+| 🎟️ **Invites & RSVP** | Revocable per-event invite codes & QR links. Arrival/departure dates feed everything else. |
+| 💸 **Pro-rata Treasury** | Log shared expenses; everyone pays strictly for the *nights they actually stayed*. Exportable audit trail. |
+| 🏆 **6 Tournament Formats** | Single & Double Elimination, Groups → Playoffs, Round-Robin, Swiss, and Grand Prix FFA (BO1/BO3/BO5, custom finals, XP predictions). |
+| 🗺️ **3D Venue Floorplan** | Draw your room to scale, place tables/switches/projectors, configure 1–2 monitors (22"–55") per seat, book seats in 2D/3D, and check in on Day-D. |
+| 📺 **Big-Screen Kiosk** | Token-authorized projector mode: live matches, standings, 3D room view, `#LoveWall` photo drops, soundboard jingles, and trophy ceremonies with confetti. |
+| 📸 **Media, Wrapped & Logistics** | Shared photo/video vault, post-LAN Wrapped poster (PNG export), calendar planning, gear pledges, groceries, meals & chefs, and carpool with PC trunk counters. |
+| 🔥 **Year-round Crew Life** | Craving Chat, WAN Warm-Ups, 100 achievements, LAN Bingo, async chess + 400–1600 Elo bots, collectible Souvenir cards, and a [203-game LAN catalog](https://lanpartymanager.com/games/). |
+
+Bilingual **EN/FR**, chosen per player. Installable as a **mobile PWA** (iOS/Android with Web Push).
+
+## Screenshots
+
+| 3D Venue Floorplan & Seating | Big-Screen Kiosk (`#LoveWall` & Live Mode) |
+|---|---|
+| <img src="docs/screenshots/lpm-floorplan-3d-desktop.webp" alt="Interactive 3D venue floorplan" width="100%" /> | <img src="docs/screenshots/lpm-kiosk-desktop.webp" alt="Big-screen projector Kiosk" width="100%" /> |
+
+| Desktop — LAN HQ & Logistics | Mobile PWA — Hub & LAN View |
+|---|---|
+| <img src="docs/screenshots/lpm-lan-event-desktop.webp" alt="LAN event HQ on desktop" width="100%" /> | <img src="docs/screenshots/lpm-hub-mobile.webp" alt="Hub on mobile PWA" width="48%" /> <img src="docs/screenshots/lpm-lan-event-mobile.webp" alt="LAN view on mobile PWA" width="48%" /> |
+
+## Try it in 1 command (Demo with sample data)
+
+Want to click through an 8-player crew, two LANs, a 3D room layout, a BO3 bracket, pro-rata expenses, and stats curves without touching your own data?
+
+```bash
+git clone https://github.com/ChrisBoardoo/Lan-Party-Manager.git && cd Lan-Party-Manager
+docker compose -f docker-compose.demo.yml up --build
+```
+
+Open **http://localhost:3001** and sign in as **`Nova`** (admin) or **`Mizu`** (treasurer) with password **`lanparty-demo`**.
+When you're done, wipe everything cleanly with `docker compose -f docker-compose.demo.yml down -v`.
+
+## Get it running (~5 minutes)
+
+You only need [Docker](https://docs.docker.com/get-docker/). Any laptop, NAS, or **Raspberry Pi 4/5** is plenty — multi-arch images ship for `linux/amd64` and `linux/arm64`, and SQLite means zero external database to administer.
 
 ### Option A — Docker Compose
 
@@ -104,83 +118,53 @@ services:
 docker compose up -d
 ```
 
-Open **http://localhost:3001** — GG, you're live.
+Open **http://localhost:3001** — the **first account created becomes admin**. Everyone else joins with a revocable per-event invite code or QR.
 
 ### Option B — Portainer stack
 
-Paste the same YAML as a Portainer stack. Portainer silently resolves `${VAR:-default}`
-to an *empty* value — since 1.3.4 that's fine for `SECRET_KEY`: LPM generates its own key
-and keeps it in `./data/secret_key`. What's *not* fine is pasting an example value: the
-backend refuses known example keys and anything under 16 characters, and the resulting
-nginx 502 looks exactly like "login is broken". Ask us how we know.
+Paste the same YAML as a Portainer stack. Leaving `SECRET_KEY` empty lets LPM generate and persist its own key in `./data/secret_key` (never paste a short example key: the backend rejects keys under 16 characters).
 
-### First login
+### Backups & Upgrading
 
-The **first account created becomes admin**. Everyone after that joins with an invite
-code you generate per event — share it as a QR, revoke it anytime. Backups (database +
-uploads) are one click in Settings, restore too.
-
-### Try with demo data
-
-Want to explore LPM populated with an 8-player crew, two LANs, a BO3 bracket, pro-rata
-expenses, Craving Chat poll and multi-LAN LoL curves right away? On a **fresh** database:
-
-```bash
-python scripts/seed_demo.py --db sqlite:///./data/lanparty.db
-```
-
-Sign in as **`Nova`** (admin) or **`Mizu`** (treasurer) with password `lanparty-demo`.
-The script refuses to touch a non-empty database unless `--force` is passed.
-
-### Upgrading
-
-1. Download a one-click backup from **Settings → Data & Backups**.
-2. Pull the new images and recreate the containers — database migrations run automatically on startup:
+- **Backups:** one-click full archive (SQLite DB + uploads) and one-click restore in **Settings → Data & Backups**, plus optional encrypted cloud sync via `rclone`.
+- **Upgrading:** grab a backup first, then pull and recreate — Alembic migrations run automatically on startup:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-## Desktop app (Windows) 🖥️
+## Optional Windows Desktop App 🖥️
 
-For crews who'd rather not keep a browser tab open: a native tray client that wraps
-**your** instance — same login, same everything.
+A lightweight Tauri/Rust tray client that wraps **your** instance — completely optional:
 
-- Point it at your server's URL once, like picking a Slack workspace.
-- Native toasts for matches, announcements, chat and trophies. Click one, land on the page.
-- Automatic **League of Legends** and **World of Warships** stats captured during the LAN.
-- Quietly hibernates in the tray to keep RAM usage minimal while you play (with a **Clear Cache & Reload** tray action).
-- Auto-updates itself between editions.
+- Native desktop toasts for matches, announcements, chat, and trophies.
+- Automatic local match tracking for **League of Legends** (local LCU), **Counter-Strike 2** (official Valve GSI on `127.0.0.1`), and **World of Warships** — zero memory reading, zero injection, all stats stay on your server.
+- Minimal RAM footprint while gaming, with built-in auto-updates.
 
-**[Download the installer →](https://lanpartymanager.com/#desktop)** (Windows 10/11, x64, .msi)
+**[Download the Windows installer (.msi) →](https://lanpartymanager.com/#desktop)**
 
-## Going deeper 🤿
+## Going deeper
 
-The full technical documentation — configuration, API reference, roles & permissions,
-the pro-rata math, troubleshooting, project structure — lives in
-**[docs/README.md](docs/README.md)**.
+- **Full technical docs** (configuration, API, roles, pro-rata math, troubleshooting): **[docs/README.md](docs/README.md)**
+- **Honest FAQ** ("Why SQLite?", "Smells vibecoded?", "Where's the catch?"): **[lanpartymanager.com/#faq](https://lanpartymanager.com/#faq)**
+- **Security policy & private reporting:** **[SECURITY.md](SECURITY.md)**
 
-Spicier questions ("Why SQLite?", "Smells vibecoded?", "A 250 MB backend image?") get
-straight answers in the **[website FAQ](https://lanpartymanager.com/#faq)**.
+## Support, Issues & Contributing
+
+- **Questions & "Show your LAN":** [GitHub Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions)
+- **Bugs & feature ideas:** [Open an Issue](https://github.com/ChrisBoardoo/Lan-Party-Manager/issues/new/choose) — response target: **within 48 hours**.
+- **Add a game to the 203-game LAN catalog:** use the **[Propose a LAN Game](https://github.com/ChrisBoardoo/Lan-Party-Manager/issues/new?template=propose_game.yml)** form.
+- **About Pull Requests:** this public repository receives a clean snapshot of each release (development happens in a private repo), so PRs cannot be merged as-is. See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)**.
 
 ## License
 
-**AGPL-3.0** — see [LICENSE](LICENSE). Versions up to 1.3.2 were private testing; the move to
-AGPL-3.0 starts with 1.3.3. Run it, fork it, improve it — if you serve a modified
-version to your crew, share the changes. That's the deal.
-
-## Contributing
-
-Issues are very welcome — bugs, ideas, "this broke at our LAN" stories. Pull requests
-aren't accepted for now: this public repo receives a snapshot of each release, and
-development happens elsewhere, so a PR couldn't be merged as-is anyway.
+**AGPL-3.0** — see [LICENSE](LICENSE). Free forever, no paid tier, no telemetry. Your data is a SQLite file and an uploads folder on your own machine — if you ever stop using LPM, you keep everything.
 
 ---
 
 <div align="center">
 
-Made by **[CrossWax](https://www.crosswax.net)** with a crew of LAN regulars — built for
-our own weekends first, sped up immensely by [Claude Code](https://claude.com/claude-code)
-since July 2026. **Now go frag, the spreadsheet is handled.**
+Made by **CrossWax** ([GitHub: `ChrisBoardoo`](https://github.com/ChrisBoardoo) · [Docker Hub: `crosswax`](https://hub.docker.com/u/crosswax) · [lanpartymanager.com](https://lanpartymanager.com)) with a crew of 8 LAN regulars.<br/>
+Running in production on a Raspberry Pi since summer 2026 — built with AI assistance ([Claude Code](https://claude.com/claude-code) since July 2026), backed by automated tests and monthly security reviews.
 
 </div>

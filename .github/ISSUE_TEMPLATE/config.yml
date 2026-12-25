@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions, Setup Help & Show Your LAN
+    url: https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions
+    about: Ask Docker/Raspberry Pi setup questions or share how your crew uses LAN Party Manager.
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/ChrisBoardoo/Lan-Party-Manager/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.

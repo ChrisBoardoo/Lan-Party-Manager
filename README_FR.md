@@ -1,65 +1,79 @@
 <div align="center">
 
-<img src="assets/images/favicon_LPM.png" alt="Logo LAN Party Manager" width="200" height="200" />
+<img src="assets/images/favicon_LPM.png" alt="Logo LAN Party Manager" width="180" height="180" />
 
 # LAN Party Manager
 
-**Le QG auto-hébergé de vos week-ends LAN.**
-Invitations, brackets, frais partagés, photos, hype sur grand écran — sur une machine à vous.
+**Une app gratuite, libre et auto-hébergée pour les bandes d'amis (6 à 30 joueurs) qui organisent leurs LAN :**
+invitations, tournois, partage des frais au prorata des nuits, plan de salle 3D, photos et écran projecteur — sur un Raspberry Pi, sans compte chez personne.
 
-[![Version](https://img.shields.io/badge/version-1.9.0-FF3D00?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.9.0-FF3D00?style=flat-square)](https://github.com/ChrisBoardoo/Lan-Party-Manager/releases/latest)
 [![Licence](https://img.shields.io/badge/licence-AGPL--3.0-4C566A?style=flat-square)](LICENSE)
-[![Plateforme](https://img.shields.io/badge/plateforme-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#)
+[![Plateforme](https://img.shields.io/badge/plateforme-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#installation-5-minutes)
 [![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/crosswax/lanpartymanager-backend)
 [![i18n](https://img.shields.io/badge/i18n-FR%20%7C%20EN-3B82F6?style=flat-square)](#)
 
-[Site web](https://lanpartymanager.com/fr/) · [Docker Hub](https://hub.docker.com/r/crosswax/lanpartymanager-backend) · [App desktop](https://lanpartymanager.com/fr/#desktop) · [Doc technique complète](docs/README_FR.md) · [English version](README.md)
+[Site web](https://lanpartymanager.com/fr/) · [Catalogue de 203 jeux LAN](https://lanpartymanager.com/fr/games/) · [Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions) · [Docker Hub](https://hub.docker.com/r/crosswax/lanpartymanager-backend) · [Doc technique](docs/README_FR.md) · [English version](README.md)
 
 </div>
 
 ---
 
-## L'histoire d'origine
-
-On organise des LAN parties **depuis 2015**. À force, l'organisation était devenue un
-deuxième boulot : un tableur pour l'argent, un fil Discord pour les RSVP, un tableau blanc
-pour le bracket, et les photos prises en otage sur le téléphone de quelqu'un.
-
-On jouait plus au **Simulateur de Tableur** qu'aux vrais jeux.
-
-LPM règle ça. Une seule app, sur votre propre machine, qui suit tout le week-end : qui
-vient et quand, qui doit quoi, qui a gagné, qui apporte le projecteur, et quelle photo de
-la pizza a récolté le plus de 🔥. **Pas de cloud, aucun compte à créer, pas de télémétrie,
-pas d'abonnement.** Le chaos de votre équipe reste chez vous.
-
-## Ce qu'il y a dans la boîte
-
-| | |
-|---|---|
-| 🎟️ **Invitations & RSVP** | Codes d'invitation par événement (partageables en QR, révocables). Les dates d'arrivée/départ alimentent tout le reste. |
-| 🏆 **Tournois** | Brackets à élimination directe & round-robins, en équipe ou en solo, pour n'importe quel jeu. Les scores entrent, le classement sort, le champion passe sur grand écran. |
-| 💸 **Trésorerie** | Partage des frais au prorata des *nuits réellement passées*. Le débat « qui doit quoi », enterré pour de bon. |
-| 📸 **Médiathèque** | Galerie photo/vidéo partagée, réactions emoji et miniatures vidéo. |
-| 📺 **Kiosque grand écran** | Une page projecteur autorisée par jeton : matchs en cours, arrivées, mur de photos, cérémonies de trophées avec confettis. |
-| 🗓️ **Planning** | Proposez des créneaux, votez, verrouillez le programme. Le projecteur affiche le compte à rebours du prochain. |
-| 🎮 **Et le reste** | Streams Twitch, connexion et annonces Discord, checklist matériel (« qui apporte le switch ? »), courses, trophées, récap d'après-LAN… **30+ fonctionnalités**, chacune désactivable. |
-
-Bilingue **FR/EN**, au choix de chaque joueur. Visite complète — avec le bot d'échecs intégré jouable en direct — sur le [site](https://lanpartymanager.com/fr/).
-
-## Captures d'écran
-
 <p align="center">
   <img src="docs/screenshots/lpm-hub-desktop.webp" alt="Hub LAN Party Manager sur desktop" width="100%" />
 </p>
 
-| Desktop — LAN & RSVP | PWA Mobile — LAN & Bot d'échecs |
+## Pour qui (et pas pour qui)
+
+On organise des LAN entre amis **depuis 2015**, et on en avait marre de jouer au *Simulateur de Tableur* entre Tricount, Challonge, WhatsApp et trois fils Discord.
+
+| LAN Party Manager **est** fait pour | LAN Party Manager **n'est PAS** fait pour |
 |---|---|
-| <img src="docs/screenshots/lpm-lan-event-desktop.webp" alt="Carte LAN sur desktop" width="100%" /> | <img src="docs/screenshots/lpm-lan-event-mobile.webp" alt="Carte LAN sur PWA iOS" width="48%" /> <img src="docs/screenshots/lpm-chess-game-mobile.webp" alt="Bot d'échecs sur PWA iOS" width="48%" /> |
+| Les bandes privées de **6 à 30 amis** qui organisent leurs week-ends LAN | Les LAN publiques de 300 places avec billetterie payante (regarder **BYCEPS** ou **Eventula**) |
+| L'auto-hébergement simple en **Docker + SQLite** (Raspberry Pi 4/5 ou n'importe quel PC) | Un service SaaS : pas d'offre payante, pas d'abonnement, zéro télémétrie |
+| Les groupes qui utilisent déjà **Discord** (connexion SSO et annonces intégrées) | Remplacer Discord : gardez vos salons vocaux là où ils sont |
 
-## Installation (~10 minutes)
+## Ce qu'il y a dans la boîte
 
-Il vous faut [Docker](https://docs.docker.com/get-docker/). Un portable, un PC qui traîne
-ou un **Raspberry Pi 4/5** suffisent largement — les images existent en amd64 et arm64.
+Chaque module optionnel se désactive dans les réglages Admin (3 préréglages rapides : *Essentiel*, *LAN entre amis*, *Crew complète*) pour garder l'app aussi simple que souhaité.
+
+| | |
+|---|---|
+| 🎟️ **Invitations & RSVP** | Codes d'invitation et QR révocables par événement. Les dates d'arrivée/départ alimentent tout le reste. |
+| 💸 **Trésorerie au prorata** | Saisissez les dépenses ; chacun paie au prorata des *nuits réellement passées*. Export complet inclus. |
+| 🏆 **6 formats de tournois** | Élimination simple et double, Poules → Playoffs, Round-Robin, Suisse et Grand Prix FFA (BO1/BO3/BO5, finales personnalisées, pronostics XP). |
+| 🗺️ **Plan de salle 3D** | Dessinez votre salle à l'échelle, placez tables/switchs/projecteur, configurez 1–2 écrans (22"–55") par poste, réservez en 2D/3D et faites le check-in Jour J. |
+| 📺 **Kiosque grand écran** | Page projecteur sécurisée par jeton : matchs en direct, classements, plan 3D, `#LoveWall` photo, soundboard et remise des trophées avec confettis. |
+| 📸 **Médias, Wrapped & Logistique** | Galerie photo/vidéo partagée, poster LAN Wrapped exportable en PNG, planning agenda, matériel, courses, repas & chefs, covoiturage avec compteur de coffres PC. |
+| 🔥 **Vie du crew toute l'année** | Craving Chat, WAN Warm-Ups, 100 succès, Bingo LAN, échecs asynchrones + bots 400–1600 Elo, cartes Souvenirs et [catalogue de 203 jeux LAN](https://lanpartymanager.com/fr/games/). |
+
+Bilingue **FR/EN** au choix de chaque joueur. Installable en **PWA mobile** (iOS/Android avec notifications Web Push).
+
+## Captures d'écran
+
+| Plan de salle 3D & réservation de sièges | Kiosque grand écran (`#LoveWall` & Live) |
+|---|---|
+| <img src="docs/screenshots/lpm-floorplan-3d-desktop.webp" alt="Plan de salle 3D interactif" width="100%" /> | <img src="docs/screenshots/lpm-kiosk-desktop.webp" alt="Kiosque projecteur grand écran" width="100%" /> |
+
+| Desktop — QG de la LAN & Logistique | PWA Mobile — Hub & Vue LAN |
+|---|---|
+| <img src="docs/screenshots/lpm-lan-event-desktop.webp" alt="Vue LAN sur desktop" width="100%" /> | <img src="docs/screenshots/lpm-hub-mobile.webp" alt="Hub sur PWA mobile" width="48%" /> <img src="docs/screenshots/lpm-lan-event-mobile.webp" alt="Vue LAN sur PWA mobile" width="48%" /> |
+
+## Essayer en 1 commande (Démo pré-remplie)
+
+Envie de tester une bande de 8 joueurs, deux LAN, un plan 3D, un bracket BO3, des dépenses au prorata et des courbes de stats sans toucher à vos données ?
+
+```bash
+git clone https://github.com/ChrisBoardoo/Lan-Party-Manager.git && cd Lan-Party-Manager
+docker compose -f docker-compose.demo.yml up --build
+```
+
+Ouvrez **http://localhost:3001** et connectez-vous en **`Nova`** (admin) ou **`Mizu`** (trésorier) avec le mot de passe **`lanparty-demo`**.
+Pour tout nettoyer ensuite : `docker compose -f docker-compose.demo.yml down -v`.
+
+## Installation (~5 minutes)
+
+Il vous suffit de [Docker](https://docs.docker.com/get-docker/). Un portable, un NAS ou un **Raspberry Pi 4/5** suffisent — images multi-arch `linux/amd64` et `linux/arm64`, avec SQLite (aucun serveur de base de données à administrer).
 
 ### Option A — Docker Compose
 
@@ -104,88 +118,53 @@ services:
 docker compose up -d
 ```
 
-Ouvrez **http://localhost:3001** — GG, c'est en ligne.
+Ouvrez **http://localhost:3001** — le **premier compte créé devient admin**. Tous les suivants entrent avec un code ou QR d'invitation révocable.
 
 ### Option B — Stack Portainer
 
-Collez le même YAML comme stack Portainer. Portainer transforme silencieusement
-`${VAR:-défaut}` en valeur *vide* — depuis la 1.3.4, c'est sans danger pour `SECRET_KEY` :
-LPM génère sa propre clé et la garde dans `./data/secret_key`. Ce qui reste dangereux,
-c'est de coller une valeur d'exemple : le backend refuse les clés d'exemple connues et
-tout ce qui fait moins de 16 caractères, et le 502 nginx qui en résulte ressemble à s'y
-méprendre à « la connexion est cassée ». Demandez-nous comment on le sait.
+Collez le même YAML dans une stack Portainer. Laisser `SECRET_KEY` vide permet à LPM de générer et persister sa propre clé dans `./data/secret_key` (ne collez jamais une clé d'exemple trop courte : le backend refuse tout ce qui fait moins de 16 caractères).
 
-### Première connexion
+### Sauvegardes & Mise à jour
 
-Le **premier compte créé devient admin**. Tous les suivants entrent avec un code
-d'invitation que vous générez par événement — partageable en QR, révocable à tout moment.
-Les sauvegardes (base + uploads) se font en un clic dans les Réglages, la restauration aussi.
-
-### Tester avec des données de démo
-
-Envie de découvrir LPM déjà rempli (8 joueurs, 2 LANs, bracket BO3, frais au prorata,
-sondage Craving Chat et courbes LoL multi-LAN) ? Sur une base **vierge** :
-
-```bash
-python scripts/seed_demo.py --db sqlite:///./data/lanparty.db
-```
-
-Connectez-vous avec **`Nova`** (admin) ou **`Mizu`** (trésorier), mot de passe `lanparty-demo`.
-Le script refuse de toucher une base déjà peuplée sauf si `--force` est passé.
-
-### Mettre à jour
-
-1. Téléchargez une sauvegarde en un clic dans **Réglages → Données & Sauvegardes**.
-2. Récupérez les nouvelles images et recréez les conteneurs — les migrations de base s'exécutent automatiquement au démarrage :
+- **Sauvegardes :** archive complète (SQLite + uploads) et restauration en un clic dans **Paramètres → Données & Sauvegardes**, plus synchro cloud chiffrée optionnelle via `rclone`.
+- **Mise à jour :** faites une sauvegarde puis mettez à jour — les migrations Alembic s'appliquent automatiquement au démarrage :
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-## App desktop (Windows) 🖥️
+## App Desktop Windows (optionnelle) 🖥️
 
-Pour les équipes qui n'ont pas envie de garder un onglet ouvert : un client natif dans la
-barre des tâches qui embarque **votre** instance — même connexion, même tout.
+Un client léger Tauri/Rust en barre des tâches connecté à **votre** instance — totalement facultatif :
 
-- Pointez-le une fois vers l'URL de votre serveur, comme on choisit un espace Slack.
-- Toasts natifs pour les matchs, annonces, chat et trophées. Un clic, et vous êtes sur la page.
-- Suivi automatique **League of Legends** et **World of Warships** pendant la LAN.
-- Veille légère dans le tray pour garder une empreinte RAM minimale en jeu (avec une action **Clear Cache & Reload** dans le menu tray).
-- Se met à jour tout seul entre deux éditions.
+- Notifications natives Windows pour les matchs, annonces, chat et trophées.
+- Suivi automatique local des parties terminées sur **League of Legends** (LCU locale), **Counter-Strike 2** (Valve GSI officiel sur `127.0.0.1`) et **World of Warships** — aucune lecture mémoire, aucune injection, toutes les stats restent chez vous.
+- Empreinte RAM minimale pendant les parties, mises à jour automatiques intégrées.
 
-**[Télécharger l'installeur →](https://lanpartymanager.com/fr/#desktop)** (Windows 10/11, x64, .msi)
+**[Télécharger l'installeur Windows (.msi) →](https://lanpartymanager.com/fr/#desktop)**
 
-## Pour aller plus loin 🤿
+## Aller plus loin
 
-La documentation technique complète — configuration, référence API, rôles & permissions,
-le calcul du prorata, dépannage, structure du projet — vit dans
-**[docs/README_FR.md](docs/README_FR.md)**.
+- **Documentation technique complète** (configuration, API, rôles, calcul du prorata, dépannage) : **[docs/README_FR.md](docs/README_FR.md)**
+- **FAQ franche** (« Pourquoi SQLite ? », « Code assisté par IA ? », « Où est le piège ? ») : **[lanpartymanager.com/fr/#faq](https://lanpartymanager.com/fr/#faq)**
+- **Politique de sécurité & signalement privé :** **[SECURITY.md](SECURITY.md)**
 
-Les questions qui piquent (« Pourquoi SQLite ? », « Ça sent le vibecodé ? », « Une image
-backend de 250 Mo ? ») ont leurs réponses franches dans la
-**[FAQ du site](https://lanpartymanager.com/fr/#faq)**.
+## Support, Issues & Contributions
+
+- **Questions & « Montrez votre LAN » :** [GitHub Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions)
+- **Bugs & suggestions :** [Ouvrir une Issue](https://github.com/ChrisBoardoo/Lan-Party-Manager/issues/new/choose) — délai de réponse visé : **48 heures**.
+- **Proposer un jeu pour le catalogue (203 jeux LAN) :** utilisez le formulaire **[Propose a LAN Game](https://github.com/ChrisBoardoo/Lan-Party-Manager/issues/new?template=propose_game.yml)**.
+- **À propos des Pull Requests :** ce dépôt public reçoit un instantané propre à chaque version (le développement se fait en privé), les PR ne peuvent donc pas être fusionnées telles quelles. Voir **[CONTRIBUTING.md](CONTRIBUTING.md)** et **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)**.
 
 ## Licence
 
-**AGPL-3.0** — voir [LICENSE](LICENSE). Les versions jusqu'à la 1.3.2 étaient en private-testing ;
-le passage en AGPL-3.0 commence avec la 1.3.3. Faites-la tourner, forkez-la,
-améliorez-la — si vous servez une version modifiée à votre équipe, partagez vos
-changements. C'est le deal.
-
-## Contribuer
-
-Les issues sont les bienvenues — bugs, idées, récits de « ça a planté pendant notre LAN ».
-Les pull requests ne sont pas acceptées pour l'instant : ce dépôt public reçoit un
-instantané de chaque version, et le développement se fait ailleurs, donc une PR ne
-pourrait de toute façon pas être fusionnée telle quelle.
+**AGPL-3.0** — voir [LICENSE](LICENSE). Gratuit pour toujours, sans offre payante ni télémétrie. Vos données tiennent dans un fichier SQLite et un dossier d'images chez vous : si vous arrêtez d'utiliser LPM, vous gardez tout.
 
 ---
 
 <div align="center">
 
-Fait par **[CrossWax](https://www.crosswax.net)** avec une bande d'habitués des LANs —
-construit d'abord pour nos propres week-ends, énormément accéléré par
-[Claude Code](https://claude.com/claude-code) depuis juillet 2026.
-**Maintenant allez fragger, le tableur est géré.**
+Créé par **CrossWax** ([GitHub : `ChrisBoardoo`](https://github.com/ChrisBoardoo) · [Docker Hub : `crosswax`](https://hub.docker.com/u/crosswax) · [lanpartymanager.com](https://lanpartymanager.com/fr/)) avec une bande de 8 habitués de LAN.<br/>
+En production sur un Raspberry Pi depuis l'été 2026 — développé avec l'aide de [Claude Code](https://claude.com/claude-code) depuis juillet 2026, appuyé par des tests automatisés et une revue de sécurité mensuelle.
 
 </div>
