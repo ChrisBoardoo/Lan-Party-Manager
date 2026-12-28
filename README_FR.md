@@ -13,7 +13,7 @@ invitations, tournois, partage des frais au prorata des nuits, plan de salle 3D,
 [![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/crosswax/lanpartymanager-backend)
 [![i18n](https://img.shields.io/badge/i18n-FR%20%7C%20EN-3B82F6?style=flat-square)](#)
 
-[Site web](https://lanpartymanager.com/fr/) · [Catalogue de 203 jeux LAN](https://lanpartymanager.com/fr/games/) · [Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions) · [Docker Hub](https://hub.docker.com/r/crosswax/lanpartymanager-backend) · [Doc technique](docs/README_FR.md) · [English version](README.md)
+[Site web](https://lanpartymanager.com/fr/) · [Catalogue de 205 jeux multijoueurs](https://lanpartymanager.com/fr/games/) · [Guides & Outils](https://lanpartymanager.com/fr/guides/) · [Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions) · [Docker Hub](https://hub.docker.com/r/crosswax/lanpartymanager-backend) · [Doc technique](docs/README_FR.md) · [English version](README.md)
 
 </div>
 
@@ -35,7 +35,7 @@ On organise des LAN entre amis **depuis 2015**, et on en avait marre de jouer au
 
 ## Ce qu'il y a dans la boîte
 
-Chaque module optionnel se désactive dans les réglages Admin (3 préréglages rapides : *Essentiel*, *LAN entre amis*, *Crew complète*) pour garder l'app aussi simple que souhaité.
+Chaque module optionnel se désactive dans les réglages Admin (4 préréglages rapides : *Première LAN* — recommandé pour démarrer — *Essentiel*, *LAN entre amis* et *Crew complète*) pour garder l'app aussi simple que souhaité.
 
 | | |
 |---|---|
@@ -45,7 +45,7 @@ Chaque module optionnel se désactive dans les réglages Admin (3 préréglages 
 | 🗺️ **Plan de salle 3D** | Dessinez votre salle à l'échelle, placez tables/switchs/projecteur, configurez 1–2 écrans (22"–55") par poste, réservez en 2D/3D et faites le check-in Jour J. |
 | 📺 **Kiosque grand écran** | Page projecteur sécurisée par jeton : matchs en direct, classements, plan 3D, `#LoveWall` photo, soundboard et remise des trophées avec confettis. |
 | 📸 **Médias, Wrapped & Logistique** | Galerie photo/vidéo partagée, poster LAN Wrapped exportable en PNG, planning agenda, matériel, courses, repas & chefs, covoiturage avec compteur de coffres PC. |
-| 🔥 **Vie du crew toute l'année** | Craving Chat, WAN Warm-Ups, 100 succès, Bingo LAN, échecs asynchrones + bots 400–1600 Elo, cartes Souvenirs et [catalogue de 203 jeux LAN](https://lanpartymanager.com/fr/games/). |
+| 🔥 **Vie du crew toute l'année** | Craving Chat, WAN Warm-Ups, 100 succès, Bingo LAN, échecs asynchrones + bots 400–1600 Elo, cartes Souvenirs et [catalogue de 205 jeux multijoueurs](https://lanpartymanager.com/fr/games/). |
 
 Bilingue **FR/EN** au choix de chaque joueur. Installable en **PWA mobile** (iOS/Android avec notifications Web Push).
 
@@ -122,7 +122,7 @@ Ouvrez **http://localhost:3001** — le **premier compte créé devient admin**.
 
 ### Option B — Stack Portainer
 
-Collez le même YAML dans une stack Portainer. Laisser `SECRET_KEY` vide permet à LPM de générer et persister sa propre clé dans `./data/secret_key` (ne collez jamais une clé d'exemple trop courte : le backend refuse tout ce qui fait moins de 16 caractères).
+Collez le même YAML dans une stack Portainer en remplaçant `SECRET_KEY: ${SECRET_KEY:-}` par `SECRET_KEY: ""` (Portainer n'interprète pas la syntaxe shell `${VAR:-}`). Laisser `SECRET_KEY` vide permet à LPM de générer et persister sa propre clé dans `./data/secret_key` (ne collez jamais une clé d'exemple trop courte : le backend refuse tout ce qui fait moins de 16 caractères).
 
 ### Sauvegardes & Mise à jour
 
@@ -143,6 +143,9 @@ Un client léger Tauri/Rust en barre des tâches connecté à **votre** instance
 
 **[Télécharger l'installeur Windows (.msi) →](https://lanpartymanager.com/fr/#desktop)**
 
+> **Windows SmartScreen & vérification d'intégrité :** LPM étant un projet libre gratuit sans certificat Authenticode payant, Windows SmartScreen peut afficher *« Windows a protégé votre ordinateur »* au premier lancement (cliquez sur **Informations complémentaires → Exécuter quand même**).
+> SHA-256 de `LPM_Desktop_v1.8.0_x64.msi` : `a91bcb594bafa58d623eb01b58d4f35943ed79ff6e95f8894ecb9372ffd9c882`
+
 ## Aller plus loin
 
 - **Documentation technique complète** (configuration, API, rôles, calcul du prorata, dépannage) : **[docs/README_FR.md](docs/README_FR.md)**
@@ -153,7 +156,7 @@ Un client léger Tauri/Rust en barre des tâches connecté à **votre** instance
 
 - **Questions & « Montrez votre LAN » :** [GitHub Discussions](https://github.com/ChrisBoardoo/Lan-Party-Manager/discussions)
 - **Bugs & suggestions :** [Ouvrir une Issue](https://github.com/ChrisBoardoo/Lan-Party-Manager/issues/new/choose) — délai de réponse visé : **48 heures**.
-- **Proposer un jeu pour le catalogue (203 jeux LAN) :** utilisez le formulaire **[Propose a LAN Game](https://github.com/ChrisBoardoo/Lan-Party-Manager/issues/new?template=propose_game.yml)**.
+- **Proposer un jeu pour le catalogue (205 jeux multijoueurs) :** utilisez le formulaire **[Propose a LAN Game](https://github.com/ChrisBoardoo/Lan-Party-Manager/issues/new?template=propose_game.yml)**.
 - **À propos des Pull Requests :** ce dépôt public reçoit un instantané propre à chaque version (le développement se fait en privé), les PR ne peuvent donc pas être fusionnées telles quelles. Voir **[CONTRIBUTING.md](CONTRIBUTING.md)** et **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)**.
 
 ## Licence
