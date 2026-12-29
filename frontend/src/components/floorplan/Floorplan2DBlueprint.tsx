@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react'
 import {
@@ -38,6 +38,8 @@ interface Floorplan2DBlueprintProps {
   onSeatClick: (seat: ComputedSeat) => void
   onUpdateTable: (id: string, patch: Partial<FloorplanTable>) => void
   onUpdateMarker: (id: string, patch: Partial<FloorplanMarker>) => void
+  /** Optional ref populated with the rendered SVG root for blueprint .svg export. */
+  exportSvgRef?: React.MutableRefObject<SVGSVGElement | null>
 }
 
 const MARKER_STYLE: Record<FloorplanMarkerKind, { color: string; short: string }> = {
@@ -82,9 +84,17 @@ export default function Floorplan2DBlueprint({
   onSeatClick,
   onUpdateTable,
   onUpdateMarker,
+  exportSvgRef,
 }: Floorplan2DBlueprintProps) {
   const { t } = useTranslation()
   const svgRef = useRef<SVGSVGElement>(null)
+  useEffect(() => {
+    if (!exportSvgRef) return
+    exportSvgRef.current = svgRef.current
+    return () => {
+      exportSvgRef.current = null
+    }
+  }, [exportSvgRef])
   const [drag, setDrag] = useState<DragState | null>(null)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 })

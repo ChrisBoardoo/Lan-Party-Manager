@@ -1,5 +1,5 @@
 import {
-  useEffect, useMemo, useRef, useState,
+  useEffect, useLayoutEffect, useMemo, useRef, useState,
   type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent as ReactTouchEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +11,7 @@ import { useConfirm } from '../contexts/ConfirmContext'
 import { apiErrorMessage } from '../lib/apiError'
 import { useCravingChat } from '../hooks/useCravingChat'
 import { useAuth } from '../contexts/AuthContext'
-import type { ChatLan, ChatMember, ChatMessage, GameServer, PinnedMessage, WarmUpSession } from '../types'
+import type { ChatLan, ChatMember, ChatMention, ChatMessage, GameServer, PinnedMessage, WarmUpSession } from '../types'
 import { formatDate, parseUtc } from '../lib/formatDate'
 import { connectString } from '../lib/servers'
 import { consumePendingShare } from '../lib/shareTarget'
@@ -23,7 +23,8 @@ import ChatHeaderBar from './chat/ChatHeaderBar'
 import ChatMessageBubble from './chat/ChatMessageBubble'
 import ChatComposer from './chat/ChatComposer'
 import CreateWarmUpModal from './warmups/CreateWarmUpModal'
-import { CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES, compressChatImage } from '../lib/chatHelpers'
+import { FramedAvatar, StyledName } from './ui/Framed'
+import { CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES, compressChatImage, isEmojiOnlyMessage } from '../lib/chatHelpers'
 import {
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_TYPES,
@@ -33,6 +34,7 @@ import {
   DOUBLE_TAP_POP_MS,
   EDIT_WINDOW_MS,
   EMOTE_CODES,
+  GROUP_GAP_MS,
   HIGHLIGHT_MS,
   LOAD_OLDER_TOP_PX,
   LONG_PRESS_MS,
@@ -52,6 +54,7 @@ import {
   TYPING_SEND_THROTTLE_MS,
   applyOptimisticReaction,
   colorForUser,
+  formatClockTime,
   formatPollRemaining,
   isCoarsePointer,
   isoDay,
@@ -158,10 +161,27 @@ export default function CravingChatSection({
   const [canWrite, setCanWrite] = useState(true)
   const listRef = useRef<HTMLDivElement>(null)
   // Lot 1, point 3: a message shows at once with a clock, then ✓ once the
-  // server has it, or "Not sent · Retry" (the 2026-10-19 double post came from
-  // a send that showed nothing while it was slow).
-  const [pending, setPending] = useState<{ key: number; content: string; replyToId: number | null; failed: boolean }[]>([])
+  // server has it, or "Not sent · Retry". Carrying the full display metadata
+  // (reply quote, local timestamp, optimistic mentions, image preview or poll
+  // options) guarantees identical geometry to ChatMessageBubble so confirming
+  // never causes a layout jump.
+  type PendingMessage = {
+    key: number
+    content: string
+    replyToId: number | null
+    replyTo: ChatMessage['reply_to']
+    createdAt: string
+    mentions: ChatMention[]
+    image?: { file: File; url: string }
+    pollOptions?: string[]
+    pollDurationMinutes?: number | null
+    failed: boolean
+  }
+  const [pending, setPending] = useState<PendingMessage[]>([])
   const pendingKey = useRef(0)
+  // Blob URLs handed off from the composer to an in-flight pending bubble so
+  // clearing the composer preview doesn't revoke them while the bubble is shown.
+  const transferredBlobUrls = useRef(new Set<string>())
   // Point 6: the thread follows new messages only when the reader is at the
   // bottom; scrolled up, a "↓ N new messages" button waits instead.
   const [atBottom, setAtBottom] = useState(true)
@@ -264,7 +284,15 @@ export default function CravingChatSection({
   const [expandedPollVoters, setExpandedPollVoters] = useState<Record<number, boolean>>({})
   const [pollClock, setPollClock] = useState(() => Date.now())
   const fileRef = useRef<HTMLInputElement>(null)
-  useEffect(() => () => { if (image) URL.revokeObjectURL(image.url) }, [image])
+  useEffect(() => () => {
+    if (image && !transferredBlobUrls.current.has(image.url)) {
+      URL.revokeObjectURL(image.url)
+    }
+  }, [image])
+  useEffect(() => () => {
+    for (const url of transferredBlobUrls.current) URL.revokeObjectURL(url)
+    transferredBlobUrls.current.clear()
+  }, [])
   const filledOptions = (pollOptions ?? []).map((o) => o.trim()).filter(Boolean)
 
   // Tick live poll countdowns only while at least one timed poll is still open.
@@ -318,11 +346,14 @@ export default function CravingChatSection({
   const photoViewerIndex = photoViewerId != null ? chatPhotos.findIndex((p) => p.id === photoViewerId) : -1
 
   // Auto-grow the textarea composer (1 to 5 lines), then scroll inside it.
-  useEffect(() => {
+  // useLayoutEffect avoids a 1-frame height jump when draft clears on send
+  // and keeps the message list pinned to bottom while the composer resizes.
+  useLayoutEffect(() => {
     const el = composerRef.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`
+    if (atBottomRef.current) scrollListToBottom()
   }, [draft])
 
   useEffect(() => () => {
@@ -398,10 +429,23 @@ export default function CravingChatSection({
             for (const m of ownIncoming) {
               const norm = m.content.trim()
               const replyId = m.reply_to?.id ?? null
+              const hasImg = Boolean(m.image_url)
+              const hasPoll = Boolean(m.poll)
               const idx = remaining.findIndex(
-                (p) => !p.failed && p.content.trim() === norm && p.replyToId === replyId,
+                (p) =>
+                  !p.failed
+                  && p.content.trim() === norm
+                  && p.replyToId === replyId
+                  && Boolean(p.image) === hasImg
+                  && Boolean(p.pollOptions?.length) === hasPoll,
               )
-              if (idx !== -1) remaining.splice(idx, 1)
+              if (idx !== -1) {
+                const [matched] = remaining.splice(idx, 1)
+                if (matched.image) {
+                  URL.revokeObjectURL(matched.image.url)
+                  transferredBlobUrls.current.delete(matched.image.url)
+                }
+              }
             }
             return remaining.length === prev.length ? prev : remaining
           })
@@ -447,15 +491,29 @@ export default function CravingChatSection({
     return () => cancelAnimationFrame(raf)
   }, [viewportHeight, keyboardOpen])
 
+  // Scroll before paint whenever a new optimistic pending message is queued so
+  // the user sees their sent bubble immediately (never hidden below the fold
+  // while waiting for the server round-trip).
+  const lastPendingKey = pending[pending.length - 1]?.key
+  const followedPendingKey = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (lastPendingKey === undefined) return
+    if (followedPendingKey.current === lastPendingKey) return
+    followedPendingKey.current = lastPendingKey
+    scrollListToBottom()
+    setAtBottom(true)
+  }, [lastPendingKey])
+
   // Down to the newest message when one arrives — by its id, not the length:
   // a page of older messages makes the list longer without anything new at
   // the bottom, and once the cap is reached a new message no longer does.
+  // useLayoutEffect keeps the scroll glued before paint with zero jump.
   const lastMessageId = messages[messages.length - 1]?.id
   const lastMine = !!messages[messages.length - 1]?.is_mine
   // My own message brings me down once, when it arrives — not again each time
   // `atBottom` changes: scrolling up after posting snapped straight back.
   const followedId = useRef<number | undefined>(undefined)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastMessageId === undefined) return
     const arrived = followedId.current !== lastMessageId
     followedId.current = lastMessageId
@@ -557,13 +615,37 @@ export default function CravingChatSection({
     }
   }
 
-  const sendNew = async (item: { key: number; content: string; replyToId: number | null; failed: boolean }) => {
+  const resolveOptimisticMentions = (text: string): ChatMention[] => {
+    if (!text.includes('@') || members.length === 0) return []
+    const lower = text.toLowerCase()
+    return members
+      .filter((m) => m.user_id !== user?.id && lower.includes(`@${m.username.toLowerCase()}`))
+      .map((m) => ({ user_id: m.user_id, username: m.username }))
+  }
+
+  const releasePendingBlob = (item: PendingMessage) => {
+    if (!item.image) return
+    URL.revokeObjectURL(item.image.url)
+    transferredBlobUrls.current.delete(item.image.url)
+  }
+
+  const sendPending = async (item: PendingMessage) => {
     setPending((prev) => [...prev.filter((x) => x.key !== item.key), { ...item, failed: false }])
     try {
-      const msg = await chatApi.postMessage(item.content, item.replyToId)
+      const msg = item.image
+        ? await chatApi.postImage(item.image.file, item.content, item.replyToId)
+        : item.pollOptions
+          ? item.pollDurationMinutes != null
+            ? await chatApi.postMessage(item.content, item.replyToId, item.pollOptions, item.pollDurationMinutes)
+            : await chatApi.postMessage(item.content, item.replyToId, item.pollOptions)
+          : await chatApi.postMessage(item.content, item.replyToId)
+      releasePendingBlob(item)
       setPending((prev) => prev.filter((x) => x.key !== item.key))
       setMessages((prev) => mergeMessages(prev, [msg], true, keep))
-    } catch {
+    } catch (e) {
+      if (item.image || item.pollOptions) {
+        push(apiErrorMessage(e, t), 'error')
+      }
       setPending((prev) => prev.map((x) => (x.key === item.key ? { ...x, failed: true } : x)))
     }
   }
@@ -843,69 +925,65 @@ export default function CravingChatSection({
     }
   }
 
-  // A picture or a poll: no "sending" bubble, the composer waits (its button
-  // shows it) and keeps everything if the server says no.
-  const sendAttachment = async (content: string) => {
-    try {
-      const msg = image
-        ? await chatApi.postImage(image.file, content, replyingTo?.id ?? null)
-        : pollDurationMinutes != null
-          ? await chatApi.postMessage(content, replyingTo?.id ?? null, filledOptions, pollDurationMinutes)
-          : await chatApi.postMessage(content, replyingTo?.id ?? null, filledOptions)
-      setMessages((prev) => mergeMessages(prev, [msg], true, keep))
-      setImage(null)
-      setPollOptions(null)
-      setPollDurationMinutes(null)
-      setReplyingTo(null)
-      setDraft('')
-      writeStoredDraft('')
-      setEmojiPickerOpen(false)
-      setMentionQuery(null)
-      setEmoteQuery(null)
-    } catch (e) {
-      push(apiErrorMessage(e, t), 'error')
-    }
-  }
-
   const send = async () => {
     const content = draft.trim()
-    // The button is disabled while sending, Enter isn't: without this, Enter
-    // again while a slow POST is in flight posted the same message twice.
-    if (sendingRef.current) return
     if (pollOptions ? !content || filledOptions.length < POLL_MIN_OPTIONS : !content && !image) return
-    sendingRef.current = true
-    setSending(true)
-    if (image || pollOptions) {
+
+    if (editingId != null) {
+      if (sendingRef.current) return
+      sendingRef.current = true
+      setSending(true)
       try {
-        await sendAttachment(content)
+        applyUpdate(await chatApi.editMessage(editingId, content))
+        setEditingId(null)
+        setDraft('')
+        writeStoredDraft('')
+        setEmojiPickerOpen(false)
+        setMentionQuery(null)
+        setEmoteQuery(null)
+      } catch (e) {
+        push(apiErrorMessage(e, t), 'error')
       } finally {
         sendingRef.current = false
         setSending(false)
       }
       return
     }
-    try {
-      if (editingId != null) {
-        applyUpdate(await chatApi.editMessage(editingId, content))
-        setEditingId(null)
-      } else {
-        // Shown at once with a clock, then ✓ (point 3): nothing to wait for here.
-        void sendNew({ key: ++pendingKey.current, content, replyToId: replyingTo?.id ?? null, failed: false })
-        setReplyingTo(null)
-      }
-      setDraft('')
-      writeStoredDraft('')
-      setEmojiPickerOpen(false)
-      setMentionQuery(null)
-      setEmoteQuery(null)
-    } catch (e) {
-      // The draft stays in the box: nothing was sent (a 403 after the room
-      // closed, the Pi rebooting). Before 1.4.1 this failed without a word.
-      push(apiErrorMessage(e, t), 'error')
-    } finally {
-      sendingRef.current = false
-      setSending(false)
+
+    // Optimistic instant publish for text, photos, and polls: clear composer
+    // immediately (never locks typing consecutive messages) and show an
+    // identical-geometry bubble right away while the request completes.
+    const nextImage = image ?? undefined
+    if (nextImage) transferredBlobUrls.current.add(nextImage.url)
+    const nextItem: PendingMessage = {
+      key: ++pendingKey.current,
+      content,
+      replyToId: replyingTo?.id ?? null,
+      replyTo: replyingTo
+        ? {
+            id: replyingTo.id,
+            username: replyingTo.username,
+            content: replyingTo.content,
+            has_image: Boolean(replyingTo.image_url),
+          }
+        : null,
+      createdAt: new Date().toISOString(),
+      mentions: resolveOptimisticMentions(content),
+      image: nextImage,
+      pollOptions: pollOptions ? [...filledOptions] : undefined,
+      pollDurationMinutes: pollOptions ? pollDurationMinutes : undefined,
+      failed: false,
     }
+    setImage(null)
+    setPollOptions(null)
+    setPollDurationMinutes(null)
+    setReplyingTo(null)
+    setDraft('')
+    writeStoredDraft('')
+    setEmojiPickerOpen(false)
+    setMentionQuery(null)
+    setEmoteQuery(null)
+    void sendPending(nextItem)
   }
 
   const remove = async (messageId: number) => {
@@ -1151,7 +1229,7 @@ export default function CravingChatSection({
               </button>
             </div>
           )}
-          {displayedMessages.length === 0 ? (
+          {displayedMessages.length === 0 && pending.length === 0 ? (
             <p className="font-mono-label text-muted-foreground text-xs text-center mt-8">
               {t('cravingChat.empty')}
             </p>
@@ -1237,37 +1315,155 @@ export default function CravingChatSection({
               )
             })
           )}
-          {pending.map((item) => (
-            <div key={`pending-${item.key}`} className="mt-2 flex justify-end">
-              <div className={`max-w-[min(84%,40rem)] sm:max-w-[min(75%,40rem)] px-3 py-2 text-white border ${
-                item.failed ? 'bg-red-900/80 border-red-500/40' : 'bg-emerald-800/70 border-emerald-700/40'
-              }`}>
-                <p className="text-sm whitespace-pre-wrap break-words">{item.content}</p>
-                <p className="mt-1 flex items-center justify-end gap-2 text-[10px] text-white/80">
-                  {item.failed ? (
-                    <>
-                      <span>{t('cravingChat.failed')}</span>
-                      <button type="button" onClick={() => void sendNew(item)} className="underline text-foreground">
-                        {t('cravingChat.retry')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPending((prev) => prev.filter((x) => x.key !== item.key))}
-                        title={t('cravingChat.discard')}
-                        aria-label={t('cravingChat.discard')}
-                      >
-                        <X size={10} />
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <Clock size={10} aria-hidden /> {t('cravingChat.sending')}
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-          ))}
+          {(() => {
+            if (pending.length === 0) return null
+            const lastConfirmed = displayedMessages[displayedMessages.length - 1] ?? null
+            const todayKey = isoDay(new Date())
+            const needsTodayHeader = !lastConfirmed || isoDay(parseUtc(lastConfirmed.created_at)) !== todayKey
+            return (
+              <>
+                {needsTodayHeader && (
+                  <div
+                    key={`day-pending-${todayKey}`}
+                    className={`${displayedMessages.length === 0 ? '' : 'mt-3'} sticky top-1 z-[3] flex justify-center pointer-events-none`}
+                    role="separator"
+                  >
+                    <span className="font-mono-label text-[10px] text-muted-foreground px-2.5 py-0.5 bg-muted/95 backdrop-blur-sm border border-border/60 shadow-sm">
+                      {dayLabel(todayKey)}
+                    </span>
+                  </div>
+                )}
+                {pending.map((item, idx) => {
+                  const prevTs = idx > 0
+                    ? new Date(pending[idx - 1].createdAt).getTime()
+                    : lastConfirmed
+                      ? parseUtc(lastConfirmed.created_at).getTime()
+                      : 0
+                  const prevIsMine = idx > 0 ? true : Boolean(lastConfirmed?.is_mine)
+                  const prevSameDay = idx > 0 ? true : !needsTodayHeader
+                  const grouped = prevIsMine && prevSameDay && (new Date(item.createdAt).getTime() - prevTs) < GROUP_GAP_MS
+                  const topGap = grouped ? 'mt-1' : 'mt-3'
+                  const emojiOnly = !!item.content && !item.image && !item.pollOptions && isEmojiOnlyMessage(item.content)
+                  const inlineMeta = !!item.content && !item.image && !item.pollOptions && !emojiOnly && !item.failed
+                  return (
+                    <div key={`pending-${item.key}`} className={`${topGap} lpm-chat-bubble-in relative flex justify-end`}>
+                      <div className="flex flex-col items-end max-w-[min(84%,40rem)] sm:max-w-[min(75%,40rem)]">
+                        <div
+                          className={`relative w-full px-3 py-2 border transition-opacity duration-150 text-white ${
+                            item.failed
+                              ? 'bg-red-900/85 border-red-500/50'
+                              : 'bg-emerald-800 border-emerald-700/60 opacity-90'
+                          }`}
+                        >
+                          {!grouped && user && (
+                            <div className="flex items-center gap-1.5 mb-1 w-fit">
+                              <FramedAvatar userId={user.id} round keepSpace>
+                                <div className="w-5 h-5 rounded-full bg-muted border border-border overflow-hidden flex-shrink-0">
+                                  {user.avatar_url ? (
+                                    <img src={user.avatar_url} alt={user.username} className="w-full h-full object-cover" />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center">
+                                      <span className="text-[8px] font-black text-muted-foreground">
+                                        {(user.username?.[0] ?? '?').toUpperCase()}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </FramedAvatar>
+                              <p className="text-xs font-bold text-white">
+                                <StyledName userId={null}>{user.username}</StyledName>
+                              </p>
+                            </div>
+                          )}
+
+                          {item.replyTo && (
+                            <div className="block w-full text-left border-l-2 border-accent/70 pl-2 mb-1.5 opacity-80">
+                              <p className="text-[10px] font-bold">{item.replyTo.username}</p>
+                              <p className="text-xs truncate">
+                                {quoteText(item.replyTo.content, item.replyTo.has_image, t('cravingChat.photo'))}
+                              </p>
+                            </div>
+                          )}
+
+                          {item.image && (
+                            <div className="relative mb-1">
+                              <img
+                                src={item.image.url}
+                                alt={item.content || t('cravingChat.photo')}
+                                className="max-w-full max-h-72 object-contain"
+                              />
+                            </div>
+                          )}
+
+                          {item.content && (
+                            emojiOnly ? (
+                              <p className="text-3xl leading-snug tracking-wide">{item.content.trim()}</p>
+                            ) : inlineMeta ? (
+                              <p className="text-sm whitespace-pre-wrap break-words after:content-[''] after:block after:clear-both">
+                                {renderMessageContent(item.content, item.mentions, normalizedSearch)}
+                                <span className="float-right ml-2.5 mt-1 -mb-0.5 inline-flex items-center gap-1 select-none">
+                                  <span className="text-[10px] tabular-nums inline-flex items-center gap-1 text-white/75">
+                                    {formatClockTime(item.createdAt)}
+                                    <Clock size={10} aria-label={t('cravingChat.sending')} />
+                                  </span>
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="text-sm whitespace-pre-wrap break-words">
+                                {renderMessageContent(item.content, item.mentions, normalizedSearch)}
+                              </p>
+                            )
+                          )}
+
+                          {item.pollOptions && item.pollOptions.length > 0 && (
+                            <div className="mt-2 space-y-1.5 opacity-85">
+                              {item.pollOptions.map((opt, optIdx) => (
+                                <div
+                                  key={optIdx}
+                                  className="px-2.5 py-1.5 text-xs border border-white/25 bg-black/15"
+                                >
+                                  {opt}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {!inlineMeta && (
+                            <div className="flex items-center justify-end gap-2 mt-1 text-[10px] text-white/80">
+                              {item.failed ? (
+                                <>
+                                  <span>{t('cravingChat.failed')}</span>
+                                  <button type="button" onClick={() => void sendPending(item)} className="underline text-foreground">
+                                    {t('cravingChat.retry')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      releasePendingBlob(item)
+                                      setPending((prev) => prev.filter((x) => x.key !== item.key))
+                                    }}
+                                    title={t('cravingChat.discard')}
+                                    aria-label={t('cravingChat.discard')}
+                                  >
+                                    <X size={10} />
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="tabular-nums inline-flex items-center gap-1 text-white/75">
+                                  {formatClockTime(item.createdAt)}
+                                  <Clock size={10} aria-label={t('cravingChat.sending')} />
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </>
+            )
+          })()}
         </div>
         {(!atBottom || unseen > 0) && (
           <div

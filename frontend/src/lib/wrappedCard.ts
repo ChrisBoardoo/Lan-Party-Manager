@@ -11,6 +11,10 @@ export interface WrappedCardLabels {
   champions: string
   trophies: string
   footer: string
+  /** Subtle "LAN Party Manager / lanpartymanager.com" sign-off (default true). */
+  showSignature?: boolean
+  /** Optional custom crew name shown alongside the kicker on the poster header. */
+  crewName?: string | null
 }
 
 /** Draw a crisp 1080x1350 brutalist dark editorial PNG poster for a LAN recap,
@@ -48,15 +52,21 @@ export async function renderWrappedPoster(
   let y = 78
 
   // Header brand + kicker
+  const showSig = labels.showSignature !== false
+  const topLeft = labels.crewName
+    ? `${labels.crewName.toUpperCase()} · ${labels.kicker.toUpperCase()}`
+    : labels.kicker.toUpperCase()
   ctx.font = `700 22px ${MONO}`
   ctx.fillStyle = ACCENT
-  ctx.fillText(labels.kicker.toUpperCase(), pad, y)
+  ctx.fillText(topLeft.slice(0, 44), pad, y)
 
-  ctx.font = `700 20px ${MONO}`
-  ctx.fillStyle = MUTED
-  ctx.textAlign = 'right'
-  ctx.fillText('LAN PARTY MANAGER', W - pad, y)
-  ctx.textAlign = 'left'
+  if (showSig) {
+    ctx.font = `700 20px ${MONO}`
+    ctx.fillStyle = MUTED
+    ctx.textAlign = 'right'
+    ctx.fillText('LAN PARTY MANAGER', W - pad, y)
+    ctx.textAlign = 'left'
+  }
 
   y += 74
   // Event title (wrapped cleanly to at most 2 lines)
@@ -203,9 +213,12 @@ export async function renderWrappedPoster(
   ctx.font = `500 18px ${MONO}`
   ctx.fillStyle = MUTED
   ctx.fillText(labels.footer.toUpperCase(), pad, H - 54)
-  ctx.textAlign = 'right'
-  ctx.fillStyle = ACCENT
-  ctx.fillText('LANPARTYMANAGER.COM', W - pad, H - 54)
+  if (showSig) {
+    ctx.textAlign = 'right'
+    ctx.fillStyle = ACCENT
+    ctx.fillText('LANPARTYMANAGER.COM', W - pad, H - 54)
+    ctx.textAlign = 'left'
+  }
 
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {

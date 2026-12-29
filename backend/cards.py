@@ -831,13 +831,23 @@ def buy_booster(db: Session, user: User, ledger=None, deck_id: Optional[int] = N
         deck = db.get(SouvenirDeck, deck_id)
         if deck is None or deck.status != "locked":
             raise HTTPException(404, "Souvenir deck not found")
-    # The same sum as xp_balance, which the shop shows: recycled XP is
-    # spendable. Leaving it out (rc1 to rc5) refused a member whose balance
-    # came from recycling, with "Not enough XP" under a balance that sufficed.
-    available = user_xp(db, user.id, ledger).total + recycled_xp(db, user.id)
+    # Exact same spendable balance formula as xp_balance(): earned + recycled +
+    # prediction net (wagers/payouts) - spent. Keeping predictions out let a player
+    # double-spend wagered/lost XP on boosters and blocked winners from spending
+    # prediction profits.
+    import predictions
+
+    def _spendable_left() -> int:
+        return (
+            user_xp(db, user.id, ledger).total
+            + recycled_xp(db, user.id)
+            + predictions.user_prediction_net_xp(db, user.id)
+            - xp_spent(db, user.id)
+        )
+
     if len(_recent_purchases(db, user.id)) >= PURCHASES_PER_WEEK:
         raise HTTPException(400, "Weekly purchase limit reached")
-    if available - xp_spent(db, user.id) < BOOSTER_PRICE_XP:
+    if _spendable_left() < BOOSTER_PRICE_XP:
         raise HTTPException(400, "Not enough XP")
     event = latest_edition(db) if deck is None else deck.event
     if event is None:
@@ -845,12 +855,12 @@ def buy_booster(db: Session, user: User, ledger=None, deck_id: Optional[int] = N
     booster = _grant(db, user, "purchase", None, event, _Levels(db, ledger), cost_xp=BOOSTER_PRICE_XP, deck=deck)
     if booster is None:
         raise HTTPException(400, "Nobody to collect at this LAN yet" if deck is None else "This deck has no card left")
-    # Checked again now that the booster is written (flushed): a purchase that
+    # Checked again now that the booster is written (flushed): a purchase or wager that
     # ran at the same moment — a double click, two tabs — wasn't visible to the
     # checks above; it is to these, since our write waited for its commit. The
     # unique constraint can't arbitrate (a purchase has no source_id), so the
     # loser gives its booster back (D-1 of the 2026-10-20 review).
-    if available - xp_spent(db, user.id) < 0:
+    if _spendable_left() < 0:
         db.rollback()
         raise HTTPException(409, "Not enough XP: another purchase went through first")
     if len(_recent_purchases(db, user.id)) > PURCHASES_PER_WEEK:

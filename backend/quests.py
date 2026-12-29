@@ -236,11 +236,15 @@ def _offer_lol_squad(db: Session, today: date) -> Optional[dict]:
 
 
 def _offer_minigame(db: Session, today: date) -> Optional[dict]:
-    """With each game's minimum score as it is today (the registry's
+    """With each enabled game's minimum score as it is today (the registry's
     contract_min_score), kept with the contract."""
     if not is_feature_enabled(db, "minigames"):
         return None
-    minimums = {slug: spec.contract_min_score for slug, spec in MINIGAMES.items() if spec.contract_min_score}
+    minimums = {
+        slug: spec.contract_min_score
+        for slug, spec in MINIGAMES.items()
+        if spec.contract_min_score and (not spec.requires_feature or is_feature_enabled(db, spec.requires_feature))
+    }
     return {"min_score": minimums} if minimums else {}
 
 

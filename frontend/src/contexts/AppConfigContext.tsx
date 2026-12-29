@@ -70,6 +70,11 @@ interface AppConfigContextType {
   weeklyChallengeEnabled: boolean
   /** Opt-in Sunday evening weekly crew digest email. */
   weeklyDigestEnabled: boolean
+  /** Discrete "LAN Party Manager" sign-off on Kiosk, public recap & Wrapped PNG (default ON). */
+  publicSignatureEnabled: boolean
+  /** Optional custom crew name & tagline shown on Navbar, Kiosk, Recap & Wrapped poster. */
+  crewName: string | null
+  crewTagline: string | null
   /** False until the first /public-config response lands. Route guards for opt-in
    *  features must wait for this: their flags start false, so deciding before the
    *  config arrives bounces a legitimate deep link straight back to the hub. */
@@ -122,6 +127,9 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   const [carpoolEnabled, setCarpoolEnabled] = useState(false)
   const [weeklyChallengeEnabled, setWeeklyChallengeEnabled] = useState(false)
   const [weeklyDigestEnabled, setWeeklyDigestEnabled] = useState(false)
+  const [publicSignatureEnabled, setPublicSignatureEnabled] = useState(true)
+  const [crewName, setCrewName] = useState<string | null>(null)
+  const [crewTagline, setCrewTagline] = useState<string | null>(null)
   const [configLoaded, setConfigLoaded] = useState(false)
 
   const refreshConfig = useCallback(async () => {
@@ -167,6 +175,9 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setCarpoolEnabled(!!data.carpool_enabled)
       setWeeklyChallengeEnabled(!!data.weekly_challenge_enabled)
       setWeeklyDigestEnabled(!!data.weekly_digest_enabled)
+      setPublicSignatureEnabled(data.public_signature_enabled !== false)
+      setCrewName(data.crew_name ?? null)
+      setCrewTagline(data.crew_tagline ?? null)
     } catch {
       setCurrency(DEFAULT_CURRENCY)
       setTreasuryEnabled(true)
@@ -207,6 +218,9 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
       setCarpoolEnabled(false)
       setWeeklyChallengeEnabled(false)
       setWeeklyDigestEnabled(false)
+      setPublicSignatureEnabled(true)
+      setCrewName(null)
+      setCrewTagline(null)
     } finally {
       // Set even on failure: a guard that waits forever is worse than one that
       // falls back to defaults and lets the user move.
@@ -221,7 +235,7 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   }, [user, refreshConfig])
 
   return (
-    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, avatarFramesEnabled, pushEnabled, serversEnabled, merchEnabled, merchHasItems, duelsEnabled, trackingEnabled, predictionsEnabled, mealsEnabled, floorplanEnabled, soundboardEnabled, kioskEnabled, warmupsEnabled, achievementsEnabled, bingoEnabled, carpoolEnabled, weeklyChallengeEnabled, weeklyDigestEnabled, configLoaded, refreshConfig }}>
+    <AppConfigContext.Provider value={{ currency, treasuryEnabled, sponsorsEnabled, prizesEnabled, planningEnabled, gearEnabled, groceriesEnabled, recapEnabled, setupEnabled, streamsEnabled, checklistEnabled, merchSizeEnabled, minigamesEnabled, gamesEnabled, cravingChatEnabled, trophiesEnabled, lolStatsEnabled, gametimeEnabled, xpEnabled, questsEnabled, cardsEnabled, cardsTradingEnabled, avatarFramesEnabled, pushEnabled, serversEnabled, merchEnabled, merchHasItems, duelsEnabled, trackingEnabled, predictionsEnabled, mealsEnabled, floorplanEnabled, soundboardEnabled, kioskEnabled, warmupsEnabled, achievementsEnabled, bingoEnabled, carpoolEnabled, weeklyChallengeEnabled, weeklyDigestEnabled, publicSignatureEnabled, crewName, crewTagline, configLoaded, refreshConfig }}>
       {children}
     </AppConfigContext.Provider>
   )

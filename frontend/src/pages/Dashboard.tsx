@@ -123,6 +123,8 @@ export default function Dashboard() {
   const [warmupData, setWarmupData] = useState<WarmUpActiveResponse | null>(null)
   const [warmupModalOpen, setWarmupModalOpen] = useState(false)
   const [flashLanOpen, setFlashLanOpen] = useState(false)
+  const [syncedStreak, setSyncedStreak] = useState<number | null>(null)
+  const displayedStreak = syncedStreak ?? user?.login_streak ?? 0
   const [availableOnly, setAvailableOnly] = useState(false)
   // The member's own block arrangement (Customize mode), saved on the account.
   // Starts from this browser's copy of it so the Hub doesn't open in the
@@ -886,13 +888,13 @@ export default function Dashboard() {
                   <span className="font-mono-label text-accent ml-2">[{t(`nav.role.${user?.role}`)}]</span>
                 )}
               </span>
-              {achievementsEnabled && (user?.login_streak ?? 0) >= 2 && (
+              {achievementsEnabled && displayedStreak >= 2 && (
                 <Link
                   to="/profile#achievements"
                   className="font-mono-label text-[11px] px-2 py-0.5 border border-accent bg-accent/10 text-accent hover:bg-accent hover:text-accent-foreground transition-colors"
                   title={t('achievements.streakTitle')}
                 >
-                  🔥 {user?.login_streak}{t('achievements.daysLetter')}
+                  🔥 {displayedStreak}{t('achievements.daysLetter')}
                 </Link>
               )}
             </p>
@@ -957,7 +959,8 @@ export default function Dashboard() {
           avatarUrl={user.avatar_url}
           xpEnabled={xpEnabled}
           achievementsEnabled={achievementsEnabled}
-          loginStreak={user.login_streak ?? 0}
+          loginStreak={displayedStreak}
+          onStreakChange={setSyncedStreak}
           crewXp={crewXp}
           hallOfFame={hallOfFame}
         />

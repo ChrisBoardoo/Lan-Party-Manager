@@ -12,7 +12,7 @@ import type { GametimeEvent, LanEvent } from '../types'
 import ExternalLink from './ui/ExternalLink'
 import LoadError from './ui/LoadError'
 
-const DESKTOP_DOWNLOAD_URL = 'https://www.lanpartymanager.com/#desktop'
+const DESKTOP_DOWNLOAD_URL = 'https://lanpartymanager.com/#desktop'
 // "Playing now" moves while a LAN runs: refreshed in the background, no skeleton.
 const LIVE_REFRESH_MS = 60_000
 

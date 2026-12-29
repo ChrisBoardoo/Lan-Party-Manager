@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 import push
 from bingo_utils import bingo_lines, completed_line_indices
-from event_utils import _instance_tz
+from event_utils import _instance_tz, local_today
 from models import (
     ActivityLog, BotGame, CapturedMatch, CapturedMatchPlayer, Card, CardBooster, CardFace,
     CardTrade, ChatMessage, ChatMessageMention, ChatMessageReaction, ChatPollOption, ChatPollVote,
@@ -30,11 +30,12 @@ from models import (
     EventTrophyWinner, GameAccount, GearItem, GroceryItem, LanEvent, LiveStream, LolMatch,
     LolMatchPlayer, Match, MatchPrediction, MediaItem, MerchOwned, MiniGameScore, MonthlyContract,
     PushSubscription, SettlementPayment, SouvenirDeck, Team, TeamMember, Tournament, User,
-    UserAchievement, UserCosmetic, UserGameLibrary, UserSetup, WarmUpRSVP,
+    UserAchievement, UserCosmetic, UserGameLibrary, UserSetup, WarmUpRSVP, WarmUpSession,
 )
 from router_settings import is_feature_enabled
 from schemas import AchievementItemOut, AchievementSummaryOut
 from tournament_stats import (
+    decided_at,
     decided_matches,
     match_result,
     stats_load_options,
@@ -727,15 +728,16 @@ def sync_user_achievements(
 
     # Mini-games (Neon Survivor)
     if _is_enabled(db, "minigames"):
+        neon_slugs = ("neon-survivor", "neon_survivor")
         neon_cnt = db.query(func.count(MiniGameScore.id)).filter(
-            MiniGameScore.user_id == uid, MiniGameScore.game == "neon_survivor"
+            MiniGameScore.user_id == uid, MiniGameScore.game.in_(neon_slugs)
         ).scalar() or 0
         progress_map["neon_survivor_10"] = (min(neon_cnt, 10), 10)
         maybe("neon_survivor_first", neon_cnt >= 1)
         maybe("neon_survivor_10", neon_cnt >= 10)
         top_neon = (
             db.query(MiniGameScore.user_id)
-            .filter(MiniGameScore.game == "neon_survivor")
+            .filter(MiniGameScore.game.in_(neon_slugs))
             .order_by(MiniGameScore.score.desc())
             .first()
         )
@@ -780,6 +782,12 @@ def sync_user_achievements(
         maybe("wows_battles_10", wows_cnt >= 10)
 
     # Tournaments (wins, champions, podium, undefeated, played, host)
+    # Anti-farming parity with xp.add_tournament_xp: repeatable XP-bearing tournament
+    # awards require real linked teams and a LAN event window so fake off-LAN brackets
+    # cannot farm repeatable achievement XP.
+    from xp import TOURNAMENT_DAYS_AFTER_END, TOURNAMENT_WIN_MIN_TEAMS, decided_at_a_lan, lan_windows
+
+    t_windows = lan_windows(db, TOURNAMENT_DAYS_AFTER_END)
     team_ids = [tid for (tid,) in db.query(TeamMember.team_id).filter(TeamMember.user_id == uid).all()]
     played_tournaments = set()
     if team_ids:
@@ -789,35 +797,45 @@ def sync_user_achievements(
         for tid, tm_id in t_rows:
             my_teams_by_t.setdefault(tid, set()).add(tm_id)
 
-        won_match = db.query(Match.id).filter(Match.winner_id.in_(team_ids), Match.status == "completed").first() is not None
-        if not won_match:
-            team_matches = (
-                db.query(Match)
-                .filter(Match.tournament_id.in_(played_tournaments), Match.status == "completed")
-                .all()
-            )
-            won_match = any(match_result(m)[0] in team_ids for m in decided_matches(team_matches))
-        maybe("tournament_first_win", won_match)
-
-        finished_ts = (
+        all_played_ts = (
             db.query(Tournament)
-            .filter(Tournament.id.in_(played_tournaments), Tournament.status == "completed")
+            .filter(Tournament.id.in_(played_tournaments))
             .options(*stats_load_options())
             .all()
         )
-        for t in finished_ts:
+        won_match = False
+        for t in all_played_ts:
             mine = my_teams_by_t.get(t.id, set())
-            if not t.matches:
+            roster = {tm.id: {m.user_id for m in tm.members if m.user_id} for tm in t.teams}
+            for m in decided_matches(t.matches):
+                winner, loser = match_result(m)
+                if winner in mine and roster.get(winner) and roster.get(loser):
+                    won_match = True
+                    break
+            if won_match:
+                break
+        maybe("tournament_first_win", won_match)
+
+        for t in all_played_ts:
+            if t.status != "completed" or not t.matches:
                 continue
+            mine = my_teams_by_t.get(t.id, set())
+            linked_teams = sum(1 for tm in t.teams if any(m.user_id for m in tm.members))
+            at_lan = decided_at_a_lan(t.event_id, decided_at(t), t_windows)
+            if not at_lan or linked_teams < 2:
+                continue
+
             champ_tid = winning_team_id(t)
             is_champ = champ_tid is not None and champ_tid in mine
             if is_champ:
-                maybe("tournament_champion", True, entity_key=f"tournament:{t.id}")
-                maybe("tournament_podium", True, entity_key=f"tournament:{t.id}")
+                if linked_teams >= TOURNAMENT_WIN_MIN_TEAMS:
+                    maybe("tournament_champion", True, entity_key=f"tournament:{t.id}")
+                if linked_teams >= 3:
+                    maybe("tournament_podium", True, entity_key=f"tournament:{t.id}")
                 lost = any(match_result(m)[1] in mine for m in decided_matches(t.matches))
-                if not lost:
+                if not lost and linked_teams >= 3:
                     maybe("tournament_undefeated", True)
-            else:
+            elif linked_teams >= 3:
                 if t.bracket_type in ("round_robin", "swiss", "ffa_points"):
                     top3 = {r.team_id for r in team_records(t)[:3] if r.played > 0 and (t.bracket_type != "round_robin" or r.wins > 0)}
                     if mine & top3:
@@ -841,9 +859,20 @@ def sync_user_achievements(
     progress_map["tournament_5_played"] = (min(len(played_tournaments), 5), 5)
     maybe("tournament_5_played", len(played_tournaments) >= 5)
 
-    hosted = db.query(Tournament.id).filter(Tournament.organizer_id == uid, Tournament.status == "completed").all()
-    for (tid,) in hosted:
-        maybe("tournament_host", True, entity_key=f"tournament:{tid}")
+    hosted = (
+        db.query(Tournament)
+        .filter(Tournament.organizer_id == uid, Tournament.status == "completed")
+        .options(*stats_load_options())
+        .all()
+    )
+    for t in hosted:
+        linked_teams = sum(1 for tm in t.teams if any(m.user_id for m in tm.members))
+        if (
+            linked_teams >= 2
+            and decided_matches(t.matches)
+            and decided_at_a_lan(t.event_id, decided_at(t), t_windows)
+        ):
+            maybe("tournament_host", True, entity_key=f"tournament:{t.id}")
 
     # Floorplan, Predictions, Meals, Gear, Checklist, Treasury, Trophies, Groceries, Planning, Games, Streams, Merch, Setup, Push, Warmups, Cosmetics & XP
     if _is_enabled(db, "floorplan"):
@@ -884,9 +913,18 @@ def sync_user_achievements(
         maybe("prediction_streak_3", best_p_streak >= 3)
 
     if _is_enabled(db, "meals"):
-        cooked_meals = db.query(EventMeal).filter(EventMeal.chef_user_id == uid).all()
-        for ml in cooked_meals:
-            maybe("meal_chef_cooked", True, entity_key=f"meal:{ml.id}")
+        today_local = local_today(db)
+        cooked_meals = (
+            db.query(EventMeal, LanEvent)
+            .join(LanEvent, LanEvent.id == EventMeal.event_id)
+            .filter(EventMeal.chef_user_id == uid)
+            .all()
+        )
+        for ml, ev in cooked_meals:
+            # Anti-farming: cap at 1 chef award per LAN (event:<id>) and only once
+            # the LAN has started so create/delete loops on future LANs cannot mint XP.
+            if ev.start_date <= today_local:
+                maybe("meal_chef_cooked", True, entity_key=f"event:{ml.event_id}")
             if ml.photo_url:
                 maybe("secret_kitchen_rush", True)
             likes = db.query(func.count(EventMealLike.id)).filter(EventMealLike.meal_id == ml.id).scalar() or 0
@@ -971,14 +1009,46 @@ def sync_user_achievements(
         maybe("stream_broadcaster", db.query(LiveStream.id).filter(LiveStream.created_by == uid).first() is not None)
 
     if _is_enabled(db, "warmups"):
-        w_sessions = [
-            sid
-            for (sid,) in db.query(WarmUpRSVP.session_id)
-            .filter(WarmUpRSVP.user_id == uid, WarmUpRSVP.status.in_(("in", "late")))
+        # Anti-farming: only count non-cancelled warmups joined by >= 2 distinct active
+        # members, and key repeatable XP by ISO week (max once/week) so solo
+        # create -> cancel -> recreate loops cannot mint infinite XP.
+        w_rows = (
+            db.query(WarmUpSession.id, WarmUpSession.starts_at, WarmUpSession.created_at)
+            .join(WarmUpRSVP, WarmUpRSVP.session_id == WarmUpSession.id)
+            .filter(
+                WarmUpRSVP.user_id == uid,
+                WarmUpRSVP.status.in_(("in", "late")),
+                WarmUpSession.status != "cancelled",
+            )
             .all()
-        ]
-        for sid in w_sessions:
-            maybe("warmup_first_session", True, entity_key=f"warmup:{sid}")
+        )
+        if w_rows:
+            sids = [sid for sid, _, _ in w_rows]
+            counts = dict(
+                db.query(WarmUpRSVP.session_id, func.count(func.distinct(WarmUpRSVP.user_id)))
+                .join(User, User.id == WarmUpRSVP.user_id)
+                .filter(
+                    WarmUpRSVP.session_id.in_(sids),
+                    WarmUpRSVP.status.in_(("in", "late")),
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+                .group_by(WarmUpRSVP.session_id)
+                .all()
+            )
+            tz = _instance_tz(db)
+            for sid, starts_at, created_at in w_rows:
+                if counts.get(sid, 0) < 2:
+                    continue
+                ref_dt = starts_at or created_at or datetime.utcnow()
+                local_day = ref_dt.replace(tzinfo=None)
+                try:
+                    from datetime import timezone as _tz
+                    local_day = ref_dt.replace(tzinfo=_tz.utc).astimezone(tz).date()
+                except Exception:
+                    local_day = ref_dt.date()
+                iso = local_day.isocalendar()
+                maybe("warmup_first_session", True, entity_key=f"week:{iso.year}-W{iso.week:02d}")
 
     if _is_enabled(db, "bingo"):
         bingo_rows = db.query(EventBingoCell).all()

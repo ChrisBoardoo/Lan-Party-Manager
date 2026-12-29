@@ -35,7 +35,49 @@ export const COMPOSE_SNIPPET = `services:
       - backend
     restart: unless-stopped`
 
-export const FEATURE_PRESETS: Record<'essential' | 'friends' | 'all', Record<string, 'true' | 'false'>> = {
+export type FeaturePresetId = 'firstLan' | 'essential' | 'friends' | 'all'
+
+export const FEATURE_PRESETS: Record<FeaturePresetId, Record<string, 'true' | 'false'>> = {
+  firstLan: {
+    treasury_enabled: 'true',
+    prizes_enabled: 'false',
+    sponsors_enabled: 'false',
+    planning_enabled: 'true',
+    gear_enabled: 'true',
+    groceries_enabled: 'true',
+    meals_enabled: 'true',
+    floorplan_enabled: 'true',
+    checklist_enabled: 'true',
+    servers_enabled: 'false',
+    games_enabled: 'false',
+    minigames_enabled: 'false',
+    duels_enabled: 'false',
+    streams_enabled: 'false',
+    lol_stats_enabled: 'false',
+    gametime_enabled: 'false',
+    craving_chat_enabled: 'true',
+    warmups_enabled: 'false',
+    achievements_enabled: 'false',
+    bingo_enabled: 'false',
+    carpool_enabled: 'false',
+    weekly_challenge_enabled: 'false',
+    weekly_digest_enabled: 'false',
+    trophies_enabled: 'true',
+    recap_enabled: 'true',
+    setup_enabled: 'false',
+    xp_enabled: 'false',
+    quests_enabled: 'false',
+    cards_enabled: 'false',
+    cards_trading_enabled: 'false',
+    cards_recycling_enabled: 'false',
+    avatar_frames_enabled: 'false',
+    predictions_enabled: 'false',
+    push_enabled: 'false',
+    kiosk_enabled: 'true',
+    soundboard_enabled: 'false',
+    merch_enabled: 'false',
+    merch_size_enabled: 'false',
+  },
   essential: {
     treasury_enabled: 'true',
     prizes_enabled: 'false',

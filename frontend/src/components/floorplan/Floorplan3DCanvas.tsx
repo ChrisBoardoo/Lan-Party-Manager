@@ -32,6 +32,13 @@ interface Floorplan3DCanvasProps {
   currentUserId?: number
   editMode: boolean
   fullscreen?: boolean
+  /** Read-only ambient projector mode: hides HUD controls, disables pointer drag so
+   *  kiosk swipes work, caps DPR to 1, and drives smooth cinematic camera shots. */
+  kioskMode?: boolean
+  /** Index (0..4) selecting which cinematic camera trajectory plays in kioskMode. */
+  cinematicShot?: number
+  /** Duration in ms for one cinematic shot sweep in kioskMode (default 18 000 ms). */
+  cinematicDurationMs?: number
   selectedTableId: string | null
   selectedMarkerId: string | null
   selectedSeatKey: string | null
@@ -41,6 +48,8 @@ interface Floorplan3DCanvasProps {
   onUpdateMarker: (id: string, patch: Partial<FloorplanMarker>) => void
   onSeatClick: (seat: ComputedSeat) => void
   onWebglFallback?: () => void
+  /** Optional ref populated with the rendered Three.js room group for .glb export. */
+  exportRootRef?: React.MutableRefObject<THREE.Object3D | null>
 }
 
 interface ProjectedLabel {
@@ -91,6 +100,9 @@ export default function Floorplan3DCanvas({
   currentUserId,
   editMode,
   fullscreen = false,
+  kioskMode = false,
+  cinematicShot = 0,
+  cinematicDurationMs = 18_000,
   selectedTableId,
   selectedMarkerId,
   selectedSeatKey,
@@ -100,6 +112,7 @@ export default function Floorplan3DCanvas({
   onUpdateMarker,
   onSeatClick,
   onWebglFallback,
+  exportRootRef,
 }: Floorplan3DCanvasProps) {
   const { t } = useTranslation()
   const mountRef = useRef<HTMLDivElement>(null)
@@ -124,6 +137,9 @@ export default function Floorplan3DCanvas({
     bookingsByKey,
     currentUserId,
     editMode,
+    kioskMode,
+    cinematicShot,
+    cinematicDurationMs,
     selectedTableId,
     selectedMarkerId,
     selectedSeatKey,
@@ -143,6 +159,9 @@ export default function Floorplan3DCanvas({
     bookingsByKey,
     currentUserId,
     editMode,
+    kioskMode,
+    cinematicShot,
+    cinematicDurationMs,
     selectedTableId,
     selectedMarkerId,
     selectedSeatKey,
@@ -152,6 +171,11 @@ export default function Floorplan3DCanvas({
     onUpdateMarker,
     onSeatClick,
   }
+
+  const cinematicStartRef = useRef<number>(performance.now())
+  useEffect(() => {
+    cinematicStartRef.current = performance.now()
+  }, [cinematicShot, kioskMode])
 
   const [webglError, setWebglError] = useState(false)
   const [labels, setLabels] = useState<ProjectedLabel[]>([])
@@ -191,7 +215,7 @@ export default function Floorplan3DCanvas({
 
     const width = container.clientWidth || 640
     const height = container.clientHeight || 460
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    renderer.setPixelRatio(propsRef.current.kioskMode ? 1 : Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(width, height)
     renderer.setClearColor(0x07070a, 1)
     container.innerHTML = ''
@@ -207,6 +231,7 @@ export default function Floorplan3DCanvas({
     cameraRef.current = camera
 
     const controls = new OrbitControls(camera, renderer.domElement)
+    controls.enabled = !propsRef.current.kioskMode
     controls.enableDamping = true
     controls.dampingFactor = 0.07
     controls.maxPolarAngle = Math.PI / 2 - 0.04
@@ -230,6 +255,7 @@ export default function Floorplan3DCanvas({
     const contentGroup = new THREE.Group()
     scene.add(contentGroup)
     contentGroupRef.current = contentGroup
+    if (exportRootRef) exportRootRef.current = contentGroup
 
     // Raycaster + Leroy Merlin left-click drag/rotate state
     const raycaster = new THREE.Raycaster()
@@ -398,10 +424,64 @@ export default function Floorplan3DCanvas({
     let rafId = 0
     let frameCount = 0
     const tmpV = new THREE.Vector3()
+    const reducedMotion =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+    const applyCinematicCamera = (nowMs: number) => {
+      const p = propsRef.current
+      const d = Math.max(p.roomWidthM, p.roomDepthM)
+      const dur = Math.max(4000, p.cinematicDurationMs)
+      // Gentle ping-pong cosine ease so even when a viewer pauses the kiosk slide,
+      // the camera breathes back and forth smoothly without jumping.
+      const raw = reducedMotion ? 0.5 : ((nowMs - cinematicStartRef.current) % (dur * 2)) / dur
+      const tri = raw <= 1 ? raw : 2 - raw
+      const u = 0.5 - 0.5 * Math.cos(Math.PI * tri)
+      const shot = ((p.cinematicShot % 5) + 5) % 5
+
+      if (shot === 0) {
+        // Shot 0: Slow 3/4 isometric orbit around the room center
+        const angle = 0.48 + u * 0.74
+        const radius = d * 1.12
+        camera.position.set(Math.sin(angle) * radius, d * 0.66, Math.cos(angle) * radius)
+        camera.lookAt(0, 0.45, 0)
+      } else if (shot === 1) {
+        // Shot 1: Slow diagonal push-in zoom toward the desks
+        const angle = 0.82 + u * 0.14
+        const radius = d * (1.32 - u * 0.42)
+        const height = d * (0.74 - u * 0.22)
+        camera.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius)
+        camera.lookAt(0, 0.5, 0)
+      } else if (shot === 2) {
+        // Shot 2: Low lateral travelling sweep along the PC rows
+        const x = (u - 0.5) * p.roomWidthM * 0.92
+        const z = p.roomDepthM * 0.82
+        const y = Math.max(2.6, d * 0.36)
+        camera.position.set(x, y, z)
+        camera.lookAt((u - 0.5) * p.roomWidthM * 0.2, 0.55, -p.roomDepthM * 0.05)
+      } else if (shot === 3) {
+        // Shot 3: High architect plunge with slow orbital drift
+        const angle = -0.35 + u * 0.6
+        const radius = d * (0.52 + u * 0.26)
+        const height = d * (1.26 - u * 0.3)
+        camera.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius)
+        camera.lookAt(0, 0.2, 0)
+      } else {
+        // Shot 4: Opposite counter-angle rising sweep
+        const angle = 2.55 - u * 0.62
+        const radius = d * (1.18 - u * 0.16)
+        const height = Math.max(2.8, d * (0.38 + u * 0.36))
+        camera.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius)
+        camera.lookAt(0, 0.5, 0)
+      }
+    }
 
     const animate = () => {
       rafId = requestAnimationFrame(animate)
-      controls.update()
+      if (propsRef.current.kioskMode) {
+        applyCinematicCamera(performance.now())
+      } else {
+        controls.update()
+      }
       renderer.render(scene, camera)
 
       frameCount++
@@ -440,6 +520,7 @@ export default function Floorplan3DCanvas({
       dom.removeEventListener('webglcontextlost', onContextLost)
       controls.dispose()
       renderer.dispose()
+      if (exportRootRef) exportRootRef.current = null
     }
   }, [])
 
@@ -1192,8 +1273,12 @@ export default function Floorplan3DCanvas({
   }
 
   return (
-    <div className={`relative w-full ${fullscreen ? 'h-full' : 'h-[400px] sm:h-[520px]'} border border-border bg-[#07070A] overflow-hidden select-none`}>
-      <div ref={mountRef} className="w-full h-full" />
+    <div
+      className={`relative w-full ${
+        fullscreen || kioskMode ? 'h-full' : 'h-[400px] sm:h-[520px]'
+      } ${kioskMode ? 'border border-border/60' : 'border border-border'} bg-[#07070A] overflow-hidden select-none`}
+    >
+      <div ref={mountRef} className={`w-full h-full ${kioskMode ? 'pointer-events-none' : ''}`} />
 
       {/* Projected 2D Tron floating seat badges (auto-LOD for 40+ seat banquet halls) */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -1204,7 +1289,9 @@ export default function Floorplan3DCanvas({
               <div
                 key={lbl.seatKey}
                 style={{ transform: `translate(${lbl.x}px, ${lbl.y}px) translate(-50%, -100%)` }}
-                className={`absolute top-0 left-0 px-1.5 py-0.5 text-[10px] font-mono leading-none whitespace-nowrap border ${
+                className={`absolute top-0 left-0 ${
+                  kioskMode ? 'px-2 py-0.5 text-[11px] sm:text-xs' : 'px-1.5 py-0.5 text-[10px]'
+                } font-mono leading-none whitespace-nowrap border ${
                   lbl.isMine
                     ? 'bg-emerald-950/90 border-emerald-400 text-emerald-300'
                     : lbl.username
@@ -1226,6 +1313,7 @@ export default function Floorplan3DCanvas({
       </div>
 
       {/* Camera preset controls + large-room badge toggle */}
+      {!kioskMode && (
       <div className="absolute top-2.5 right-2.5 flex flex-wrap items-center justify-end gap-1">
         {seats.length > 24 && (
           <button
@@ -1271,6 +1359,7 @@ export default function Floorplan3DCanvas({
           <RotateCcw size={12} />
         </button>
       </div>
+      )}
 
       {/* Contextual 3D Leroy Merlin Edit HUD (bottom-right) */}
       {selectedTable && (
@@ -1438,10 +1527,12 @@ export default function Floorplan3DCanvas({
       )}
 
       {/* Room size & interaction hint */}
-      <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 bg-background/85 border border-border font-mono-label text-[10px] text-muted-foreground pointer-events-none">
-        {roomWidthM.toFixed(1)}m × {roomDepthM.toFixed(1)}m ·{' '}
-        {editMode ? t('floorplan.edit3dHint') : t('floorplan.orbitHint')}
-      </div>
+      {!kioskMode && (
+        <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 bg-background/85 border border-border font-mono-label text-[10px] text-muted-foreground pointer-events-none">
+          {roomWidthM.toFixed(1)}m × {roomDepthM.toFixed(1)}m ·{' '}
+          {editMode ? t('floorplan.edit3dHint') : t('floorplan.orbitHint')}
+        </div>
+      )}
     </div>
   )
 }

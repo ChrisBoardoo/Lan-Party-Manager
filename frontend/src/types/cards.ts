@@ -153,6 +153,9 @@ export interface Recap {
   } | null
   generated_at: string
   shared: boolean
+  show_signature?: boolean
+  crew_name?: string | null
+  crew_tagline?: string | null
 }
 export interface RecapShare {
   event_id: number

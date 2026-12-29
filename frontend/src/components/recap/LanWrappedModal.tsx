@@ -110,6 +110,8 @@ export default function LanWrappedModal({ recap, onClose }: Props) {
         champions: t('recap.tournamentsTitle'),
         trophies: t('trophies.recapTitle'),
         footer: t('wrapped.cardFooter'),
+        showSignature: recap.show_signature ?? (config?.publicSignatureEnabled ?? true),
+        crewName: recap.crew_name ?? config?.crewName ?? null,
       })
       const slug = recap.event.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lan'
       const filename = `${slug}-wrapped.png`

@@ -55,7 +55,7 @@ def _lock(db: Session) -> None:
 
 
 class BingoGenerateIn(BaseModel):
-    grid_size: Literal[3, 4] = 4
+    grid_size: Literal[3, 4] = 3
     lang: Literal["fr", "en"] = "fr"
     custom_labels: Optional[List[str]] = None
 
@@ -99,7 +99,7 @@ def _serialize_grid(db: Session, event_id: int, viewer_id: int) -> dict:
     if not cells:
         return {
             "event_id": event_id,
-            "grid_size": 4,
+            "grid_size": 3,
             "cells": [],
             "completed_lines": [],
             "full_bingo": False,

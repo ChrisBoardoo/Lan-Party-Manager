@@ -637,3 +637,26 @@ def test_reactions_votes_and_read_marks_have_a_limit_of_their_own(client, admin)
         r = client.post(f"/api/chat/messages/{msg['id']}/react", json={"emoji": "👍"}, headers=auth_header(member))
         assert r.status_code == 200
         assert client.get("/api/chat/unread", headers=auth_header(member)).status_code == 200
+
+
+def test_posting_a_message_wakes_open_websocket_waiters_immediately(client, admin):
+    """Any chat write signals connected WebSocket push loops immediately
+    instead of waiting for the 2 s fallback tick."""
+    import asyncio
+
+    _make_event(client, admin)
+    member = _member(client)
+    loop = asyncio.new_event_loop()
+    try:
+        ev = asyncio.Event()
+        waiter = (loop, ev)
+        router_chat._ws_waiters.add(waiter)
+        try:
+            assert _post(client, member, "instant ping").status_code == 201
+            # Drain callbacks scheduled via call_soon_threadsafe.
+            loop.run_until_complete(asyncio.sleep(0))
+            assert ev.is_set()
+        finally:
+            router_chat._ws_waiters.discard(waiter)
+    finally:
+        loop.close()

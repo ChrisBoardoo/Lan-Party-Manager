@@ -214,6 +214,64 @@ def kiosk_last_checkin(db: Session) -> Optional[dict]:
     }
 
 
+def kiosk_floorplan_for(db: Session, event_id: int) -> Optional[dict]:
+    """Read-only public 3D floorplan snapshot for the Kiosk projector display.
+
+    Returns None when the floorplan module is disabled or no tables are laid out
+    yet for this event. Exposes only ambient room geometry & seat occupancy
+    (never templates, emails, or other events).
+    """
+    if not is_feature_enabled(db, "floorplan"):
+        return None
+    fp = db.query(EventFloorplan).filter(EventFloorplan.event_id == event_id).first()
+    if not fp:
+        return None
+    layout = _parse_layout(fp.layout_json)
+    if not layout["tables"]:
+        return None
+    catalog = seat_catalog(layout)
+    seats_rows = (
+        db.query(EventFloorplanSeat)
+        .options(selectinload(EventFloorplanSeat.user))
+        .filter(EventFloorplanSeat.event_id == event_id)
+        .all()
+    )
+    seats = []
+    checked_in_count = 0
+    for s in seats_rows:
+        if s.seat_key not in catalog:
+            continue
+        st, st_note = effective_live_status(s.user)
+        if s.checked_in_at is not None:
+            checked_in_count += 1
+        seats.append(
+            {
+                "seat_key": s.seat_key,
+                "seat_number": catalog.get(s.seat_key, s.seat_number),
+                "user_id": s.user_id,
+                "username": s.user.username if s.user else f"user_{s.user_id}",
+                "avatar_url": s.user.avatar_url if s.user else None,
+                "booked_at": s.booked_at.isoformat() if s.booked_at else None,
+                "monitor_config": _parse_monitor_config(s.monitor_config),
+                "checked_in_at": s.checked_in_at.isoformat() if s.checked_in_at else None,
+                "live_status": st,
+                "live_status_note": st_note,
+            }
+        )
+    seats.sort(key=lambda x: x["seat_number"])
+    return {
+        "room_width_m": fp.room_width_m,
+        "room_depth_m": fp.room_depth_m,
+        "room_height_m": fp.room_height_m,
+        "seat_width_m": fp.seat_width_m,
+        "tables": layout["tables"],
+        "markers": layout["markers"],
+        "total_seats": len(catalog),
+        "checked_in_count": checked_in_count,
+        "seats": seats,
+    }
+
+
 def _require_enabled(db: Session) -> None:
     if not is_feature_enabled(db, "floorplan"):
         raise HTTPException(404, "Floorplan module is not enabled")

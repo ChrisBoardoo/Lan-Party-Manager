@@ -11,6 +11,7 @@ import TrophyIcon from '../components/trophies/TrophyIcon'
 import Lightbox from '../components/ui/Lightbox'
 import Button from '../components/ui/Button'
 import QRModal from '../components/ui/QRModal'
+import Logo from '../components/ui/Logo'
 import LanWrappedModal from '../components/recap/LanWrappedModal'
 import { Trophy, Users, Moon, Camera, Wallet, Link2, Copy, Check, QrCode, Trash2, Sparkles } from 'lucide-react'
 
@@ -56,12 +57,15 @@ export function RecapView({ recap }: { recap: Recap }) {
 
       <div className="mb-12 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <div className="font-mono-label text-accent mb-3">{t('recap.tagline')}</div>
+          <div className="font-mono-label text-accent mb-3">
+            {recap.crew_name ? `${recap.crew_name} · ${t('recap.tagline')}` : t('recap.tagline')}
+          </div>
           <h1 className="text-5xl lg:text-6xl font-black tracking-tighter text-foreground leading-none mb-3">
             <span className="lpm-shimmer">{event.title}</span>
           </h1>
           <p className="font-mono-label text-muted-foreground">
             {formatDate(event.start_date)} — {formatDate(event.end_date)}
+            {recap.crew_tagline ? ` · ${recap.crew_tagline}` : ''}
           </p>
         </div>
         <Button onClick={() => setShowWrapped(true)} className="self-start sm:self-end shrink-0">
@@ -400,6 +404,7 @@ export default function RecapPage() {
 /** The public, token-authorized recap at /recap/shared#token=… — no login, and
  *  no Navbar/Layout, exactly like the kiosk. Its payload never carries money. */
 export function SharedRecapPage() {
+  const { t } = useTranslation()
   const [params] = useSearchParams()
   // #token= since 1.3.4; ?token= for links shared before.
   const token = new URLSearchParams(window.location.hash.slice(1)).get('token') ?? params.get('token')
@@ -426,14 +431,45 @@ export function SharedRecapPage() {
     load()
   }, [token])
 
+  useEffect(() => {
+    if (!recap) return
+    const prev = document.title
+    document.title = recap.crew_name
+      ? `${recap.event.title} — ${recap.crew_name}`
+      : `${recap.event.title} — LAN Party Manager`
+    return () => {
+      document.title = prev
+    }
+  }, [recap])
+
   if (loading) return <div className="min-h-screen bg-background"><LoadingSkeleton /></div>
   if (!recap) return <div className="min-h-screen bg-background"><NotFound /></div>
 
   return (
-    <div className="min-h-screen bg-background">
-      <Shell>
-        <RecapView recap={recap} />
-      </Shell>
+    <div className="min-h-screen bg-background flex flex-col">
+      <div className="flex-1">
+        <Shell>
+          <RecapView recap={recap} />
+        </Shell>
+      </div>
+      {recap.show_signature !== false && (
+        <footer className="border-t border-border" data-testid="recap-signature">
+          <div className="max-w-5xl mx-auto px-6 py-6 flex flex-wrap items-center justify-center gap-3">
+            {recap.crew_name && (
+              <>
+                <span className="font-mono-label text-foreground font-bold text-[10px]">
+                  {recap.crew_name}
+                </span>
+                <span className="text-muted-foreground/50 text-xs">·</span>
+              </>
+            )}
+            <span className="font-mono-label text-muted-foreground text-[10px]">
+              {t('setup.poweredBy')}
+            </span>
+            <Logo size="sm" linkTo="website" />
+          </div>
+        </footer>
+      )}
     </div>
   )
 }

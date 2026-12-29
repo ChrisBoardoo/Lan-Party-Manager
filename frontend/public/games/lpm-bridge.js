@@ -90,5 +90,14 @@
       if (!token) return Promise.resolve(null);
       return call('run-end', { token: token, score: score, details: details || {} });
     },
+
+    /**
+     * Ask the hosting LPM page to toggle fullscreen presentation for this game.
+     * Works reliably inside nested iframes, LPM Desktop (Tauri), and mobile Safari/PWA
+     * where document.documentElement.requestFullscreen() is blocked or unsupported.
+     */
+    toggleFullscreen: function () {
+      return call('toggle-fullscreen', {});
+    },
   };
 })(window);

@@ -6,6 +6,7 @@ import { useAppConfig } from '../contexts/AppConfigContext'
 import { eventsApi, mediaApi, tournamentsApi, expensesApi, settingsApi, prizesApi, floorplanApi } from '../lib/api'
 import { LanEvent, MediaItem, Tournament, Expense, Prize, EventFloorplanData } from '../types'
 import { formatDate } from '../lib/formatDate'
+import { eventInProgress } from '../lib/eventDates'
 import { apiErrorMessage } from '../lib/apiError'
 import { useToast } from '../contexts/ToastContext'
 import Badge from '../components/ui/Badge'
@@ -191,18 +192,21 @@ export default function EventDetailPage() {
   }
 
   const upcoming = isUpcoming(event.end_date)
+  const isLiveNow = Boolean(eventInProgress([event]))
 
-  const tabs: { id: LanTab; label: string; icon: JSX.Element; badge?: string }[] = [
+  const tabs: { id: LanTab; label: string; shortLabel: string; icon: JSX.Element; badge?: string }[] = [
     {
       id: 'overview',
       label: t('eventDetail.tabOverview'),
-      icon: <LayoutGrid size={13} strokeWidth={1.75} />,
+      shortLabel: t('eventDetail.tabOverviewShort'),
+      icon: <LayoutGrid size={14} strokeWidth={1.75} />,
     },
     ...(floorplanEnabled
       ? [{
           id: 'floorplan' as LanTab,
           label: t('eventDetail.tabFloorplan'),
-          icon: <Box size={13} strokeWidth={1.75} />,
+          shortLabel: t('eventDetail.tabFloorplanShort'),
+          icon: <Box size={14} strokeWidth={1.75} />,
           badge: mySeat ? `#${mySeat.seat_number}` : floorplanSummary?.total_seats ? `${floorplanSummary.seats.length}/${floorplanSummary.total_seats}` : undefined,
         }]
       : []),
@@ -210,13 +214,15 @@ export default function EventDetailPage() {
       ? [{
           id: 'logistics' as LanTab,
           label: t('eventDetail.tabLogistics'),
-          icon: <Package size={13} strokeWidth={1.75} />,
+          shortLabel: t('eventDetail.tabLogisticsShort'),
+          icon: <Package size={14} strokeWidth={1.75} />,
         }]
       : []),
     {
       id: 'media',
       label: t('eventDetail.tabMedia'),
-      icon: <Camera size={13} strokeWidth={1.75} />,
+      shortLabel: t('eventDetail.tabMediaShort'),
+      icon: <Camera size={14} strokeWidth={1.75} />,
       badge: media.length > 0 ? String(media.length) : undefined,
     },
   ]
@@ -389,7 +395,7 @@ export default function EventDetailPage() {
               {media.length} {t('eventDetail.kpiMedia')}
             </button>
           )}
-          {kioskEnabled && upcoming && (
+          {kioskEnabled && isLiveNow && (
             <button
               type="button"
               onClick={() => setFlashLanOpen(true)}
@@ -402,10 +408,12 @@ export default function EventDetailPage() {
         </div>
       </div>
 
-      {/* Sticky 4-Tab Mission Control Switcher */}
+      {/* Sticky Mission Control Switcher — all-visible compact grid on mobile (no hidden swipe), inline tabs on sm+ */}
       <nav
         aria-label={event.title}
-        className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2 mb-6 bg-background/95 backdrop-blur border-y border-border flex items-center gap-1.5 overflow-x-auto scrollbar-thin"
+        className={`sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 -mx-4 sm:-mx-6 px-3 sm:px-6 py-2 mb-6 bg-background/95 backdrop-blur border-y border-border grid ${
+          tabs.length === 4 ? 'grid-cols-4' : tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+        } gap-1.5 sm:flex sm:items-center sm:gap-1.5`}
       >
         {tabs.map((tab) => {
           const active = activeTab === tab.id
@@ -415,23 +423,28 @@ export default function EventDetailPage() {
               type="button"
               onClick={() => setActiveTab(tab.id)}
               aria-current={active ? 'page' : undefined}
-              className={`min-h-[38px] px-3.5 py-1.5 border font-mono-label text-[11px] inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[48px] sm:min-h-[38px] px-1.5 sm:px-3.5 py-1.5 border font-mono-label transition-colors min-w-0 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 sm:whitespace-nowrap sm:shrink-0 ${
                 active
                   ? 'border-accent bg-accent text-accent-foreground'
                   : 'border-border bg-card text-muted-foreground hover:text-foreground hover:border-accent/60'
               }`}
             >
-              {tab.icon}
-              <span>{tab.label}</span>
-              {tab.badge && (
-                <span
-                  className={`px-1.5 py-0.5 text-[9px] font-mono ${
-                    active ? 'bg-background/25 text-accent-foreground' : 'bg-muted text-foreground'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1 sm:contents">
+                {tab.icon}
+                {tab.badge && (
+                  <span
+                    className={`sm:order-last px-1 sm:px-1.5 py-0.5 text-[9px] font-mono leading-none ${
+                      active ? 'bg-background/25 text-accent-foreground' : 'bg-muted text-foreground'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </span>
+              <span className="sm:hidden text-[9px] leading-tight tracking-wide truncate max-w-full">
+                {tab.shortLabel}
+              </span>
+              <span className="hidden sm:inline text-[11px]">{tab.label}</span>
             </button>
           )
         })}
@@ -489,14 +502,14 @@ export default function EventDetailPage() {
                 summary={String(tournaments.length)}
                 actions={
                   canCreateTournament ? (
-                    <>
-                      <Button size="sm" onClick={() => setShowQuickTournament(true)}>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                      <Button size="sm" className="w-full sm:w-auto justify-center" onClick={() => setShowQuickTournament(true)}>
                         <Zap size={12} /> {t('tournaments.quick.button')}
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setShowTournamentModal(true)}>
+                      <Button size="sm" variant="outline" className="w-full sm:w-auto justify-center" onClick={() => setShowTournamentModal(true)}>
                         <Plus size={12} /> {t('eventDetail.addTournament')}
                       </Button>
-                    </>
+                    </div>
                   ) : undefined
                 }
               >

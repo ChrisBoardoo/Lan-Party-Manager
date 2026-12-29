@@ -97,6 +97,13 @@ ALLOWED_KEYS = {
     "weekly_challenge_enabled",
     # Opt-in Sunday evening crew digest email (digest.py): off by default.
     "weekly_digest_enabled",
+    # Subtle "LAN Party Manager" sign-off on public/shared surfaces (Kiosk
+    # corner QR, shared recap footer, Wrapped PNG poster): default ON, opt-out.
+    "public_signature_enabled",
+    # Crew identity (optional): name & short tagline shown in the top bar,
+    # Kiosk header, public recap and Wrapped PNG poster.
+    "crew_name",
+    "crew_tagline",
     # The day cards started counting (ISO date): boosters are earned from it,
     # nothing before (no backfill). Set when cards are first switched on; an
     # admin may move it back to pay out a past LAN.
@@ -138,11 +145,20 @@ DEFAULT_CURRENCY = "€"
 # for phone camera readers; "nopass" is an open network.
 ALLOWED_WIFI_SECURITY = {"WPA", "WEP", "nopass"}
 DEFAULT_WIFI_SECURITY = "WPA"
+CREW_NAME_MAX = 40
+CREW_TAGLINE_MAX = 80
 
 
 def get_setting(db: Session, key: str) -> Optional[str]:
     s = db.query(AppSetting).filter(AppSetting.key == key).first()
     return s.value if s else None
+
+
+def crew_identity(db: Session) -> tuple[Optional[str], Optional[str]]:
+    """Trimmed (crew_name, crew_tagline), each None when unset or blank."""
+    name = (get_setting(db, "crew_name") or "").strip() or None
+    tagline = (get_setting(db, "crew_tagline") or "").strip() or None
+    return name, tagline
 
 
 def is_feature_enabled(db: Session, feature: str) -> bool:
@@ -261,6 +277,8 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
         return get_setting(db, "weekly_challenge_enabled") == "true"
     if feature == "weekly_digest":
         return get_setting(db, "weekly_digest_enabled") == "true"
+    if feature == "public_signature":
+        return get_setting(db, "public_signature_enabled") != "false"
     if feature.startswith("tracking_"):
         # A tracked game (tracked_games.py): opt-in, default OFF, one flag per game.
         return get_setting(db, f"{feature}_enabled") == "true"
@@ -383,8 +401,11 @@ def get_public_config(db: Session = Depends(get_db), _: User = Depends(get_curre
     (not just admins who can edit it): the currency symbol and which optional
     features are enabled."""
     can_propose, can_vote = planning_defaults(db)
+    crew_name, crew_tagline = crew_identity(db)
     return {
         "currency": get_setting(db, "currency") or DEFAULT_CURRENCY,
+        "crew_name": crew_name,
+        "crew_tagline": crew_tagline,
         "treasury_enabled": is_feature_enabled(db, "treasury"),
         "sponsors_enabled": is_feature_enabled(db, "sponsors"),
         "prizes_enabled": is_feature_enabled(db, "prizes"),
@@ -426,6 +447,7 @@ def get_public_config(db: Session = Depends(get_db), _: User = Depends(get_curre
         "carpool_enabled": is_feature_enabled(db, "carpool"),
         "weekly_challenge_enabled": is_feature_enabled(db, "weekly_challenge"),
         "weekly_digest_enabled": is_feature_enabled(db, "weekly_digest"),
+        "public_signature_enabled": is_feature_enabled(db, "public_signature"),
         "tracking_enabled": any_tracking_enabled(db),
     }
 
@@ -600,6 +622,16 @@ def upsert_setting(
             date.fromisoformat(data.value)
         except ValueError:
             raise HTTPException(400, "cards_since must be a date (YYYY-MM-DD)")
+    if key == "crew_name":
+        cleaned = (data.value or "").strip()
+        if len(cleaned) > CREW_NAME_MAX:
+            raise HTTPException(400, f"crew_name must be at most {CREW_NAME_MAX} characters")
+        data = AppSettingUpdate(value=cleaned)
+    if key == "crew_tagline":
+        cleaned = (data.value or "").strip()
+        if len(cleaned) > CREW_TAGLINE_MAX:
+            raise HTTPException(400, f"crew_tagline must be at most {CREW_TAGLINE_MAX} characters")
+        data = AppSettingUpdate(value=cleaned)
     if key == "cards_enabled" and data.value == "true" and not get_setting(db, "cards_since"):
         # The first switch-on starts the count: boosters are earned from today.
         # An admin may have cleared the date earlier: its row then exists with an

@@ -37,7 +37,7 @@ from minigames_registry import (
     get_spec,
     validate_submission,
 )
-from router_settings import require_feature
+from router_settings import is_feature_enabled, require_feature
 from schemas import (
     MiniGameInfo,
     MiniGameRunStart,
@@ -61,10 +61,12 @@ RUN_TOKEN_TTL = timedelta(hours=12)
 DEFAULT_LEADERBOARD_LIMIT = 20
 
 
-def _spec_or_404(game: str):
+def _spec_or_404(db: Session, game: str):
     spec = get_spec(game)
     if spec is None:
         raise HTTPException(404, f"Unknown mini-game: {game}")
+    if spec.requires_feature and not is_feature_enabled(db, spec.requires_feature):
+        raise HTTPException(404, f"Mini-game is not enabled: {game}")
     return spec
 
 
@@ -123,7 +125,10 @@ def _personal_bests(db: Session, game: str, higher_is_better: bool):
 
 
 @router.get("/games", response_model=list[MiniGameInfo])
-def list_games(_: User = Depends(require_feature("minigames"))):
+def list_games(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_feature("minigames")),
+):
     """The registry, so the frontend never keeps a second copy of the catalogue."""
     return [
         MiniGameInfo(
@@ -134,6 +139,7 @@ def list_games(_: User = Depends(require_feature("minigames"))):
             detail_fields=list(spec.detail_fields),
         )
         for spec in GAMES.values()
+        if not spec.requires_feature or is_feature_enabled(db, spec.requires_feature)
     ]
 
 
@@ -143,7 +149,7 @@ def start_run(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature("minigames")),
 ):
-    spec = _spec_or_404(data.game)
+    spec = _spec_or_404(db, data.game)
 
     run = MiniGameRun(
         token=uuid.uuid4().hex,
@@ -177,7 +183,7 @@ def submit_run(
     if datetime.utcnow() - started > RUN_TOKEN_TTL:
         raise HTTPException(410, "This run expired before it was submitted")
 
-    spec = _spec_or_404(run.game)
+    spec = _spec_or_404(db, run.game)
     details = clean_details(spec, data.details)
     elapsed = (datetime.utcnow() - started).total_seconds()
 
@@ -254,7 +260,7 @@ def leaderboard(
     db: Session = Depends(get_db),
     _: User = Depends(require_feature("minigames")),
 ):
-    spec = _spec_or_404(game)
+    spec = _spec_or_404(db, game)
     rows = _personal_bests(db, spec.slug, spec.higher_is_better).limit(limit).all()
     return [_serialize(row) for row in rows]
 
@@ -265,7 +271,7 @@ def my_best(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_feature("minigames")),
 ):
-    spec = _spec_or_404(game)
+    spec = _spec_or_404(db, game)
     order = MiniGameScore.score.desc() if spec.higher_is_better else MiniGameScore.score.asc()
     row = (
         db.query(MiniGameScore)

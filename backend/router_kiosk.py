@@ -36,7 +36,7 @@ from router_media import best_media_query, hydrate_reactions, kiosk_last_flash
 from router_servers import servers_for
 from cosmetics import crew_styles
 import predictions as predictions_svc
-from router_floorplan import kiosk_last_checkin, kiosk_seats_by_user
+from router_floorplan import kiosk_floorplan_for, kiosk_last_checkin, kiosk_seats_by_user
 from router_soundboard import kiosk_last_sound
 from router_merch import KIOSK_OWNERS, KIOSK_SETTING as MERCH_KIOSK_KEY, kiosk_items as merch_kiosk_items
 
@@ -336,6 +336,19 @@ class KioskCheckinEvent(BaseModel):
     checked_in_at: datetime
 
 
+class KioskFloorplan(BaseModel):
+    """Ambient read-only 3D venue floorplan snapshot for the Kiosk projector."""
+    room_width_m: float
+    room_depth_m: float
+    room_height_m: float
+    seat_width_m: float
+    tables: list[dict]
+    markers: list[dict]
+    total_seats: int
+    checked_in_count: int
+    seats: list[dict]
+
+
 class KioskSummary(BaseModel):
     server_time: datetime
     event: Optional[KioskEvent]
@@ -375,6 +388,12 @@ class KioskSummary(BaseModel):
     # Latest Flash LAN photo drop (kiosk_enabled).
     flash_event: Optional[KioskFlashEvent] = None
     checkin_event: Optional[KioskCheckinEvent] = None
+    # Ambient 3D floorplan snapshot for the current event (when enabled & configured).
+    floorplan: Optional[KioskFloorplan] = None
+    # Subtle "LAN Party Manager" corner sign-off (default ON, admin opt-out).
+    show_signature: bool = True
+    crew_name: Optional[str] = None
+    crew_tagline: Optional[str] = None
 
 
 # ── Helpers for the summary ───────────────────────────────────────────────────
@@ -743,4 +762,12 @@ def kiosk_summary(
         checkin_event=(
             KioskCheckinEvent(**ce) if (ce := kiosk_last_checkin(db)) is not None else None
         ),
+        floorplan=(
+            KioskFloorplan(**fp)
+            if event and (fp := kiosk_floorplan_for(db, event.id)) is not None
+            else None
+        ),
+        show_signature=is_feature_enabled(db, "public_signature"),
+        crew_name=(get_setting(db, "crew_name") or "").strip() or None,
+        crew_tagline=(get_setting(db, "crew_tagline") or "").strip() or None,
     )

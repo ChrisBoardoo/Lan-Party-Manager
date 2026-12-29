@@ -97,14 +97,16 @@ describe('HubMomentumCard', () => {
   })
 
   it('renders Player HUD, segmented level progress, and top 2 closest achievements with collapse support', async () => {
-    render(
+    const onStreakChange = vi.fn()
+    const { container } = render(
       <MemoryRouter>
         <HubMomentumCard
           userId={1}
           username="CrossWax"
           xpEnabled
           achievementsEnabled
-          loginStreak={7}
+          loginStreak={6}
+          onStreakChange={onStreakChange}
           crewXp={[{ user_id: 1, username: 'CrossWax', avatar_url: null, total: 1420, level: 14, title: 'LAN Regular' }]}
           hallOfFame={[{ user_id: 1, username: 'CrossWax', avatar_url: null, wins: 3, participations: 5 }]}
         />
@@ -115,7 +117,11 @@ describe('HubMomentumCard', () => {
       expect(screen.getByText('LVL 14')).toBeTruthy()
       expect(screen.getByText('47/50')).toBeTruthy()
       expect(screen.getByText('8/10')).toBeTruthy()
+      expect(onStreakChange).toHaveBeenCalledWith(7)
     })
+
+    // Circular loading ring must not be rendered inside the HUD plaque (1.9.1)
+    expect(container.querySelector('.lpm-save__ring')).toBeNull()
 
     const toggle = screen.getByRole('button', { expanded: true })
     fireEvent.click(toggle)

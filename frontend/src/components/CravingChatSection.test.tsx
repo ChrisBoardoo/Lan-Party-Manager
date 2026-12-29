@@ -790,4 +790,49 @@ describe('CravingChatSection: the message menu', () => {
     fireEvent.click(screen.getByLabelText('Next match'))
     expect(screen.getByText('2/2')).toBeInTheDocument()
   })
+
+  it('shows optimistic messages immediately, scrolls to them before POST resolves, and allows rapid consecutive sends', async () => {
+    let resolveFirst!: (m: ChatMessage) => void
+    let resolveSecond!: (m: ChatMessage) => void
+    vi.mocked(chatApi.postMessage)
+      .mockImplementationOnce(() => new Promise<ChatMessage>((r) => { resolveFirst = r }))
+      .mockImplementationOnce(() => new Promise<ChatMessage>((r) => { resolveSecond = r }))
+
+    vi.mocked(chatApi.getPinned).mockResolvedValue(null)
+    vi.mocked(chatApi.getThread).mockResolvedValueOnce({
+      messages: [message(50, 'salut', '2026-11-26T09:00:00')],
+      has_more: false, lans: [], members: [], can_write: true, last_read_id: 0, seen_by: null,
+    })
+    let container!: HTMLElement
+    await act(async () => {
+      container = render(<MemoryRouter><ToastProvider><CravingChatSection /></ToastProvider></MemoryRouter>).container
+    })
+    const list = container.querySelector('.flex-1.overflow-y-auto') as HTMLElement
+    Object.defineProperty(list, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(list, 'clientHeight', { value: 300, configurable: true })
+    Object.defineProperty(list, 'scrollTop', { value: 100, configurable: true, writable: true })
+
+    const composer = screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
+    fireEvent.change(composer, { target: { value: 'premier message' } })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+
+    // Immediately visible, composer cleared, and scrolled to bottom before server responds.
+    expect(composer.value).toBe('')
+    expect(screen.getByText('premier message')).toBeInTheDocument()
+    expect(list.scrollTop).toBe(1200)
+
+    // Rapid second message while first POST is still in-flight (composer never locks).
+    fireEvent.change(composer, { target: { value: 'deuxieme message' } })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    expect(composer.value).toBe('')
+    expect(screen.getByText('deuxieme message')).toBeInTheDocument()
+
+    // Confirm both messages seamlessly.
+    await act(async () => {
+      resolveFirst({ ...message(51, 'premier message', new Date().toISOString()), user_id: 1, username: 'CrossWax', is_mine: true })
+      resolveSecond({ ...message(52, 'deuxieme message', new Date().toISOString()), user_id: 1, username: 'CrossWax', is_mine: true })
+    })
+    expect(screen.getAllByText('premier message')).toHaveLength(1)
+    expect(screen.getAllByText('deuxieme message')).toHaveLength(1)
+  })
 })

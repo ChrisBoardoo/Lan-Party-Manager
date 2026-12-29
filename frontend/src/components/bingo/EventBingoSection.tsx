@@ -3,6 +3,7 @@ import { CheckCircle2, Clock, Grid3x3, Sparkles, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { bingoApi } from '../../lib/api'
 import { apiErrorMessage } from '../../lib/apiError'
+import { localizeBingoLabel } from '../../lib/bingoLabels'
 import { useToast } from '../../contexts/ToastContext'
 import CollapsibleCard from '../ui/CollapsibleCard'
 import Button from '../ui/Button'
@@ -20,7 +21,6 @@ export default function EventBingoSection({ eventId, isAdmin }: EventBingoSectio
   const [grid, setGrid] = useState<EventBingoGrid | null>(null)
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
-  const [selectedSize, setSelectedSize] = useState<3 | 4>(4)
   const [activeCell, setActiveCell] = useState<BingoCell | null>(null)
 
   const load = useCallback(() => {
@@ -28,7 +28,6 @@ export default function EventBingoSection({ eventId, isAdmin }: EventBingoSectio
       .getEvent(eventId)
       .then((data) => {
         setGrid(data)
-        if (data.cells.length > 0) setSelectedSize(data.grid_size)
       })
       .catch(() => {})
       .finally(() => setLoading(false))
@@ -47,14 +46,13 @@ export default function EventBingoSection({ eventId, isAdmin }: EventBingoSectio
     return s
   }, [grid])
 
-  const handleGenerate = async (size: 3 | 4) => {
+  const handleGenerate = async () => {
     if (generating) return
     setGenerating(true)
     try {
       const lang = i18n.language.startsWith('fr') ? 'fr' : 'en'
-      const next = await bingoApi.generate(eventId, { grid_size: size, lang })
+      const next = await bingoApi.generate(eventId, { grid_size: 3, lang })
       setGrid(next)
-      setSelectedSize(size)
       push(t('bingo.generatedToast'), 'success')
     } catch (err) {
       push(apiErrorMessage(err, t), 'error')
@@ -78,26 +76,10 @@ export default function EventBingoSection({ eventId, isAdmin }: EventBingoSectio
         summary={summaryText}
         actions={
           isAdmin ? (
-            <div className="flex items-center gap-1.5">
-              <div className="flex border border-border">
-                {([3, 4] as const).map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => setSelectedSize(sz)}
-                    className={`px-2 py-1 font-mono-label text-[10px] transition-colors ${
-                      selectedSize === sz ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {sz}×{sz}
-                  </button>
-                ))}
-              </div>
-              <Button size="sm" variant="outline" onClick={() => handleGenerate(selectedSize)} disabled={generating}>
-                <RefreshCw size={11} className={generating ? 'animate-spin' : ''} />
-                {grid && grid.cells.length > 0 ? t('bingo.regenerate') : t('bingo.generate')}
-              </Button>
-            </div>
+            <Button size="sm" variant="outline" onClick={handleGenerate} disabled={generating}>
+              <RefreshCw size={11} className={generating ? 'animate-spin' : ''} />
+              {grid && grid.cells.length > 0 ? t('bingo.regenerate') : t('bingo.generate')}
+            </Button>
           ) : undefined
         }
       >
@@ -108,8 +90,8 @@ export default function EventBingoSection({ eventId, isAdmin }: EventBingoSectio
             <div className="border border-dashed border-border p-5 text-center space-y-2">
               <p className="font-mono-label text-xs text-muted-foreground">{t('bingo.notGeneratedYet')}</p>
               {isAdmin && (
-                <Button size="sm" onClick={() => handleGenerate(selectedSize)} disabled={generating}>
-                  <Sparkles size={12} /> {t('bingo.generate')} ({selectedSize}×{selectedSize})
+                <Button size="sm" onClick={handleGenerate} disabled={generating}>
+                  <Sparkles size={12} /> {t('bingo.generate')} (3×3)
                 </Button>
               )}
             </div>
@@ -150,10 +132,10 @@ export default function EventBingoSection({ eventId, isAdmin }: EventBingoSectio
                       key={cell.id}
                       type="button"
                       onClick={() => setActiveCell(cell)}
-                      className={`relative text-left p-2.5 sm:p-3 border min-h-[84px] flex flex-col justify-between gap-2 transition-colors ${borderCls}`}
+                      className={`relative text-left p-2 sm:p-3 border min-h-[82px] min-w-0 flex flex-col justify-between gap-1.5 sm:gap-2 transition-colors ${borderCls}`}
                     >
-                      <span className="text-[11px] sm:text-xs font-semibold text-foreground leading-snug line-clamp-3">
-                        {cell.label}
+                      <span className="text-[11px] sm:text-xs font-semibold text-foreground leading-snug line-clamp-3 break-words">
+                        {localizeBingoLabel(cell.label, i18n.resolvedLanguage ?? i18n.language ?? 'fr')}
                       </span>
 
                       <div className="flex items-center justify-between gap-1 w-full">

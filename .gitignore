@@ -5,6 +5,7 @@
 # ── Data & uploads (runtime volumes, never baked into repo) ───────────────────
 data/
 uploads/
+features/
 .claude
 
 # ── Markdown — only README.md, community files, commands.md and update/ patchnotes are tracked ─

@@ -63,6 +63,7 @@ class MiniGameSpec:
     score_is_elapsed_seconds: bool = False
     check: Optional[Callable[[int, dict, float], Optional[str]]] = field(default=None, repr=False)
     contract_min_score: int = 0
+    requires_feature: Optional[str] = None
 
 
 def _check_neon_survivor(score: int, details: dict, elapsed_seconds: float) -> Optional[str]:
@@ -88,7 +89,6 @@ def _check_neon_survivor(score: int, details: dict, elapsed_seconds: float) -> O
         return f"level {level} out of range"
 
     return None
-
 
 
 GAMES: dict[str, MiniGameSpec] = {
@@ -128,6 +128,8 @@ def format_score(spec: MiniGameSpec, score: int) -> str:
     """
     if spec.metric in ("seconds_survived", "duration_seconds"):
         return f"{score // 60}:{score % 60:02d}"
+    if spec.metric == "points":
+        return f"{score:,}".replace(",", " ")
     return str(score)
 
 

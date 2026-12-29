@@ -185,7 +185,7 @@ async def lifespan(app: FastAPI):
     scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="LAN Party Manager API", version="1.9.0", lifespan=lifespan)
+app = FastAPI(title="LAN Party Manager API", version="1.9.1", lifespan=lifespan)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -249,6 +249,16 @@ app.include_router(cosmetics_router,   prefix="/api/cosmetics",   tags=["Cosmeti
 app.include_router(audit_router,       prefix="/api/audit",       tags=["Audit"])
 app.include_router(cloud_backup_router, prefix="/api/backup/cloud", tags=["Backup"])
 app.include_router(backup_router,      prefix="/api/backup",      tags=["Backup"])
+
+# In Docker production, Nginx serves /uploads directly with strict MIME/CSP headers.
+# Local `uvicorn` + `vite dev` sessions can opt in via SERVE_UPLOADS=true so uploaded
+# photos, thumbnails, avatars and covers render without a local Nginx container.
+if os.getenv("SERVE_UPLOADS", "").lower() in ("1", "true", "yes"):
+    from fastapi.staticfiles import StaticFiles
+    from uploads import UPLOAD_DIR as _UPLOAD_DIR
+
+    os.makedirs(_UPLOAD_DIR, exist_ok=True)
+    app.mount("/uploads", StaticFiles(directory=_UPLOAD_DIR), name="uploads")
 
 
 @app.get("/")

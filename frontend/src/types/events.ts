@@ -1,5 +1,6 @@
 import type { FrameKey } from './cards'
 import type { User, UserLiveStatus } from './core'
+import type { FloorplanMarker, FloorplanSeatBooking, FloorplanTable } from './logistics'
 import type { KioskTrophy } from './tournaments'
 
 export interface EventLiveSlot {
@@ -287,6 +288,24 @@ export interface KioskSummary {
   flash_event?: KioskFlashEvent | null
   /** Latest Day-D physical seat check-in welcome banner (fresh < 25 s). */
   checkin_event?: KioskCheckinEvent | null
+  /** Ambient 3D venue floorplan snapshot for the projector scene (when configured). */
+  floorplan?: KioskFloorplan | null
+  /** Discrete "LAN Party Manager" corner sign-off (default ON, admin opt-out). */
+  show_signature?: boolean
+  crew_name?: string | null
+  crew_tagline?: string | null
+}
+
+export interface KioskFloorplan {
+  room_width_m: number
+  room_depth_m: number
+  room_height_m: number
+  seat_width_m: number
+  tables: FloorplanTable[]
+  markers: FloorplanMarker[]
+  total_seats: number
+  checked_in_count: number
+  seats: FloorplanSeatBooking[]
 }
 
 export interface KioskCheckinEvent {

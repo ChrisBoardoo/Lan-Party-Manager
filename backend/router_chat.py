@@ -323,6 +323,38 @@ def _serialize(msg: ChatMessage, viewer_id: int) -> ChatMessageOut:
     )
 
 
+def _sync_chat_achievements_bg(
+    sender_id: int, other_user_ids: list[int], *, check_clock: bool = False
+) -> None:
+    """Evaluate chat-related achievements in a BackgroundTask after the HTTP
+    response has already been sent. On a Raspberry Pi with SQLite,
+    `sync_user_achievements` runs dozens of queries (tournaments, bingo, cards,
+    XP ledger) — running it inline on POST /api/chat/messages added 300-1500 ms
+    of visible stutter to every message. FastAPI's TestClient still executes
+    BackgroundTasks synchronously before returning, so tests stay deterministic."""
+    db = SessionLocal()
+    try:
+        sender = db.get(User, sender_id)
+        if sender is not None:
+            if check_clock:
+                achievements.check_clock_message_unlocks(db, sender, is_chat_message=True)
+            achievements.sync_user_achievements(db, sender, notify=True)
+        seen = {sender_id}
+        for uid in other_user_ids:
+            if uid in seen:
+                continue
+            seen.add(uid)
+            other = db.get(User, uid)
+            if other is not None:
+                achievements.sync_user_achievements(db, other, notify=True)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Background chat achievement sync failed for user %s", sender_id)
+    finally:
+        db.close()
+
+
 def _fetch_and_store_link_preview(message_id: int, url: str) -> None:
     """Runs in a FastAPI BackgroundTask, after the response for the send/edit
     that scheduled it has already gone out — the message appears instantly,
@@ -354,6 +386,7 @@ def _fetch_and_store_link_preview(message_id: int, url: str) -> None:
         msg.link_preview_site_name = preview["site_name"]
         msg.updated_at = datetime.utcnow()  # bump the WS poll watermark
         db.commit()
+        _notify_ws_change()
     finally:
         db.close()
 
@@ -545,11 +578,12 @@ def _after_post(db: Session, msg: ChatMessage, user: User, background_tasks: Bac
     # The author has read their own message.
     row = _read_row(db, user.id)
     row.last_read_message_id = max(row.last_read_message_id or 0, msg.id)
-    achievements.check_clock_message_unlocks(db, user, is_chat_message=True)
-    achievements.sync_user_achievements(db, user, notify=True)
-    for member in mentioned:
-        achievements.sync_user_achievements(db, member, notify=True)
     db.commit()
+    _notify_ws_change()
+
+    background_tasks.add_task(
+        _sync_chat_achievements_bg, user.id, [m.id for m in mentioned], check_clock=True
+    )
 
     url = link_preview.first_url(content)
     if url:
@@ -600,6 +634,7 @@ def edit_message(
         msg.link_preview_image_url = None
         msg.link_preview_site_name = None
     db.commit()
+    _notify_ws_change()
     db.refresh(msg)
 
     if new_url and new_url != old_url:
@@ -614,6 +649,7 @@ def react_to_message(
     request: Request,
     message_id: int,
     data: ChatReactionIn,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -637,13 +673,11 @@ def react_to_message(
     # Not a content edit (edited_at stays), but updated_at must move: it's the
     # only sign the WebSocket poll has that this row changed.
     msg.updated_at = datetime.utcnow()
-    db.flush()
-    achievements.sync_user_achievements(db, user, notify=True)
-    if msg.user_id and msg.user_id != user.id:
-        author = db.query(User).filter(User.id == msg.user_id).first()
-        if author:
-            achievements.sync_user_achievements(db, author, notify=True)
+    author_id = msg.user_id
     db.commit()
+    _notify_ws_change()
+    other_ids = [author_id] if author_id and author_id != user.id else []
+    background_tasks.add_task(_sync_chat_achievements_bg, user.id, other_ids)
     return _serialize(_message_or_404(db, message_id), user.id)
 
 
@@ -653,6 +687,7 @@ def vote(
     request: Request,
     message_id: int,
     data: ChatVoteIn,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -676,8 +711,6 @@ def vote(
         db.add(ChatPollVote(message_id=msg.id, option_id=data.option_id, user_id=user.id))
     msg.updated_at = datetime.utcnow()
     try:
-        db.flush()
-        achievements.sync_user_achievements(db, user, notify=True)
         db.commit()
     except IntegrityError:
         # Two clicks at once: the other one just recorded this member's vote
@@ -691,6 +724,8 @@ def vote(
             {ChatMessage.updated_at: datetime.utcnow()}, synchronize_session=False
         )
         db.commit()
+    _notify_ws_change()
+    background_tasks.add_task(_sync_chat_achievements_bg, user.id, [])
     return _serialize(_message_or_404(db, message_id), user.id)
 
 
@@ -731,6 +766,7 @@ def delete_message(
     db.commit()
     remove_upload(image, UPLOAD_SUBDIR)  # after the commit: a failed delete keeps its file
     _deleted.append((datetime.utcnow(), message_id))
+    _notify_ws_change()
     return {"ok": True}
 
 
@@ -754,6 +790,7 @@ def pin_message(message_id: int, db: Session = Depends(get_db), user: User = Dep
     msg = _message_or_404(db, message_id)
     _set_pin(db, msg.id)
     db.commit()
+    _notify_ws_change()
     return _pinned_out(msg)
 
 
@@ -764,6 +801,7 @@ def unpin_message(db: Session = Depends(get_db), user: User = Depends(get_curren
         raise HTTPException(403, "Only admins can unpin a message")
     _set_pin(db, None)
     db.commit()
+    _notify_ws_change()
     return {"ok": True}
 
 
@@ -774,6 +812,20 @@ def unpin_message(db: Session = Depends(get_db), user: User = Depends(get_curren
 # in the database, and it must reach every OTHER connection at once — messages
 # and the pin come from each connection's own poll.
 _connections: set[WebSocket] = set()
+# Active _push_loop waiters: waking them immediately on any chat mutation cuts
+# live delivery latency from up to 2 s down to a few milliseconds while keeping
+# the 2 s fallback tick intact.
+_ws_waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
+
+
+def _notify_ws_change() -> None:
+    """Signal every open chat WebSocket loop to run its next poll immediately."""
+    for loop, event in list(_ws_waiters):
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(event.set)
+        except RuntimeError:
+            pass
 # Open sockets per member: a few tabs or devices are normal, hundreds are not.
 _user_connections: dict[int, int] = defaultdict(int)
 MAX_SOCKETS_PER_USER = 5
@@ -857,28 +909,40 @@ def _poll_chat(user_id: int, token_version: int, last_seen_time, last_pinned_id,
 async def _push_loop(websocket: WebSocket, user_id: int, token_version: int) -> None:
     """Pushes what changed since the last tick: messages (a watermark, not an
     id — an edit or a reaction changes a row without adding one) and, on the
-    same 2 s tick since it changes about as rarely, the pin."""
+    same tick, the pin. Wakes immediately when any chat write commits via
+    `_notify_ws_change()`, falling back to a 2 s safety tick."""
     last_seen_time = datetime.utcnow()
     last_pinned_id = await run_in_threadpool(_current_pin)
+    loop = asyncio.get_running_loop()
+    wake = asyncio.Event()
+    waiter = (loop, wake)
+    _ws_waiters.add(waiter)
 
     tick = 0
-    while True:
-        tick += 1
-        ok, tick_time, items, pinned, gone = await run_in_threadpool(
-            _poll_chat, user_id, token_version, last_seen_time, last_pinned_id, tick,
-        )
-        if not ok:
-            await close_unauthorized(websocket)
-            return
-        if items:
-            await websocket.send_json({"type": "messages", "items": items})
-        if gone:
-            await websocket.send_json({"type": "deleted", "ids": gone})
-        last_seen_time = tick_time
-        if pinned is not None:
-            last_pinned_id, payload = pinned
-            await websocket.send_json({"type": "pinned", "message": payload})
-        await asyncio.sleep(2)
+    try:
+        while True:
+            wake.clear()
+            tick += 1
+            ok, tick_time, items, pinned, gone = await run_in_threadpool(
+                _poll_chat, user_id, token_version, last_seen_time, last_pinned_id, tick,
+            )
+            if not ok:
+                await close_unauthorized(websocket)
+                return
+            if items:
+                await websocket.send_json({"type": "messages", "items": items})
+            if gone:
+                await websocket.send_json({"type": "deleted", "ids": gone})
+            last_seen_time = tick_time
+            if pinned is not None:
+                last_pinned_id, payload = pinned
+                await websocket.send_json({"type": "pinned", "message": payload})
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        _ws_waiters.discard(waiter)
 
 
 async def _receive_loop(websocket: WebSocket, user_id: int, username: str) -> None:

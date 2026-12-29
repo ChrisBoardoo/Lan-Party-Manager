@@ -80,13 +80,13 @@ export default function Footer() {
           onClick={handleVersionTap}
           className="font-mono-label text-muted-foreground text-[11px] hover:text-accent transition-colors cursor-default"
         >
-          1.9.0
+          1.9.1
         </button>
 
         <span className="w-px h-3 bg-border hidden sm:block" />
 
         <ExternalLink
-          href="https://www.lanpartymanager.com"
+          href="https://lanpartymanager.com"
           className="flex items-center gap-1.5 text-muted-foreground hover:text-accent transition-colors duration-150"
           title="LAN Party Manager"
         >

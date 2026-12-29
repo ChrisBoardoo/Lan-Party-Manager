@@ -3,6 +3,7 @@ import { Camera, Check, CheckCircle2, Clock, RotateCcw, ShieldCheck, ThumbsUp, U
 import { useTranslation } from 'react-i18next'
 import { bingoApi } from '../../lib/api'
 import { apiErrorMessage } from '../../lib/apiError'
+import { localizeBingoLabel } from '../../lib/bingoLabels'
 import { useAuth } from '../../contexts/AuthContext'
 import { useToast } from '../../contexts/ToastContext'
 import Button from '../ui/Button'
@@ -15,7 +16,8 @@ interface BingoCellModalProps {
 }
 
 export default function BingoCellModal({ cell, onClose, onUpdated }: BingoCellModalProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const displayLabel = localizeBingoLabel(cell.label, i18n.resolvedLanguage ?? i18n.language ?? 'fr')
   const { user } = useAuth()
   const { push } = useToast()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -89,7 +91,7 @@ export default function BingoCellModal({ cell, onClose, onUpdated }: BingoCellMo
       className="fixed inset-0 z-50 bg-background/85 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={cell.label}
+      aria-label={displayLabel}
     >
       <div className="w-full sm:max-w-md bg-card border border-border p-5 space-y-4 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
@@ -98,7 +100,7 @@ export default function BingoCellModal({ cell, onClose, onUpdated }: BingoCellMo
               {t('bingo.cellTag', { index: cell.position + 1 })}
             </p>
             <h2 className="text-base font-black tracking-tight text-foreground mt-0.5 leading-snug">
-              {cell.label}
+              {displayLabel}
             </h2>
           </div>
           <button
@@ -212,7 +214,7 @@ export default function BingoCellModal({ cell, onClose, onUpdated }: BingoCellMo
               <div className="border border-border bg-black overflow-hidden">
                 <img
                   src={cell.media_url}
-                  alt={cell.label}
+                  alt={displayLabel}
                   className="w-full max-h-64 object-contain"
                 />
               </div>

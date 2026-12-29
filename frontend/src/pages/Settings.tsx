@@ -10,14 +10,14 @@ import { settingsApi } from '../lib/api'
 import { apiErrorMessage } from '../lib/apiError'
 import LoadError from '../components/ui/LoadError'
 import type { AppSetting, UpdateCheckResult } from '../types'
-import { FEATURE_PRESETS, SETTINGS_TABS, type SettingsTab } from './settings/featurePresets'
+import { FEATURE_PRESETS, SETTINGS_TABS, type FeaturePresetId, type SettingsTab } from './settings/featurePresets'
 import GeneralTab from './settings/GeneralTab'
 import FeaturesTab from './settings/FeaturesTab'
 import LanTab from './settings/LanTab'
 import IntegrationsTab from './settings/IntegrationsTab'
 import SystemTab from './settings/SystemTab'
 
-const IMAGE_TAG = ':1.9.0'
+const IMAGE_TAG = ':1.9.1'
 
 export default function Settings() {
   const { user } = useAuth()
@@ -55,7 +55,7 @@ export default function Settings() {
     await load()
   }
 
-  const applyPreset = async (presetId: 'essential' | 'friends' | 'all') => {
+  const applyPreset = async (presetId: FeaturePresetId) => {
     const label = t(`settings.presets.${presetId}`)
     if (!(await confirm(t('settings.presets.confirm', { name: label })))) return
     setApplyingPreset(presetId)

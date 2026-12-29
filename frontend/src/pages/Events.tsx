@@ -4,13 +4,13 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
-import { eventsApi, eventInvitesApi, gearApi } from '../lib/api'
+import { eventsApi, eventInvitesApi, floorplanApi, gearApi } from '../lib/api'
 import { useToast } from '../contexts/ToastContext'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { useUpcomingEvent } from '../contexts/UpcomingEventContext'
 import { useRevokeObjectUrl } from '../hooks/useRevokeObjectUrl'
 import { apiErrorMessage, isApiStatus } from '../lib/apiError'
-import { LanEvent, EventInvite } from '../types'
+import { LanEvent, EventInvite, FloorplanTemplateSummary } from '../types'
 import { formatDate } from '../lib/formatDate'
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
@@ -56,6 +56,14 @@ function EventModal({
 }) {
   const { t } = useTranslation()
   const { push } = useToast()
+  const { floorplanEnabled } = useAppConfig()
+  const [templates, setTemplates] = useState<FloorplanTemplateSummary[]>([])
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
+
+  useEffect(() => {
+    if (event || !floorplanEnabled) return
+    floorplanApi.listTemplates().then(setTemplates).catch(() => setTemplates([]))
+  }, [event, floorplanEnabled])
   const {
     register,
     handleSubmit,
@@ -109,6 +117,13 @@ function EventModal({
       } catch (e) {
         // The event itself is saved: show it in the list, and say the
         // cover didn't make it (add it again by editing the event).
+        push(apiErrorMessage(e, t), 'error')
+      }
+    }
+    if (!event && selectedTemplateId) {
+      try {
+        await floorplanApi.applyTemplate(saved.id, Number(selectedTemplateId))
+      } catch (e) {
         push(apiErrorMessage(e, t), 'error')
       }
     }
@@ -171,6 +186,25 @@ function EventModal({
               {...register('description')}
             />
           </div>
+          {!event && floorplanEnabled && templates.length > 0 && (
+            <div>
+              <label className="font-mono-label text-muted-foreground block mb-1.5">
+                {t('events.modal.floorplanTemplateLabel')}
+              </label>
+              <select
+                value={selectedTemplateId}
+                onChange={(e) => setSelectedTemplateId(e.target.value)}
+                className="w-full h-10 px-3 bg-input border border-border text-foreground text-sm focus:border-accent outline-none"
+              >
+                <option value="">{t('events.modal.floorplanTemplateNone')}</option>
+                {templates.map((tpl) => (
+                  <option key={tpl.id} value={String(tpl.id)} className="bg-muted">
+                    {tpl.name} ({tpl.room_width_m}×{tpl.room_depth_m}m · {tpl.total_seats})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label className="font-mono-label text-muted-foreground block mb-1.5">
               {t('events.modal.coverLabel')}

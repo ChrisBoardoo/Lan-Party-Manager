@@ -419,6 +419,9 @@ def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shar
         bingo=_bingo(db, event.id),
         generated_at=datetime.utcnow(),
         shared=shared,
+        show_signature=is_feature_enabled(db, "public_signature"),
+        crew_name=(get_setting(db, "crew_name") or "").strip() or None,
+        crew_tagline=(get_setting(db, "crew_tagline") or "").strip() or None,
     )
 
 

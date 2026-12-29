@@ -463,7 +463,9 @@ def test_a_minigame_run_counts_from_the_minimum_drawn_with_the_contract(client, 
 
     me = _current(client, crew, "alice")["objectives"][0]
     assert (me["progress"], me["done"]) == (1, False)
-    assert me["min_runs"] == [{"game": "Neon Survivor", "score": "1:00"}]
+    assert me["min_runs"] == [
+        {"game": "Neon Survivor", "score": "1:00"},
+    ]
     assert _current(client, crew, "bob")["objectives"][0]["done"] is True
     assert _view(_last_month(), alice)["done"] is True
     assert _view(_last_month(), alice)["objectives"][0]["min_runs"] == []

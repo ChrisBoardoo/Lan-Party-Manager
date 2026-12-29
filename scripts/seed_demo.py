@@ -120,6 +120,15 @@ def main() -> int:
             "servers_enabled": "true",
             "prizes_enabled": "true",
             "sponsors_enabled": "true",
+            "floorplan_enabled": "true",
+            "meals_enabled": "true",
+            "bingo_enabled": "true",
+            "warmups_enabled": "true",
+            "achievements_enabled": "true",
+            "carpool_enabled": "true",
+            "weekly_challenge_enabled": "true",
+            "predictions_enabled": "true",
+            "soundboard_enabled": "true",
             "cards_since": (today - timedelta(days=120)).isoformat(),
         }
         for key, value in demo_flags.items():
@@ -151,6 +160,9 @@ def main() -> int:
                 avatar_frame=frame,
                 riot_id=f"{name}#LAN1",
                 riot_id_key=f"{name.lower()}#lan1",
+                login_streak=7 if name == "Nova" else (4 if name in ("Mizu", "Rekt") else 2),
+                best_login_streak=12 if name == "Nova" else (7 if name in ("Mizu", "Rekt") else 4),
+                last_streak_day=today,
                 last_seen=now - timedelta(minutes=seen_mins),
             )
             db.add(u)
@@ -652,6 +664,179 @@ def main() -> int:
                 )
             )
 
+        # ── 11. Interactive 3D Floorplan & Booked Seats (Spring LAN VII) ──────
+        import json as _json
+
+        floorplan_layout = {
+            "tables": [
+                {
+                    "id": "t_north",
+                    "label": "Alpha Row",
+                    "x": 5.0,
+                    "z": 3.2,
+                    "length_m": 4.4,
+                    "depth_m": 1.4,
+                    "rotation_deg": 0,
+                    "seats_front": 4,
+                    "seats_back": 4,
+                    "seats_left": 0,
+                    "seats_right": 0,
+                },
+                {
+                    "id": "t_south",
+                    "label": "Squad Island",
+                    "x": 5.0,
+                    "z": 6.6,
+                    "length_m": 3.4,
+                    "depth_m": 1.2,
+                    "rotation_deg": 0,
+                    "seats_front": 2,
+                    "seats_back": 2,
+                    "seats_left": 0,
+                    "seats_right": 0,
+                },
+            ],
+            "markers": [
+                {"id": "m_proj", "kind": "projector", "label": "Kiosk Screen", "x": 5.0, "z": 0.4, "rotation_deg": 0},
+                {"id": "m_sw", "kind": "switch", "label": "24p 2.5G Switch", "x": 1.2, "z": 3.2, "rotation_deg": 0},
+                {"id": "m_fridge", "kind": "fridge", "label": "Drinks Fridge", "x": 9.1, "z": 1.2, "rotation_deg": 270},
+                {"id": "m_door", "kind": "door", "label": "Entrance", "x": 0.3, "z": 6.8, "rotation_deg": 90},
+                {"id": "m_tv", "kind": "tv", "label": "Couch TV 65\"", "x": 8.9, "z": 6.6, "rotation_deg": 270},
+            ],
+        }
+        db.add(
+            models.EventFloorplan(
+                event_id=next_lan.id,
+                room_width_m=10.0,
+                room_depth_m=8.0,
+                room_height_m=2.8,
+                seat_width_m=0.9,
+                layout_json=_json.dumps(floorplan_layout),
+                updated_by=users["Nova"].id,
+            )
+        )
+        seat_assignments = [
+            ("t_north:F1", 1, "Nova", {"monitors": [{"size_in": 34, "orientation": "horizontal"}, {"size_in": 24, "orientation": "vertical"}]}),
+            ("t_north:F2", 2, "Mizu", {"monitors": [{"size_in": 27, "orientation": "horizontal"}, {"size_in": 27, "orientation": "horizontal"}]}),
+            ("t_north:F3", 3, "Rekt", {"monitors": [{"size_in": 27, "orientation": "horizontal"}]}),
+            ("t_north:F4", 4, "Pablo", {"monitors": [{"size_in": 32, "orientation": "horizontal"}]}),
+            ("t_north:B1", 5, "Kira", {"monitors": [{"size_in": 27, "orientation": "horizontal"}]}),
+            ("t_north:B2", 6, "Vex", {"monitors": [{"size_in": 27, "orientation": "horizontal"}, {"size_in": 24, "orientation": "horizontal"}]}),
+            ("t_south:F1", 9, "Sora", {"monitors": [{"size_in": 27, "orientation": "horizontal"}]}),
+            ("t_south:F2", 10, "Taco", {"monitors": [{"size_in": 34, "orientation": "horizontal"}]}),
+        ]
+        for skey, snum, uname, mcfg in seat_assignments:
+            db.add(
+                models.EventFloorplanSeat(
+                    event_id=next_lan.id,
+                    seat_key=skey,
+                    seat_number=snum,
+                    user_id=users[uname].id,
+                    monitor_config=_json.dumps(mcfg),
+                )
+            )
+
+        # ── 12. Meals & Chefs (Spring LAN VII) ────────────────────────────────
+        demo_meals = [
+            (0, "dinner", "Smash Burgers & Homemade Fries", "Double cheddar, brioche buns, secret sauce.", "Nova", ["Mizu", "Rekt", "Pablo", "Kira"]),
+            (1, "lunch", "Croque-Monsieur Bar", "Comté, smoked ham & crispy sourdough.", "Mizu", ["Nova", "Sora", "Taco"]),
+            (1, "dinner", "Slow-Cooked Pulled Pork Tacos", "Pickled red onions, lime crema, jalapeños.", "Pablo", ["Nova", "Mizu", "Rekt", "Vex", "Taco"]),
+            (2, "breakfast", "Sunday Pancakes & Filter Coffee", "Maple syrup and fresh batch brew.", "Sora", ["Nova", "Kira"]),
+        ]
+        for day_off, slot, title, desc, chef_name, likers in demo_meals:
+            meal = models.EventMeal(
+                event_id=next_lan.id,
+                meal_date=next_start + timedelta(days=day_off),
+                slot=slot,
+                title=title,
+                description=desc,
+                chef_user_id=users[chef_name].id,
+                created_by=users["Nova"].id,
+            )
+            db.add(meal)
+            db.flush()
+            for liker in likers:
+                db.add(models.EventMealLike(meal_id=meal.id, user_id=users[liker].id))
+
+        # ── 13. Collaborative 3x3 LAN Bingo (Spring LAN VII) ─────────────────
+        import bingo_utils
+
+        bingo_rows = [
+            (0, "validated", "Rekt", "Left his Cat6 on the kitchen table", ["Nova", "Mizu"]),
+            (1, "validated", "Mizu", "1v4 clutch on Inferno B site!", ["Nova", "Rekt"]),
+            (2, "pending", "Pablo", "4 boxes stacked next to the switch", ["Nova"]),
+            (3, "open", None, None, []),
+            (4, "validated", "Nova", "Standing ovation for the smash burgers", ["Mizu", "Pablo"]),
+            (5, "open", None, None, []),
+            (6, "open", None, None, []),
+            (7, "open", None, None, []),
+            (8, "open", None, None, []),
+        ]
+        for pos, status, claimer, note, voters in bingo_rows:
+            preset = bingo_utils.BINGO_PRESETS[pos]
+            cell = models.EventBingoCell(
+                event_id=next_lan.id,
+                grid_size=3,
+                position=pos,
+                label=preset["en"],
+                status=status,
+                claimed_by=users[claimer].id if claimer else None,
+                claimed_note=note,
+                claimed_at=now - timedelta(hours=3) if claimer else None,
+                validated_at=now - timedelta(hours=2) if status == "validated" else None,
+            )
+            db.add(cell)
+            db.flush()
+            for vname in voters:
+                db.add(models.EventBingoVote(cell_id=cell.id, user_id=users[vname].id))
+
+        # ── 14. WAN Warm-Up Session (between LANs) ────────────────────────────
+        wu = models.WarmUpSession(
+            created_by=users["Nova"].id,
+            event_id=next_lan.id,
+            game_name="Counter-Strike 2",
+            note="5-stack Premier warm-up before Spring LAN VII — mic check at 20:45!",
+            starts_at=now + timedelta(hours=4),
+            expires_at=now + timedelta(hours=10),
+            max_players=5,
+            status="open",
+        )
+        db.add(wu)
+        db.flush()
+        for uname, st in [("Nova", "in"), ("Mizu", "in"), ("Rekt", "in"), ("Pablo", "in"), ("Kira", "late")]:
+            db.add(models.WarmUpRSVP(session_id=wu.id, user_id=users[uname].id, status=st))
+
+        # ── 15. Event Carpool (Spring LAN VII) ────────────────────────────────
+        car1 = models.EventCarpool(
+            event_id=next_lan.id,
+            driver_id=users["Nova"].id,
+            origin="Lyon Part-Dieu",
+            departure_time="Fri 17:30",
+            passenger_seats=3,
+            trunk_slots=3,
+            note="Estate car — fits 3 full ATX towers + monitors.",
+        )
+        car2 = models.EventCarpool(
+            event_id=next_lan.id,
+            driver_id=users["Pablo"].id,
+            origin="Grenoble Centre",
+            departure_time="Fri 18:00",
+            passenger_seats=2,
+            trunk_slots=2,
+            note="Stopping by the bakery on the way.",
+        )
+        db.add_all([car1, car2])
+        db.flush()
+        db.add(models.EventCarpoolPassenger(carpool_id=car1.id, user_id=users["Mizu"].id, needs_trunk=True))
+        db.add(models.EventCarpoolPassenger(carpool_id=car1.id, user_id=users["Rekt"].id, needs_trunk=True))
+        db.add(models.EventCarpoolPassenger(carpool_id=car2.id, user_id=users["Sora"].id, needs_trunk=True))
+
+        # ── 16. Sync Achievements for Demo Crew ───────────────────────────────
+        db.commit()
+        import achievements
+
+        for u in users.values():
+            achievements.sync_user_achievements(db, u, notify=False)
         db.commit()
 
         print("Demo database seeded successfully!")

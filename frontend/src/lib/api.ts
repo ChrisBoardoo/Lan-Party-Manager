@@ -742,6 +742,9 @@ export const settingsApi = {
         carpool_enabled?: boolean
         weekly_challenge_enabled?: boolean
         weekly_digest_enabled?: boolean
+        public_signature_enabled?: boolean
+        crew_name?: string | null
+        crew_tagline?: string | null
       }>('/settings/public-config')
       .then((r) => r.data),
 
@@ -1556,6 +1559,8 @@ export const floorplanApi = {
       .then((r) => r.data),
   checkin: (eventId: number) =>
     client.post<EventFloorplanData>(`/floorplan/event/${eventId}/checkin`).then((r) => r.data),
+  listTemplates: () =>
+    client.get<import('../types').FloorplanTemplateSummary[]>('/floorplan/templates').then((r) => r.data),
   saveTemplate: (name: string, eventId: number) =>
     client
       .post<import('../types').FloorplanTemplateSummary>('/floorplan/templates', { name, event_id: eventId })

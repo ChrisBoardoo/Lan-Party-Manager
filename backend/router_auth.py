@@ -144,7 +144,10 @@ def login(request: Request, data: UserLogin, db: Session = Depends(get_db)):
 
 
 @router.post("/refresh")
-def refresh(current_user: User = Depends(get_current_user)):
+def refresh(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Trade a still-valid token for a fresh one with a new full-length expiry.
 
     Lets a long-lived client (desktop tray app, PWA, mobile) stay signed in
@@ -153,6 +156,8 @@ def refresh(current_user: User = Depends(get_current_user)):
     token's 30 days are up. Requires the *current* token to still be valid;
     an already-expired token can't refresh itself, only a fresh login can.
     """
+    achievements.record_daily_visit(db, current_user)
+    db.commit()
     token = create_access_token(current_user)
     return {
         "access_token": token,

@@ -392,3 +392,146 @@ def test_countdown_to_the_event_start_is_local_midnight_in_utc(client, admin):
     body = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
     # 00:00 in Paris on the 10th, UTC+1 in January.
     assert body["countdown"] == {"label": "Winter LAN", "target": "2099-01-09T23:00:00"}
+
+
+def test_kiosk_summary_exposes_floorplan_when_enabled(client, admin):
+    _enable_kiosk(client, admin)
+    token = _mint(client, admin)
+    today = date.today()
+    event_id = client.post(
+        "/api/events/",
+        json={
+            "title": "3D LAN",
+            "start_date": today.isoformat(),
+            "end_date": (today + timedelta(days=2)).isoformat(),
+        },
+        headers=auth_header(admin),
+    ).json()["id"]
+
+    # Floorplan feature OFF -> floorplan stays None in summary
+    body_off = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    assert body_off["floorplan"] is None
+
+    # Turn floorplan ON, save a table layout and book a seat
+    client.put(
+        "/api/settings/floorplan_enabled",
+        json={"value": "true"},
+        headers=auth_header(admin),
+    ).raise_for_status()
+    client.put(
+        f"/api/floorplan/event/{event_id}",
+        json={
+            "room_width_m": 10.0,
+            "room_depth_m": 8.0,
+            "room_height_m": 2.8,
+            "seat_width_m": 0.9,
+            "tables": [
+                {
+                    "id": "t1",
+                    "label": "Main Row",
+                    "x": 5.0,
+                    "z": 4.0,
+                    "length_m": 3.6,
+                    "depth_m": 1.2,
+                    "rotation_deg": 0,
+                    "seats_front": 4,
+                    "seats_back": 0,
+                    "seats_left": 0,
+                    "seats_right": 0,
+                }
+            ],
+            "markers": [],
+        },
+        headers=auth_header(admin),
+    ).raise_for_status()
+    client.post(
+        f"/api/floorplan/event/{event_id}/seats/t1:F1",
+        headers=auth_header(admin),
+    ).raise_for_status()
+
+    body = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    fp = body["floorplan"]
+    assert fp is not None
+    assert fp["room_width_m"] == 10.0
+    assert fp["total_seats"] == 4
+    assert len(fp["tables"]) == 1
+    assert len(fp["seats"]) == 1
+    assert fp["seats"][0]["username"] == "founder"
+    assert "email" not in fp["seats"][0]
+
+
+def test_public_signature_default_on_and_toggleable(client, admin):
+    _enable_kiosk(client, admin)
+    token = _mint(client, admin)
+
+    # Default ON across public-config and kiosk summary
+    cfg_on = client.get("/api/settings/public-config", headers=auth_header(admin)).json()
+    assert cfg_on["public_signature_enabled"] is True
+    kiosk_on = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    assert kiosk_on["show_signature"] is True
+
+    # Admin turns it OFF in one click
+    client.put(
+        "/api/settings/public_signature_enabled",
+        json={"value": "false"},
+        headers=auth_header(admin),
+    ).raise_for_status()
+    cfg_off = client.get("/api/settings/public-config", headers=auth_header(admin)).json()
+    assert cfg_off["public_signature_enabled"] is False
+    kiosk_off = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    assert kiosk_off["show_signature"] is False
+
+
+def test_crew_identity_settings_validation_and_exposure(client, admin):
+    _enable_kiosk(client, admin)
+    token = _mint(client, admin)
+
+    # Validation bounds
+    too_long_name = client.put(
+        "/api/settings/crew_name",
+        json={"value": "A" * 41},
+        headers=auth_header(admin),
+    )
+    assert too_long_name.status_code == 400
+    too_long_tag = client.put(
+        "/api/settings/crew_tagline",
+        json={"value": "B" * 81},
+        headers=auth_header(admin),
+    )
+    assert too_long_tag.status_code == 400
+
+    # Set valid trimmed identity
+    client.put(
+        "/api/settings/crew_name",
+        json={"value": "  C'est La LAN  "},
+        headers=auth_header(admin),
+    ).raise_for_status()
+    client.put(
+        "/api/settings/crew_tagline",
+        json={"value": "  8 amis, 0 tableur  "},
+        headers=auth_header(admin),
+    ).raise_for_status()
+
+    cfg = client.get("/api/settings/public-config", headers=auth_header(admin)).json()
+    assert cfg["crew_name"] == "C'est La LAN"
+    assert cfg["crew_tagline"] == "8 amis, 0 tableur"
+
+    kiosk = client.get("/api/kiosk/summary", headers={"X-Kiosk-Token": token}).json()
+    assert kiosk["crew_name"] == "C'est La LAN"
+    assert kiosk["crew_tagline"] == "8 amis, 0 tableur"
+
+    # Also rides on authenticated & shared recaps
+    client.put("/api/settings/recap_enabled", json={"value": "true"}, headers=auth_header(admin)).raise_for_status()
+    ev = client.post(
+        "/api/events",
+        json={"title": "LAN Automne", "start_date": "2026-10-14", "end_date": "2026-10-18"},
+        headers=auth_header(admin),
+    ).json()
+    recap = client.get(f"/api/recap/{ev['id']}", headers=auth_header(admin)).json()
+    assert recap["crew_name"] == "C'est La LAN"
+    assert recap["crew_tagline"] == "8 amis, 0 tableur"
+
+    share = client.post(f"/api/recap/{ev['id']}/share", headers=auth_header(admin)).json()
+    shared_recap = client.get("/api/recap/shared", headers={"X-Recap-Token": share["token"]}).json()
+    assert shared_recap["crew_name"] == "C'est La LAN"
+    assert shared_recap["crew_tagline"] == "8 amis, 0 tableur"

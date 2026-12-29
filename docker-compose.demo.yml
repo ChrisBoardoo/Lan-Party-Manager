@@ -6,7 +6,7 @@
 # Usage:
 #   docker compose -f docker-compose.demo.yml up --build
 #   -> Open http://localhost:3001
-#   -> Demo login: admin / demo1234  (or player1..player6 / demo1234)
+#   -> Demo login: Nova / lanparty-demo  (or Mizu, Rekt, Pablo, Kira, Vex, Sora, Taco)
 #
 # Tear down and wipe the demo database:
 #   docker compose -f docker-compose.demo.yml down -v
@@ -28,7 +28,7 @@ services:
       UPLOAD_DIR: /app/uploads
       BACKUP_ENABLED: "false"
     command: >
-      sh -c "python /app/seed_demo.py --db /app/data/lanparty.db && exec uvicorn main:app --host 0.0.0.0 --port 8000"
+      sh -c "python /app/seed_demo.py --db sqlite:///./data/lanparty.db && exec uvicorn main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 15s

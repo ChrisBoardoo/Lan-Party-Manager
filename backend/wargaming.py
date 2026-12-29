@@ -85,6 +85,7 @@ ENRICH_POLL_S = 90.0
 ENRICH_MAX_POLLS = 16  # up to ~24 minutes after battle start
 MAX_BATTLE_DAMAGE = 1_000_000
 MAX_BATTLE_KILLS = 20
+MAX_BATTLE_BASE_XP = 20_000
 PAGE_LIMIT = 100
 MAX_PAGES = 30             # 3000 ships at most; the game has about a thousand
 MAX_SHIPS = 3000
@@ -379,6 +380,7 @@ class ShipCounters:
     draws: int
     damage_dealt: int
     frags: int
+    xp: Optional[int] = None
 
 
 _account_cache: dict[tuple[str, str], int] = {}
@@ -447,7 +449,7 @@ def fetch_ship_counters(
         "ship_id": str(ship_id),
         "fields": (
             f"ship_id,{mode_key}.battles,{mode_key}.wins,{mode_key}.losses,"
-            f"{mode_key}.draws,{mode_key}.damage_dealt,{mode_key}.frags"
+            f"{mode_key}.draws,{mode_key}.damage_dealt,{mode_key}.frags,{mode_key}.xp"
         ),
     }
     if extra:
@@ -460,13 +462,13 @@ def fetch_ship_counters(
     if entries is None or not isinstance(entries, list):
         return None
     if not entries:
-        return ShipCounters(0, 0, 0, 0, 0, 0)
+        return ShipCounters(0, 0, 0, 0, 0, 0, 0)
     row = entries[0]
     if not isinstance(row, dict):
         return None
     block = row.get(mode_key)
     if not isinstance(block, dict):
-        return ShipCounters(0, 0, 0, 0, 0, 0)
+        return ShipCounters(0, 0, 0, 0, 0, 0, 0)
     return ShipCounters(
         battles=_nonneg_counter(block, "battles"),
         wins=_nonneg_counter(block, "wins"),
@@ -474,16 +476,22 @@ def fetch_ship_counters(
         draws=_nonneg_counter(block, "draws"),
         damage_dealt=_nonneg_counter(block, "damage_dealt"),
         frags=_nonneg_counter(block, "frags"),
+        xp=_nonneg_counter(block, "xp") if "xp" in block else None,
     )
 
 
-def compute_battle_delta(before: ShipCounters, after: ShipCounters) -> Optional[tuple[Optional[str], int, int]]:
-    """Exact single-battle (result, damage, kills) when `after.battles == before.battles + 1`.
+def compute_battle_delta(
+    before: ShipCounters, after: ShipCounters
+) -> Optional[tuple[Optional[str], int, int, Optional[int]]]:
+    """Exact single-battle (result, damage, kills, base_xp) when `after.battles == before.battles + 1`.
     Returns None if the battle hasn't landed yet (0) or multiple battles elapsed (>1)."""
     if after.battles - before.battles != 1:
         return None
     damage = max(0, min(MAX_BATTLE_DAMAGE, after.damage_dealt - before.damage_dealt))
     kills = max(0, min(MAX_BATTLE_KILLS, after.frags - before.frags))
+    base_xp: Optional[int] = None
+    if before.xp is not None and after.xp is not None:
+        base_xp = max(0, min(MAX_BATTLE_BASE_XP, after.xp - before.xp))
     if after.wins > before.wins:
         outcome: Optional[str] = "win"
     elif after.losses > before.losses:
@@ -492,10 +500,17 @@ def compute_battle_delta(before: ShipCounters, after: ShipCounters) -> Optional[
         outcome = "draw"
     else:
         outcome = None
-    return outcome, damage, kills
+    return outcome, damage, kills, base_xp
 
 
-def _apply_player_enrichment(match_id: int, player_row_id: int, outcome: Optional[str], damage: int, kills: int) -> None:
+def _apply_player_enrichment(
+    match_id: int,
+    player_row_id: int,
+    outcome: Optional[str],
+    damage: int,
+    kills: int,
+    base_xp: Optional[int] = None,
+) -> None:
     """Persist computed battle result/stats on one CapturedMatchPlayer without overwriting
     manual edits, and propagate the match outcome to un-scored teammates/opponents."""
     from models import CapturedMatchPlayer
@@ -509,7 +524,10 @@ def _apply_player_enrichment(match_id: int, player_row_id: int, outcome: Optiona
             target.result = outcome
             changed = True
         if not target.stats:
-            target.stats = {"damage": damage, "kills": kills}
+            stats: dict[str, int] = {"damage": damage, "kills": kills}
+            if base_xp is not None:
+                stats["base_xp"] = base_xp
+            target.stats = stats
             changed = True
         if outcome in ("win", "loss", "draw") and target.team is not None:
             opposite = "loss" if outcome == "win" else ("win" if outcome == "loss" else "draw")
@@ -575,11 +593,11 @@ def _enrich_battle(
                         continue
                     delta = compute_battle_delta(before, after)
                     if delta is not None:
-                        outcome, damage, kills = delta
-                        _apply_player_enrichment(match_id, row_id, outcome, damage, kills)
+                        outcome, damage, kills, base_xp = delta
+                        _apply_player_enrichment(match_id, row_id, outcome, damage, kills, base_xp)
                         logger.info(
-                            "Wargaming: enriched match %d player row %d (%s, dmg=%d, kills=%d)",
-                            match_id, row_id, outcome, damage, kills,
+                            "Wargaming: enriched match %d player row %d (%s, dmg=%d, kills=%d, base_xp=%s)",
+                            match_id, row_id, outcome, damage, kills, base_xp,
                         )
                     done.append(row_id)
                 for row_id in done:

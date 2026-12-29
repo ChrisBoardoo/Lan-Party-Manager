@@ -217,6 +217,9 @@ class RecapOut(BaseModel):
     bingo: Optional[RecapBingo] = None
     generated_at: datetime
     shared: bool = False
+    show_signature: bool = True
+    crew_name: Optional[str] = None
+    crew_tagline: Optional[str] = None
 
 
 class RecapShareOut(BaseModel):

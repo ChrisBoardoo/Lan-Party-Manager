@@ -242,7 +242,7 @@ def test_wows_is_registered_off_with_no_region(client, admin):
     assert (wows["name"], wows["enabled"], wows["identity"], wows["regions"], wows["sort"]) == (
         "World of Warships", False, "account", [], "games",
     )
-    assert [s["key"] for s in wows["stats"]] == ["damage", "kills"]
+    assert [s["key"] for s in wows["stats"]] == ["damage", "kills", "base_xp"]
     assert wows["categories"] == list(tracked_wows.CATEGORIES)
     bob = _member(client, "bob")
     _nick(client, bob, BOB[1])
@@ -440,32 +440,33 @@ def test_wows_level2_manual_result_and_stats_patch(client, admin, crew, db):
         headers=bob,
     ).status_code == 422
 
-    # Bob saves his own battle result + damage + kills
+    # Bob saves his own battle result + damage + kills + base_xp
     upd = client.patch(
         f"/api/tracking/wows/matches/{match_id}/players/{bob_id}",
-        json={"result": "win", "stats": {"damage": 92500, "kills": 3}},
+        json={"result": "win", "stats": {"damage": 92500, "kills": 3, "base_xp": 2140}},
         headers=bob,
     )
     assert upd.status_code == 200, upd.text
     by_uid = {p["user_id"]: p for p in upd.json()["players"]}
     assert by_uid[bob_id]["result"] == "win"
-    assert by_uid[bob_id]["stats"] == {"damage": 92500, "kills": 3}
+    assert by_uid[bob_id]["stats"] == {"damage": 92500, "kills": 3, "base_xp": 2140}
 
     # Admin can update Alice's line
     upd_alice = client.patch(
         f"/api/tracking/wows/matches/{match_id}/players/{alice_id}",
-        json={"result": "win", "stats": {"damage": 64000, "kills": 1}},
+        json={"result": "win", "stats": {"damage": 64000, "kills": 1, "base_xp": 1520}},
         headers=admin,
     )
     assert upd_alice.status_code == 200
 
-    # Boards and records now expose damage, kills, wins
+    # Boards and records now expose damage, kills, base_xp, wins
     stats = client.get("/api/tracking/wows/stats", headers=bob).json()
     boards = {p["username"]: p for p in stats["players"]}
     assert boards["bob"]["wins"] == 1
     assert boards["bob"]["totals"] == {"damage": 92500, "kills": 3}
+    assert boards["bob"]["averages"]["base_xp"] == 2140
     records = {r["stat"]: (r["username"], r["value"]) for r in stats["records"]}
-    assert records == {"damage": ("bob", 92500), "kills": ("bob", 3)}
+    assert records == {"damage": ("bob", 92500), "kills": ("bob", 3), "base_xp": ("bob", 2140)}
 
 
 def test_wows_level2_wargaming_api_auto_enrichment_delta(client, admin, crew, db, monkeypatch):
@@ -485,11 +486,11 @@ def test_wows_level2_wargaming_api_auto_enrichment_delta(client, admin, crew, db
     db.commit()
 
     # Pure delta helper edge cases
-    c0 = wargaming.ShipCounters(battles=10, wins=5, losses=5, draws=0, damage_dealt=500_000, frags=12)
+    c0 = wargaming.ShipCounters(battles=10, wins=5, losses=5, draws=0, damage_dealt=500_000, frags=12, xp=120_000)
     assert wargaming.compute_battle_delta(c0, c0) is None
-    c_win = wargaming.ShipCounters(battles=11, wins=6, losses=5, draws=0, damage_dealt=584_200, frags=15)
-    assert wargaming.compute_battle_delta(c0, c_win) == ("win", 84_200, 3)
-    c_two = wargaming.ShipCounters(battles=12, wins=7, losses=5, draws=0, damage_dealt=650_000, frags=17)
+    c_win = wargaming.ShipCounters(battles=11, wins=6, losses=5, draws=0, damage_dealt=584_200, frags=15, xp=121_845)
+    assert wargaming.compute_battle_delta(c0, c_win) == ("win", 84_200, 3, 1_845)
+    c_two = wargaming.ShipCounters(battles=12, wins=7, losses=5, draws=0, damage_dealt=650_000, frags=17, xp=123_500)
     assert wargaming.compute_battle_delta(c0, c_two) is None
 
     # Mock WG HTTP transport: Bob public (battles 10 -> 10 -> 11), Alice hidden profile
@@ -513,10 +514,10 @@ def test_wows_level2_wargaming_api_auto_enrichment_delta(client, admin, crew, db
             bob_polls["n"] += 1
             if bob_polls["n"] <= 2:
                 # Poll 1 = before snapshot, Poll 2 = battle still in progress
-                pvp = {"battles": 10, "wins": 5, "losses": 5, "draws": 0, "damage_dealt": 500_000, "frags": 12}
+                pvp = {"battles": 10, "wins": 5, "losses": 5, "draws": 0, "damage_dealt": 500_000, "frags": 12, "xp": 120_000}
             else:
                 # Poll 3 = battle ended!
-                pvp = {"battles": 11, "wins": 6, "losses": 5, "draws": 0, "damage_dealt": 584_200, "frags": 15}
+                pvp = {"battles": 11, "wins": 6, "losses": 5, "draws": 0, "damage_dealt": 584_200, "frags": 15, "xp": 121_845}
             return httpx.Response(200, json={"status": "ok", "meta": {"count": 1}, "data": {"500000101": [{"ship_id": SHIP_A, "pvp": pvp}]}})
         raise AssertionError(f"Unexpected URL: {request.url}")
 
@@ -536,7 +537,7 @@ def test_wows_level2_wargaming_api_auto_enrichment_delta(client, admin, crew, db
     bob_fresh = db.get(models.CapturedMatchPlayer, bob_row.id)
     alice_fresh = db.get(models.CapturedMatchPlayer, alice_row.id)
     assert bob_fresh.result == "win"
-    assert bob_fresh.stats == {"damage": 84_200, "kills": 3}
+    assert bob_fresh.stats == {"damage": 84_200, "kills": 3, "base_xp": 1_845}
     # Alice's profile was private, yet she was on Bob's team -> outcome propagated without fabricating damage/kills
     assert alice_fresh.result == "win"
     assert not alice_fresh.stats

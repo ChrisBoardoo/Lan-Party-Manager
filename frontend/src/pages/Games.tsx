@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Activity, Gamepad2, Radio, Timer } from 'lucide-react'
+import { Activity, Compass, ExternalLink as ExternalLinkIcon, Gamepad2, Maximize2, Radio, Timer } from 'lucide-react'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useLoad } from '../hooks/useLoad'
@@ -14,8 +14,10 @@ import LolTrackerTab from '../components/LolTrackerTab'
 import GameTimeTab from '../components/GameTimeTab'
 import TrackedGamesTab from '../components/TrackedGamesTab'
 import LoadError from '../components/ui/LoadError'
+import ExternalLink from '../components/ui/ExternalLink'
+import LanGamesModal, { LanGamesFrame, lanGamesUrl } from '../components/ui/LanGamesModal'
 
-type GamesTab = 'finder' | 'tracking' | 'gametime'
+type GamesTab = 'finder' | 'tracking' | 'gametime' | 'catalog'
 
 const TAB_STORAGE_KEY = 'lpm:games-tab'
 const GAME_STORAGE_KEY = 'lpm:games-tracked'
@@ -43,7 +45,7 @@ function writeStored(key: string, value: string): void {
 //      under a single game-selector pill bar
 //   3. Game time — live playing-now pulse, session totals & LAN heatmap
 export default function Games() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { lolStatsEnabled, gametimeEnabled, gamesEnabled, trackingEnabled } = useAppConfig()
   const { user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -53,11 +55,13 @@ export default function Games() {
   const trackedGames = visibleGames(tracked.data ?? [], isAdmin)
   const hasTrackedRegistry = trackedGames.length > 0 || (!!tracked.error && trackingEnabled)
   const showTracking = lolStatsEnabled || hasTrackedRegistry
+  const hasFeatureTabs = gamesEnabled || showTracking || gametimeEnabled
 
   const tabs = [
-    ...(gamesEnabled ? [['finder', t('games.finderTitle'), Gamepad2] as const] : []),
-    ...(showTracking ? [['tracking', t('games.tabTracking'), Activity] as const] : []),
-    ...(gametimeEnabled ? [['gametime', t('games.tabGametime'), Timer] as const] : []),
+    ...(gamesEnabled ? [['finder', t('games.finderTitle'), t('games.tabFinderShort'), Gamepad2] as const] : []),
+    ...(showTracking ? [['tracking', t('games.tabTracking'), t('games.tabTrackingShort'), Activity] as const] : []),
+    ...(gametimeEnabled ? [['gametime', t('games.tabGametime'), t('games.tabGametimeShort'), Timer] as const] : []),
+    ...((hasFeatureTabs || !tracked.loading) ? [['catalog', t('games.tabCatalog'), t('games.tabCatalogShort'), Compass] as const] : []),
   ]
 
   const urlTab = searchParams.get('tab') as GamesTab | null
@@ -66,6 +70,7 @@ export default function Games() {
   const [picked, setPicked] = useState<GamesTab | null>(() => urlTab ?? readStored<GamesTab>(TAB_STORAGE_KEY))
   const [pickedGame, setPickedGame] = useState<string | null>(() => urlGame ?? readStored<string>(GAME_STORAGE_KEY))
   const [nowPlaying, setNowPlaying] = useState<GametimeNowPlaying[]>([])
+  const [catalogModalOpen, setCatalogModalOpen] = useState(false)
 
   // Silently surface who is actively playing during a live LAN right at the top.
   useEffect(() => {
@@ -153,22 +158,42 @@ export default function Games() {
         </div>
       )}
 
-      <div className="flex gap-px border-b border-border mb-8 overflow-x-auto">
-        {tabs.map(([key, label, Icon]) => (
-          <button
-            key={key}
-            onClick={() => selectTab(key)}
-            className={`flex items-center gap-2 px-4 py-3 font-mono-label border-b-2 -mb-px transition-colors duration-150 whitespace-nowrap ${
-              tab === key
-                ? 'border-accent text-accent'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Icon size={14} strokeWidth={1.5} />
-            {label}
-          </button>
-        ))}
-      </div>
+      {/* Responsive tab switcher: all-visible compact grid on mobile (matches LAN Mission Control), inline bar on sm+ */}
+      <nav
+        aria-label={t('games.tagline')}
+        className={`mb-8 grid ${
+          tabs.length >= 4
+            ? 'grid-cols-4'
+            : tabs.length === 3
+              ? 'grid-cols-3'
+              : tabs.length === 2
+                ? 'grid-cols-2'
+                : 'grid-cols-1'
+        } gap-1.5 sm:flex sm:items-center sm:gap-px sm:border-b sm:border-border`}
+      >
+        {tabs.map(([key, label, shortLabel, Icon]) => {
+          const active = tab === key
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => selectTab(key)}
+              aria-current={active ? 'page' : undefined}
+              className={`min-h-[48px] sm:min-h-0 px-1.5 sm:px-4 py-2 sm:py-3 font-mono-label transition-colors duration-150 min-w-0 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 border sm:border-0 sm:border-b-2 sm:-mb-px sm:whitespace-nowrap ${
+                active
+                  ? 'border-accent bg-accent text-accent-foreground sm:bg-transparent sm:text-accent sm:border-accent'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground hover:border-accent/60 sm:bg-transparent sm:border-transparent'
+              }`}
+            >
+              <Icon size={14} strokeWidth={1.6} className="shrink-0" aria-hidden="true" />
+              <span className="sm:hidden text-[9px] leading-tight tracking-wide truncate max-w-full">
+                {shortLabel}
+              </span>
+              <span className="hidden sm:inline">{label}</span>
+            </button>
+          )
+        })}
+      </nav>
 
       {tab === 'finder' && <GameFinderTab />}
 
@@ -212,6 +237,40 @@ export default function Games() {
       )}
 
       {tab === 'gametime' && <GameTimeTab />}
+
+      {tab === 'catalog' && (
+        <div className="border border-border bg-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-border">
+            <div className="min-w-0">
+              <p className="font-mono-label text-accent flex items-center gap-1.5">
+                <Compass size={12} strokeWidth={1.6} /> {t('footer.lanGamesLabel')}
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">{t('games.catalogSubtitle')}</p>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setCatalogModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-border bg-background hover:border-accent hover:text-accent text-muted-foreground font-mono-label text-[10px] transition-colors"
+              >
+                <Maximize2 size={12} strokeWidth={1.6} aria-hidden="true" />
+                <span>{t('minigames.fullscreen')}</span>
+              </button>
+              <ExternalLink
+                href={lanGamesUrl(i18n.language)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-border bg-background hover:border-accent hover:text-accent text-muted-foreground font-mono-label text-[10px] transition-colors"
+                title={t('footer.lanGamesOpenSite')}
+              >
+                <ExternalLinkIcon size={12} strokeWidth={1.6} aria-hidden="true" />
+                <span>{t('footer.lanGamesOpenSite')}</span>
+              </ExternalLink>
+            </div>
+          </div>
+          <LanGamesFrame className="relative w-full h-[72vh] min-h-[540px] bg-background" />
+        </div>
+      )}
+
+      {catalogModalOpen && <LanGamesModal onClose={() => setCatalogModalOpen(false)} />}
 
       {/* Only a tracked game opened the page and its list is still on its way. */}
       {tab === undefined && tracked.loading && <div className="h-40 bg-muted animate-pulse" />}

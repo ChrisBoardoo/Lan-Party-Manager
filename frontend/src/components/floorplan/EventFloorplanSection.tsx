@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next'
 import {
   Box, Map as MapIcon, Plus, RotateCw, Trash2, Save, Copy, SlidersHorizontal,
   AlertTriangle, CheckCircle2, UserCheck, X, Sparkles, Magnet, Maximize2, Minimize2,
-  ChevronDown, PanelRightClose, PanelRightOpen, Monitor, BookmarkPlus,
+  ChevronDown, PanelRightClose, PanelRightOpen, Monitor, BookmarkPlus, Download, Upload, FolderOpen,
 } from 'lucide-react'
+import type * as THREE from 'three'
 import {
   EventAttendee,
   EventFloorplanData,
@@ -36,7 +37,14 @@ import {
 } from '../../lib/floorplanGeometry'
 import { useAuth } from '../../contexts/AuthContext'
 import { useToast } from '../../contexts/ToastContext'
+import { useConfirm } from '../../contexts/ConfirmContext'
 import { apiErrorMessage } from '../../lib/apiError'
+import {
+  exportBlueprintSvg,
+  exportFloorplanJson,
+  exportThreeGlb,
+  parseFloorplanJson,
+} from '../../lib/floorplanExport'
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock'
 import Button from '../ui/Button'
 import Floorplan2DBlueprint from './Floorplan2DBlueprint'
@@ -124,6 +132,7 @@ export default function EventFloorplanSection({
   const { t } = useTranslation()
   const { user } = useAuth()
   const { push } = useToast()
+  const { confirm } = useConfirm()
   const canEdit = user?.role === 'admin' || !!user?.is_architect
 
   const [data, setData] = useState<EventFloorplanData | null>(null)
@@ -167,6 +176,13 @@ export default function EventFloorplanSection({
   const [templateName, setTemplateName] = useState('')
   const [savingTemplate, setSavingTemplate] = useState(false)
   const [showTemplateInput, setShowTemplateInput] = useState(false)
+  const [showTemplateManager, setShowTemplateManager] = useState(false)
+  const [deletingTemplateId, setDeletingTemplateId] = useState<number | null>(null)
+  const [showExportMenu, setShowExportMenu] = useState(false)
+  const [exportingGlb, setExportingGlb] = useState(false)
+  const exportRootRef = useRef<THREE.Object3D | null>(null)
+  const exportSvgRef = useRef<SVGSVGElement | null>(null)
+  const jsonImportRef = useRef<HTMLInputElement>(null)
 
   const syncFromServer = useCallback(
     (fp: EventFloorplanData) => {
@@ -462,6 +478,18 @@ export default function EventFloorplanSection({
     if (!clean || savingTemplate) return
     setSavingTemplate(true)
     try {
+      // Auto-save unsaved edits so the saved template always reflects the current room.
+      if (dirty || !data?.configured) {
+        const saved = await floorplanApi.save(event.id, {
+          room_width_m: roomWidth,
+          room_depth_m: roomDepth,
+          room_height_m: roomHeight,
+          seat_width_m: seatWidth,
+          tables,
+          markers,
+        })
+        syncFromServer(saved)
+      }
       await floorplanApi.saveTemplate(clean, event.id)
       const fresh = await floorplanApi.forEvent(event.id)
       syncFromServer(fresh)
@@ -472,6 +500,98 @@ export default function EventFloorplanSection({
       push(apiErrorMessage(err, t), 'error')
     } finally {
       setSavingTemplate(false)
+    }
+  }
+
+  const handleDeleteTemplate = async (templateId: number, name: string) => {
+    if (deletingTemplateId !== null) return
+    const ok = await confirm({
+      title: t('floorplan.deleteTemplateTitle'),
+      message: t('floorplan.deleteTemplateConfirm', { name }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    })
+    if (!ok) return
+    setDeletingTemplateId(templateId)
+    try {
+      await floorplanApi.deleteTemplate(templateId)
+      const fresh = await floorplanApi.forEvent(event.id)
+      syncFromServer(fresh)
+      push(t('floorplan.templateDeletedToast', { name }), 'info')
+    } catch (err) {
+      push(apiErrorMessage(err, t), 'error')
+    } finally {
+      setDeletingTemplateId(null)
+    }
+  }
+
+  const handleExportJson = () => {
+    const filename = exportFloorplanJson(
+      {
+        room_width_m: roomWidth,
+        room_depth_m: roomDepth,
+        room_height_m: roomHeight,
+        seat_width_m: seatWidth,
+        tables,
+        markers,
+      },
+      event.title,
+    )
+    setShowExportMenu(false)
+    push(t('floorplan.exportedToast', { filename }), 'success')
+  }
+
+  const handleExportSvg = () => {
+    if (!exportSvgRef.current) {
+      setViewMode('2d')
+      push(t('floorplan.switchTo2dForSvg'), 'info')
+      setShowExportMenu(false)
+      return
+    }
+    const filename = exportBlueprintSvg(exportSvgRef.current, event.title)
+    setShowExportMenu(false)
+    push(t('floorplan.exportedToast', { filename }), 'success')
+  }
+
+  const handleExportGlb = async () => {
+    if (!exportRootRef.current) {
+      setViewMode('3d')
+      push(t('floorplan.switchTo3dForGlb'), 'info')
+      setShowExportMenu(false)
+      return
+    }
+    setExportingGlb(true)
+    try {
+      const filename = await exportThreeGlb(exportRootRef.current, event.title)
+      setShowExportMenu(false)
+      push(t('floorplan.exportedToast', { filename }), 'success')
+    } catch (err) {
+      push(err instanceof Error ? err.message : t('floorplan.exportError'), 'error')
+    } finally {
+      setExportingGlb(false)
+    }
+  }
+
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const text = await file.text()
+      const parsed = parseFloorplanJson(text)
+      setRoomWidth(parsed.room_width_m)
+      setRoomDepth(parsed.room_depth_m)
+      setRoomHeight(parsed.room_height_m)
+      setSeatWidth(parsed.seat_width_m)
+      setTables(parsed.tables)
+      setMarkers(parsed.markers)
+      setSelectedTableId(null)
+      setSelectedMarkerId(null)
+      setDirty(true)
+      push(t('floorplan.importedJsonToast', { tables: parsed.tables.length, markers: parsed.markers.length }), 'success')
+    } catch {
+      push(t('floorplan.importJsonError'), 'error')
     }
   }
 
@@ -660,27 +780,29 @@ export default function EventFloorplanSection({
             </select>
           )}
           {data?.templates && data.templates.length > 0 && (
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                if (e.target.value) void handleApplyTemplate(Number(e.target.value))
-                e.target.value = ''
-              }}
-              className="min-h-[34px] px-2.5 py-1 bg-input border border-border text-xs text-foreground font-mono"
+            <Button
+              size="sm"
+              variant={showTemplateManager ? 'primary' : 'outline'}
+              onClick={() => setShowTemplateManager((v) => !v)}
             >
-              <option value="">{t('floorplan.applyTemplatePlaceholder')}</option>
-              {data.templates.map((tpl) => (
-                <option key={tpl.id} value={String(tpl.id)}>
-                  {tpl.name} ({tpl.room_width_m}×{tpl.room_depth_m}m · {tpl.total_seats})
-                </option>
-              ))}
-            </select>
+              <FolderOpen size={12} /> {t('floorplan.manageTemplates', { count: data.templates.length })}
+            </Button>
           )}
-          {data?.configured && !showTemplateInput && (
+          {(data?.configured || tables.length > 0) && !showTemplateInput && (
             <Button size="sm" variant="outline" onClick={() => setShowTemplateInput(true)}>
               <BookmarkPlus size={12} /> {t('floorplan.saveAsTemplate')}
             </Button>
           )}
+          <input
+            ref={jsonImportRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => { void handleImportJson(e) }}
+          />
+          <Button size="sm" variant="outline" onClick={() => jsonImportRef.current?.click()}>
+            <Upload size={12} /> {t('floorplan.importJson')}
+          </Button>
           <Button size="sm" onClick={handleSave} disabled={saving}>
             <Save size={12} />
             {saving
@@ -691,6 +813,58 @@ export default function EventFloorplanSection({
           </Button>
         </div>
       </div>
+
+      {showTemplateManager && data?.templates && data.templates.length > 0 && (
+        <div className="border border-border bg-card p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-mono-label text-[10px] text-accent">
+              {t('floorplan.templatesListTitle')}
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowTemplateManager(false)}
+              className="text-muted-foreground hover:text-foreground"
+              aria-label={t('common.close')}
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <div className="divide-y divide-border border border-border bg-background/60">
+            {data.templates.map((tpl) => (
+              <div key={tpl.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-foreground truncate">{tpl.name}</p>
+                  <p className="font-mono text-[10px] text-muted-foreground">
+                    {tpl.room_width_m}×{tpl.room_depth_m}m · {t('floorplan.templateSeatsCount', { count: tpl.total_seats })}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => {
+                      void handleApplyTemplate(tpl.id)
+                      setShowTemplateManager(false)
+                    }}
+                  >
+                    {t('floorplan.applyTemplateBtn')}
+                  </Button>
+                  <button
+                    type="button"
+                    disabled={deletingTemplateId === tpl.id}
+                    onClick={() => { void handleDeleteTemplate(tpl.id, tpl.name) }}
+                    aria-label={t('common.delete')}
+                    className="p-1.5 border border-border text-muted-foreground hover:text-destructive hover:border-destructive transition-colors disabled:opacity-50"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {showTemplateInput && (
         <div className="flex flex-wrap items-center gap-2 p-2.5 border border-accent/40 bg-card">
@@ -1243,6 +1417,7 @@ export default function EventFloorplanSection({
             onUpdateMarker={updateMarker}
             onSeatClick={handleSeatClick}
             onWebglFallback={() => setViewMode('2d')}
+            exportRootRef={exportRootRef}
           />
         </Suspense>
       )
@@ -1269,6 +1444,7 @@ export default function EventFloorplanSection({
         onSeatClick={handleSeatClick}
         onUpdateTable={updateTable}
         onUpdateMarker={updateMarker}
+        exportSvgRef={exportSvgRef}
       />
     )
   }
@@ -1392,6 +1568,50 @@ export default function EventFloorplanSection({
         >
           {fsPanelOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
         </Button>
+      )}
+
+      {(data?.configured || tables.length > 0) && (
+        <div className="relative">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowExportMenu((v) => !v)}
+            title={t('floorplan.exportMenu')}
+          >
+            <Download size={12} />
+            <span className="hidden sm:inline">{t('floorplan.exportMenu')}</span>
+            <ChevronDown size={11} />
+          </Button>
+          {showExportMenu && (
+            <div className="absolute right-0 mt-1.5 w-52 bg-card border border-border shadow-lg z-40 py-1">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="w-full px-3 py-2 text-left text-xs font-mono text-foreground hover:bg-muted/60 hover:text-accent transition-colors flex items-center justify-between"
+              >
+                <span>{t('floorplan.exportJson')}</span>
+                <span className="text-[10px] text-muted-foreground">.json</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingGlb}
+                onClick={() => { void handleExportGlb() }}
+                className="w-full px-3 py-2 text-left text-xs font-mono text-foreground hover:bg-muted/60 hover:text-accent transition-colors flex items-center justify-between disabled:opacity-50"
+              >
+                <span>{exportingGlb ? t('common.loading') : t('floorplan.exportGlb')}</span>
+                <span className="text-[10px] text-muted-foreground">.glb</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportSvg}
+                className="w-full px-3 py-2 text-left text-xs font-mono text-foreground hover:bg-muted/60 hover:text-accent transition-colors flex items-center justify-between"
+              >
+                <span>{t('floorplan.exportSvg')}</span>
+                <span className="text-[10px] text-muted-foreground">.svg</span>
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       <Button

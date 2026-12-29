@@ -106,12 +106,18 @@ export default function Navbar() {
     <div ref={menuContainerRef} className="sticky top-0 z-50">
       <nav className="bg-background/95 backdrop-blur border-b border-border pt-[env(safe-area-inset-top)]">
         <div className="w-full px-4 sm:px-6 h-14 flex items-center gap-4">
-          <Link to="/" className="flex items-center gap-3 flex-shrink-0">
+          <Link
+            to="/"
+            className="flex items-center gap-3 flex-shrink-0"
+            title={config.crewTagline || config.crewName || undefined}
+          >
             <span className="text-accent font-sans font-black text-lg tracking-tighter leading-none">
               {t('nav.brandTop')}
             </span>
             <span className="w-px h-4 bg-border" />
-            <span className="font-mono-label text-[#b3b3b3] whitespace-nowrap">{t('nav.brandBottom')}</span>
+            <span className="font-mono-label text-[#b3b3b3] whitespace-nowrap max-w-[150px] sm:max-w-[210px] truncate">
+              {config.crewName || t('nav.brandBottom')}
+            </span>
           </Link>
 
           {/* Desktop/tablet navigation: 5 direct named shortcuts + one "Menu"

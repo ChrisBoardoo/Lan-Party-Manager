@@ -13,7 +13,7 @@ import RiotIdCard from './RiotIdCard'
 
 // The site's download section rather than the .msi itself: the installer's
 // file name carries the version, so a direct link would go stale on every bump.
-const DESKTOP_DOWNLOAD_URL = 'https://www.lanpartymanager.com/#desktop'
+const DESKTOP_DOWNLOAD_URL = 'https://lanpartymanager.com/#desktop'
 
 // Games > League of Legends tracker (the page's first tab when lol_stats is on):
 // the two things a member sets up before the LAN — Riot ID, desktop app — then

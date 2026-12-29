@@ -16,6 +16,7 @@ interface HubMomentumCardProps {
   xpEnabled: boolean
   achievementsEnabled: boolean
   loginStreak?: number
+  onStreakChange?: (streak: number) => void
   crewXp: XpCrewEntry[]
   hallOfFame: HallOfFameEntry[]
 }
@@ -52,7 +53,8 @@ export function achievementActionRoute(item: AchievementItem): string {
   if (code.startsWith('chat_') || code.startsWith('poll_') || code.startsWith('reaction_')) return '/craving-chat'
   if (code.startsWith('booster_') || code.startsWith('card_') || code.startsWith('deck_')) return '/collection'
   if (code.startsWith('tournament_') || code.startsWith('prediction_')) return '/tournaments'
-  if (code.startsWith('chess_') || code.startsWith('duel_') || code.startsWith('minigame_')) return '/minigames'
+  if (code.startsWith('pinball_')) return '/minigames?mode=arcade'
+  if (code.startsWith('chess_') || code.startsWith('duel_') || code.startsWith('minigame_') || code.startsWith('neon_survivor_')) return '/minigames'
   if (code.startsWith('lan_') || code.startsWith('bingo_') || code.startsWith('floorplan_') || code.startsWith('meal_')) return '/events'
   if (code.startsWith('steam_') || code.startsWith('riot_') || code.startsWith('wows_') || code.startsWith('discord_') || code.startsWith('profile_') || code.startsWith('avatar_') || code.startsWith('cosmetic')) {
     return '/profile'
@@ -100,6 +102,7 @@ export default function HubMomentumCard({
   xpEnabled,
   achievementsEnabled,
   loginStreak = 0,
+  onStreakChange,
   crewXp,
   hallOfFame,
 }: HubMomentumCardProps) {
@@ -122,10 +125,17 @@ export default function HubMomentumCard({
       xpApi.user(userId).then((d) => { if (!cancelled) setXp(d) }).catch(() => {})
     }
     if (achievementsEnabled) {
-      achievementsApi.me().then((d) => { if (!cancelled) setAch(d) }).catch(() => {})
+      achievementsApi.me().then((d) => {
+        if (!cancelled) {
+          setAch(d)
+          if (typeof d.login_streak === 'number') {
+            onStreakChange?.(d.login_streak)
+          }
+        }
+      }).catch(() => {})
     }
     return () => { cancelled = true }
-  }, [userId, xpEnabled, achievementsEnabled])
+  }, [userId, xpEnabled, achievementsEnabled, onStreakChange])
 
   // Trigger smooth CSS bar fill right after first paint.
   useEffect(() => {
@@ -268,17 +278,6 @@ export default function HubMomentumCard({
                   )}
                 </p>
               </div>
-
-              {xpEnabled && (
-                <div className="lpm-save__ring lpm-save__ring--sm shrink-0 hidden sm:flex" aria-hidden="true">
-                  {Array.from({ length: 12 }, (_, i) => (
-                    <span
-                      key={i}
-                      style={{ transform: `rotate(${i * 30}deg)`, animationDelay: `${(i - 12) * 0.2}s` }}
-                    />
-                  ))}
-                </div>
-              )}
             </div>
 
             {/* Console-style 24-segment LED XP bar (mirrors BackupModal's signature motion) */}

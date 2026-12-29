@@ -11,27 +11,53 @@ export function lanGamesUrl(language: string): string {
     : 'https://lanpartymanager.com/games/'
 }
 
-export default function LanGamesModal({ onClose }: { onClose: () => void }) {
+export function LanGamesFrame({ className = 'relative flex-1 min-h-0 bg-background' }: { className?: string }) {
   const { t, i18n } = useTranslation()
   const [loaded, setLoaded] = useState(false)
   const url = lanGamesUrl(i18n.language)
   const frameRef = useRef<HTMLIFrameElement>(null)
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
-
-  // Listened here rather than through onLoad, which jsx-a11y reads as a
+  // Listened here rather than through onLoad, which jsx-a1y reads as a
   // mouse/keyboard handler on a non-interactive element.
   useEffect(() => {
+    setLoaded(false)
     const frame = frameRef.current
     if (!frame) return
     const done = () => setLoaded(true)
     frame.addEventListener('load', done)
     return () => frame.removeEventListener('load', done)
   }, [url])
+
+  return (
+    <div className={className}>
+      {!loaded && (
+        <p className="absolute inset-0 flex items-center justify-center font-mono-label text-muted-foreground animate-pulse">
+          {t('common.loading')}
+        </p>
+      )}
+      {/* No referrer: the site doesn't learn which instance opened it.
+          No allow-top-navigation: nothing in the frame can move the app. */}
+      <iframe
+        ref={frameRef}
+        src={url}
+        title={t('footer.lanGamesLabel')}
+        referrerPolicy="no-referrer"
+        sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        className="absolute inset-0 w-full h-full border-0"
+      />
+    </div>
+  )
+}
+
+export default function LanGamesModal({ onClose }: { onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const url = lanGamesUrl(i18n.language)
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [onClose])
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-6">
@@ -72,23 +98,7 @@ export default function LanGamesModal({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
-        <div className="relative flex-1 min-h-0 bg-background">
-          {!loaded && (
-            <p className="absolute inset-0 flex items-center justify-center font-mono-label text-muted-foreground animate-pulse">
-              {t('common.loading')}
-            </p>
-          )}
-          {/* No referrer: the site doesn't learn which instance opened it.
-              No allow-top-navigation: nothing in the frame can move the app. */}
-          <iframe
-            ref={frameRef}
-            src={url}
-            title={t('footer.lanGamesLabel')}
-            referrerPolicy="no-referrer"
-            sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-            className="absolute inset-0 w-full h-full border-0"
-          />
-        </div>
+        <LanGamesFrame />
       </div>
     </div>
   )

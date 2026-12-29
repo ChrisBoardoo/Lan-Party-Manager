@@ -7,7 +7,7 @@
 **Free, open-source, self-hosted app for groups of friends (6–30 players) who run their own LAN parties:**
 invites, brackets, cost splitting by nights stayed, 3D seating, photos, and a projector screen — on a Raspberry Pi, with no account anywhere.
 
-[![Version](https://img.shields.io/badge/version-1.9.0-FF3D00?style=flat-square)](https://github.com/ChrisBoardoo/Lan-Party-Manager/releases/latest)
+[![Version](https://img.shields.io/badge/version-1.9.1-FF3D00?style=flat-square)](https://github.com/ChrisBoardoo/Lan-Party-Manager/releases/latest)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-4C566A?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-amd64%20%7C%20arm64%20(Pi%204%2F5)-555?style=flat-square)](#get-it-running-5-minutes)
 [![Docker](https://img.shields.io/badge/Docker-multi--arch-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/crosswax/lanpartymanager-backend)

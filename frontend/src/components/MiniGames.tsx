@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Gamepad2, Swords, Trash2, Trophy } from 'lucide-react'
+import { Gamepad2, Maximize2, Minimize2, Play, Swords, Trash2, Trophy, X } from 'lucide-react'
 
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { useConfirm } from '../contexts/ConfirmContext'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import DuelsBlock from './duels/DuelsBlock'
 import { miniGamesApi } from '../lib/api'
 import { formatDate } from '../lib/formatDate'
@@ -39,8 +41,9 @@ export function formatDetail(field: string, value: number | undefined): string {
 
 /** Games live at frontend/public/games/<slug>/index.html — the slug in the backend
  *  registry IS the folder name, which is what keeps adding a game to one entry there
- *  plus one folder here. */
-const gameUrl = (slug: string) => `/games/${slug}/index.html`
+ *  plus one folder here. Pass the active UI language so bilingual games localize live. */
+const gameUrl = (slug: string, lang: string) =>
+  `/games/${slug}/index.html?lang=${encodeURIComponent(lang.toLowerCase().startsWith('en') ? 'en' : 'fr')}`
 
 /** The mini-games: two cleanly separated tabs when chess duels are enabled
  *  (Chess first, then Arcade Solo) so the two universes never blend together
@@ -125,7 +128,7 @@ export default function MiniGames() {
 }
 
 function SoloGames() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { user } = useAuth()
   const { push } = useToast()
   const { confirm } = useConfirm()
@@ -135,8 +138,22 @@ function SoloGames() {
   const [board, setBoard] = useState<MiniGameScore[]>([])
   const [myBest, setMyBest] = useState<MiniGameScore | null>(null)
   const [loading, setLoading] = useState(true)
+  const [fullscreen, setFullscreen] = useState(false)
 
+  // Mobile phones launch games straight into a full-viewport modal instead of
+  // embedding a tall iframe in the scrollable page (which fights touch play).
+  const isMobile = useMediaQuery('(max-width: 639px)')
+  useBodyScrollLock(fullscreen)
+
+  const containerRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  // Tracks whether browser-native Fullscreen API succeeded so a native Escape
+  // press also closes our modal state in one step.
+  const enteredNativeFsRef = useRef(false)
+  const fullscreenRef = useRef(false)
+  fullscreenRef.current = fullscreen
+  const isMobileRef = useRef(isMobile)
+  isMobileRef.current = isMobile
   // The postMessage listener is registered once, but needs the *current* game to
   // refresh the right board. A ref avoids tearing down and rebuilding the listener
   // (and with it the iframe's in-flight replies) every time the selection changes.
@@ -144,6 +161,86 @@ function SoloGames() {
   activeRef.current = active
 
   const isAdmin = user?.role === 'admin'
+
+  const enterFullscreen = useCallback(() => {
+    setFullscreen(true)
+    if (!isMobileRef.current) {
+      const el = containerRef.current
+      if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+        try {
+          const p = el.requestFullscreen()
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              enteredNativeFsRef.current = true
+            }).catch(() => {})
+          }
+        } catch {
+          // Ignore — the fixed full-viewport modal already covers the screen
+          // cleanly in Tauri WebView2, iOS Safari/PWA, and restricted iframes.
+        }
+      }
+    }
+    window.setTimeout(() => iframeRef.current?.focus(), 60)
+  }, [])
+
+  const exitFullscreen = useCallback(() => {
+    setFullscreen(false)
+    enteredNativeFsRef.current = false
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      try {
+        document.exitFullscreen().catch(() => {})
+      } catch {
+        // Ignore if already exited.
+      }
+    }
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    if (fullscreenRef.current) {
+      exitFullscreen()
+      return false
+    }
+    enterFullscreen()
+    return true
+  }, [enterFullscreen, exitFullscreen])
+
+  const toggleFullscreenRef = useRef(toggleFullscreen)
+  toggleFullscreenRef.current = toggleFullscreen
+
+  // Keep modal state in sync when the user leaves native browser fullscreen via Esc.
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement && enteredNativeFsRef.current) {
+        enteredNativeFsRef.current = false
+        setFullscreen(false)
+      }
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  // Allow Esc on the host window (e.g. when focus is on the modal header) to exit.
+  useEffect(() => {
+    if (!fullscreen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') exitFullscreen()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [fullscreen, exitFullscreen])
+
+  // Exit fullscreen cleanly if the active game changes or component unmounts.
+  useEffect(() => {
+    return () => {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        try {
+          document.exitFullscreen().catch(() => {})
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }, [])
 
   useEffect(() => {
     miniGamesApi
@@ -193,6 +290,12 @@ function SoloGames() {
           { source: 'lpm-host', id: data.id, payload },
           window.location.origin,
         )
+      }
+
+      if (data.type === 'toggle-fullscreen') {
+        const next = toggleFullscreenRef.current()
+        reply({ fullscreen: next })
+        return
       }
 
       if (data.type === 'run-start') {
@@ -321,24 +424,119 @@ function SoloGames() {
               </p>
             )}
           </div>
-          <span className="font-mono-label text-muted-foreground text-[10px] flex-shrink-0">
-            {t('minigames.soloOnly')}
-          </span>
+          <div className="flex items-center gap-3 flex-shrink-0">
+            <span className="font-mono-label text-muted-foreground text-[10px] hidden sm:inline">
+              {t('minigames.soloOnly')}
+            </span>
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-border bg-card hover:border-accent hover:text-accent text-muted-foreground font-mono-label text-[10px] transition-colors"
+              title={t('minigames.fullscreen')}
+            >
+              <Maximize2 size={12} strokeWidth={1.6} aria-hidden="true" />
+              <span>{t('minigames.fullscreen')}</span>
+            </button>
+          </div>
         </div>
 
-        {/* key on the slug so switching games remounts the frame — otherwise the
-            previous game keeps running (and its audio playing) behind the new src. */}
-        <iframe
-          key={active.slug}
-          ref={iframeRef}
-          src={gameUrl(active.slug)}
-          title={gameName(active.slug)}
-          className="w-full border border-border bg-black block"
-          style={{ aspectRatio: '16 / 9', minHeight: 420 }}
-          // The game is same-origin and needs scripts; it never needs to navigate
-          // the top window or open popups.
-          sandbox="allow-scripts allow-same-origin"
-        />
+        {/* Mobile (not fullscreen): compact Launch Card instead of a tall embedded
+            iframe so users never fight page scrolling to play on touch screens. */}
+        {isMobile && !fullscreen ? (
+          <div className="border border-border bg-card overflow-hidden">
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className="w-full text-left group block focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <div className="relative aspect-video bg-black overflow-hidden">
+                <img
+                  src={`/games/${active.slug}/cover.png`}
+                  alt=""
+                  className="w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-opacity"
+                  onError={(e) => { e.currentTarget.style.display = 'none' }}
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-black text-lg text-white tracking-tight truncate">
+                      {gameName(active.slug)}
+                    </div>
+                    {myBest && (
+                      <div className="font-mono-label text-[10px] text-amber-300 mt-0.5 tabular-nums">
+                        {t('minigames.yourBest')} {formatMiniGameScore(active.metric, myBest.score)}
+                      </div>
+                    )}
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-accent text-accent-foreground font-bold text-xs tracking-wide uppercase flex-shrink-0">
+                    <Play size={14} fill="currentColor" aria-hidden="true" />
+                    <span>{t('minigames.playFullscreen')}</span>
+                  </span>
+                </div>
+              </div>
+            </button>
+            <div className="px-4 py-2.5 border-t border-border flex items-center justify-between gap-2 text-muted-foreground">
+              <span className="font-mono-label text-[10px]">
+                {t('minigames.mobileLaunchHint')}
+              </span>
+            </div>
+          </div>
+        ) : (
+          /* Desktop keeps a single mounted wrapper + iframe across inline and
+             fullscreen modes so toggling never reloads the game or drops a live run.
+             Mobile mounts this full-viewport modal directly on launch. */
+          <div
+            ref={containerRef}
+            data-testid="minigame-stage"
+            data-fullscreen={fullscreen ? 'true' : 'false'}
+            className={
+              fullscreen
+                ? 'fixed inset-0 z-[120] h-[100dvh] w-screen bg-black flex flex-col'
+                : 'w-full border border-border bg-black overflow-hidden aspect-video min-h-[460px] flex flex-col'
+            }
+          >
+            {fullscreen && (
+              <div
+                className="flex items-center justify-between gap-3 px-3 py-2 bg-black/95 border-b border-white/15 flex-shrink-0"
+                style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Gamepad2 size={15} strokeWidth={1.6} className="text-accent flex-shrink-0" aria-hidden="true" />
+                  <span className="font-bold text-sm text-white truncate">
+                    {gameName(active.slug)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={exitFullscreen}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] border border-white/20 bg-white/10 hover:bg-white/20 text-white font-mono-label text-[11px] transition-colors flex-shrink-0"
+                  aria-label={t('minigames.exitFullscreen')}
+                >
+                  {isMobile ? (
+                    <X size={14} strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <Minimize2 size={13} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>{t('minigames.exitFullscreen')}</span>
+                </button>
+              </div>
+            )}
+            {/* key on the slug so switching games remounts the frame — otherwise the
+                previous game keeps running (and its audio playing) behind the new src. */}
+            <iframe
+              key={active.slug}
+              ref={iframeRef}
+              src={gameUrl(active.slug, i18n.resolvedLanguage ?? i18n.language ?? 'fr')}
+              title={gameName(active.slug)}
+              allow="fullscreen"
+              allowFullScreen
+              className="w-full flex-1 min-h-0 border-0 bg-black block"
+              // The game is same-origin and needs scripts; it never needs to navigate
+              // the top window or open popups.
+              sandbox="allow-scripts allow-same-origin"
+            />
+          </div>
+        )}
       </div>
 
       {/* ── Leaderboard ──────────────────────────────────────────────────── */}

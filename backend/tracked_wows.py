@@ -218,6 +218,7 @@ def parse(data: Any) -> ParsedMatch:
 STATS = (
     StatField("damage", max=1_000_000, kind="int", total=True, record=True),
     StatField("kills", max=20, kind="int", total=True, record=True),
+    StatField("base_xp", max=20_000, kind="int", total=False, record=True),
 )
 
 WOWS = TrackedGame(

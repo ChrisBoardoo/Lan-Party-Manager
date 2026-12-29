@@ -303,6 +303,12 @@ def rsvp_warmup(
     _bump_chat_message(db, session.chat_message_id)
     db.flush()
     achievements.sync_user_achievements(db, current_user, notify=True)
+    # When a second crew member joins, the host also becomes eligible for the
+    # anti-farming-guarded `warmup_first_session` (>= 2 active participants).
+    if data.status in ("in", "late") and session.created_by != current_user.id:
+        host = db.query(User).filter(User.id == session.created_by).first()
+        if host is not None:
+            achievements.sync_user_achievements(db, host, notify=True)
     db.commit()
     reloaded = _load_session(db, session_id)
     assert reloaded is not None

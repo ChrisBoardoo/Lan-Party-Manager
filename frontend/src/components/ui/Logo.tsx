@@ -14,7 +14,7 @@ import ExternalLink from './ExternalLink'
  *  The words come from the `nav.brandTop` / `nav.brandBottom` i18n keys, so
  *  there's exactly one place to change them.
  */
-const WEBSITE = 'https://www.lanpartymanager.com'
+const WEBSITE = 'https://lanpartymanager.com'
 
 const SIZES = {
   sm: { top: 'text-base', rule: 'h-3', gap: 'gap-2' },

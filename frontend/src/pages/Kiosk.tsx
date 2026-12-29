@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import QRCode from 'react-qr-code'
 import { kioskApi } from '../lib/api'
-import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem, KioskSoundEvent, KioskFlashEvent, KioskCheckinEvent } from '../types'
+import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem, KioskSoundEvent, KioskFlashEvent, KioskCheckinEvent, KioskFloorplan } from '../types'
+import { computeErgonomics, computeSeats } from '../lib/floorplanGeometry'
 import { connectString } from '../lib/servers'
 import { playAnnouncementChime, playChampionFanfare } from '../lib/kioskSound'
 import { SOUNDBOARD_CUES, playCameraShutter, playSoundboardJingle, unlockSoundboardAudio } from '../lib/soundboardSynth'
@@ -16,8 +17,13 @@ import { wifiQrPayload } from '../lib/wifiQr'
 import TrophyIcon from '../components/trophies/TrophyIcon'
 import { FramedAvatar } from '../components/ui/Framed'
 
+const Floorplan3DCanvas = lazy(() => import('../components/floorplan/Floorplan3DCanvas'))
+const Floorplan2DBlueprint = lazy(() => import('../components/floorplan/Floorplan2DBlueprint'))
+
 const POLL_MS = 10_000
 const SCENE_MS = 12_000
+const FLOORPLAN_SCENE_MS = 18_000
+const SWIPE_THRESHOLD_PX = 48
 const CELEBRATION_MS = 15_000
 const FLASH_MS = 9_000
 // Trophy ceremony: a drumroll beat on the trophy's name, then the winner.
@@ -57,6 +63,10 @@ export default function Kiosk() {
   const [summary, setSummary] = useState<KioskSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sceneIndex, setSceneIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const [floorplanShot, setFloorplanShot] = useState(0)
+  const prevActiveSceneRef = useRef<string | null>(null)
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null)
 
   // Countdown clock-skew handling: remember the remaining time at poll and the
   // wall-clock instant we polled, then decrement locally.
@@ -246,6 +256,7 @@ export default function Kiosk() {
     if (!summary) return [] as string[]
     const s: string[] = []
     if (summary.event || summary.countdown) s.push('hero')
+    if (summary.floorplan && summary.floorplan.tables.length > 0) s.push('floorplan')
     if (summary.matches.length) s.push('matches')
     if (summary.standings.length) s.push('standings')
     if (summary.arrivals.attendees.length) s.push('arrivals')
@@ -270,13 +281,58 @@ export default function Kiosk() {
     return s
   }, [summary])
 
-  // ── Rotate scenes ─────────────────────────────────────────────────────────
-  const sceneMs = scenes[sceneIndex] === 'lovewall' ? WALL_SCENE_MS : SCENE_MS
+  const scenesLenRef = useRef(0)
+  scenesLenRef.current = scenes.length
+
+  const stepScene = useCallback((delta: number) => {
+    const len = scenesLenRef.current
+    if (len <= 1) return
+    setSceneIndex((i) => (i + delta + len) % len)
+  }, [])
+
+  // ── Rotate scenes (auto-timer resets on manual step or pause toggle) ──────
+  const currentSceneKey = scenes[sceneIndex]
+  const sceneMs =
+    currentSceneKey === 'lovewall'
+      ? WALL_SCENE_MS
+      : currentSceneKey === 'floorplan'
+        ? FLOORPLAN_SCENE_MS
+        : SCENE_MS
   useEffect(() => {
-    if (scenes.length <= 1) return
+    if (scenes.length <= 1 || paused) return
     const id = setTimeout(() => setSceneIndex((i) => (i + 1) % scenes.length), sceneMs)
     return () => clearTimeout(id)
-  }, [scenes.length, sceneIndex, sceneMs])
+  }, [scenes.length, sceneIndex, sceneMs, paused])
+
+  // Cycle to the next cinematic camera preset each time the 3D floorplan appears.
+  useEffect(() => {
+    if (currentSceneKey === 'floorplan' && prevActiveSceneRef.current !== 'floorplan') {
+      setFloorplanShot((n) => (prevActiveSceneRef.current === null ? 0 : (n + 1) % 5))
+    }
+    if (currentSceneKey) prevActiveSceneRef.current = currentSceneKey
+  }, [currentSceneKey])
+
+  // Keyboard navigation for Desktop & LPM Desktop (Tauri): ←/→ step slides, Space/P pause.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return
+      }
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault()
+        stepScene(1)
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault()
+        stepScene(-1)
+      } else if (e.key === ' ' || e.key === 'p' || e.key === 'P') {
+        e.preventDefault()
+        setPaused((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [stepScene])
 
   useEffect(() => {
     if (sceneIndex >= scenes.length) setSceneIndex(0)
@@ -345,21 +401,49 @@ export default function Kiosk() {
   // Read from the live payload, so a post deleted mid-drop leaves the screen.
   const dropItem = drop ? summary.media.find((m) => m.id === drop.id) : undefined
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const touch = e.touches[0]
+    if (!touch) return
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY }
+  }
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current
+    swipeStartRef.current = null
+    const touch = e.changedTouches[0]
+    if (!start || !touch) return
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    if (Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      stepScene(dx < 0 ? 1 : -1)
+    }
+  }
+
   return (
-    <KioskShell>
+    <KioskShell onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
       {/* Ambient header — always visible so the room always has context. */}
       <KioskHeader
         summary={summary}
         live={summary.arrivals.online}
         audioEnabled={audioEnabled}
+        paused={paused}
+        onTogglePause={() => setPaused((v) => !v)}
         onToggleAudio={() => {
           if (!audioEnabled) unlockSoundboardAudio()
           setAudioEnabled((v) => !v)
         }}
       />
 
-      <div key={activeScene + (celebrating ? '-celebrate' : '')} className="kiosk-scene flex-1 flex items-center justify-center px-[6vw] py-[3vh] relative">
+      <div
+        key={activeScene + (celebrating ? '-celebrate' : '')}
+        className={`kiosk-scene flex-1 flex items-center justify-center relative ${
+          activeScene === 'floorplan' ? 'px-[4vw] py-[2vh] min-h-0' : 'px-[6vw] py-[3vh]'
+        }`}
+      >
         {activeScene === 'hero' && <HeroScene summary={summary} countdownMs={liveCountdown(polledAtRef, countdownAtPollRef)} />}
+        {activeScene === 'floorplan' && summary.floorplan && (
+          <FloorplanScene floorplan={summary.floorplan} shot={floorplanShot} />
+        )}
         {activeScene === 'matches' && <MatchesScene matches={summary.matches} />}
         {activeScene === 'standings' && <StandingsScene standings={summary.standings} />}
         {activeScene === 'arrivals' && <ArrivalsScene summary={summary} />}
@@ -390,7 +474,30 @@ export default function Kiosk() {
         )}
       </div>
 
-      <SceneDots count={scenes.length} active={celebrating ? scenes.indexOf('champion') : sceneIndex} />
+      <SceneDots
+        count={scenes.length}
+        active={celebrating ? scenes.indexOf('champion') : sceneIndex}
+        onSelect={(idx) => setSceneIndex(idx)}
+      />
+
+      {summary.show_signature !== false && (
+        <div
+          data-testid="kiosk-signature"
+          className="fixed bottom-[1.8vh] right-[1.8vw] z-20 pointer-events-none flex items-center gap-2.5 bg-background/85 border border-border/60 px-2.5 py-1.5 opacity-80"
+        >
+          <div className="bg-white p-1 shrink-0">
+            <QRCode value="https://lanpartymanager.com" size={34} level="M" />
+          </div>
+          <div className="font-mono-kiosk leading-tight">
+            <div className="text-[clamp(9px,0.75vw,13px)] font-bold tracking-wider text-foreground">
+              LAN PARTY MANAGER
+            </div>
+            <div className="text-[clamp(8px,0.68vw,11px)] tracking-wider text-muted-foreground">
+              lanpartymanager.com
+            </div>
+          </div>
+        </div>
+      )}
 
       {drop && dropItem && (
         <LiveDrop key={dropItem.id} item={dropItem} more={drop.more} serverTime={summary.server_time} />
@@ -435,9 +542,21 @@ function liveCountdown(polledAt: React.MutableRefObject<number>, atPoll: React.M
 }
 
 // ── Chrome ────────────────────────────────────────────────────────────────────
-function KioskShell({ children }: { children: React.ReactNode }) {
+function KioskShell({
+  children,
+  onTouchStart,
+  onTouchEnd,
+}: {
+  children: React.ReactNode
+  onTouchStart?: (e: React.TouchEvent<HTMLDivElement>) => void
+  onTouchEnd?: (e: React.TouchEvent<HTMLDivElement>) => void
+}) {
   return (
-    <div className="fixed inset-0 bg-background text-foreground flex flex-col overflow-hidden">
+    <div
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      className="fixed inset-0 bg-background text-foreground flex flex-col overflow-hidden touch-pan-y"
+    >
       {children}
     </div>
   )
@@ -447,20 +566,42 @@ function KioskHeader({
   summary,
   live,
   audioEnabled,
+  paused,
+  onTogglePause,
   onToggleAudio,
 }: {
   summary: KioskSummary
   live: number
   audioEnabled: boolean
+  paused: boolean
+  onTogglePause: () => void
   onToggleAudio: () => void
 }) {
   const { t } = useTranslation()
   return (
     <div className="flex items-center justify-between px-[4vw] pt-[3vh] shrink-0">
-      <div className="font-mono-kiosk text-accent text-[1.4vw] tracking-widest">
-        {summary.event ? summary.event.title : t('kiosk.title')}
+      <div className="font-mono-kiosk text-accent text-[1.4vw] tracking-widest flex items-center gap-[1vw] min-w-0">
+        {summary.crew_name && (
+          <>
+            <span className="text-foreground font-black truncate">{summary.crew_name}</span>
+            {summary.event && <span className="text-muted-foreground">·</span>}
+          </>
+        )}
+        <span className="truncate">
+          {summary.event ? summary.event.title : summary.crew_name ? '' : t('kiosk.title')}
+        </span>
       </div>
-      <div className="flex items-center gap-[2vw] font-mono-kiosk text-[1.2vw]">
+      <div className="flex items-center gap-[1.6vw] font-mono-kiosk text-[1.2vw]">
+        {paused && (
+          <button
+            type="button"
+            onClick={onTogglePause}
+            className="px-2.5 py-1 border border-amber-400/70 bg-amber-400/15 text-amber-300 text-[0.95vw] transition-colors"
+            title={t('kiosk.navHint')}
+          >
+            ⏸ {t('kiosk.paused')}
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggleAudio}
@@ -486,16 +627,130 @@ function KioskHeader({
   )
 }
 
-function SceneDots({ count, active }: { count: number; active: number }) {
+function SceneDots({
+  count,
+  active,
+  onSelect,
+}: {
+  count: number
+  active: number
+  onSelect: (index: number) => void
+}) {
+  const { t } = useTranslation()
   if (count <= 1) return null
   return (
-    <div className="flex items-center justify-center gap-3 pb-[3vh] shrink-0">
+    <div className="flex items-center justify-center gap-2 pb-[2.5vh] shrink-0">
       {Array.from({ length: count }).map((_, i) => (
-        <span
+        <button
           key={i}
-          className={`h-[0.5vh] transition-all duration-500 ${i === active ? 'w-[3vw] bg-accent' : 'w-[1vw] bg-border'}`}
-        />
+          type="button"
+          onClick={() => onSelect(i)}
+          aria-label={t('kiosk.goToSlide', { index: i + 1 })}
+          aria-current={i === active ? 'step' : undefined}
+          className="py-2 px-0.5 flex items-center justify-center cursor-pointer"
+        >
+          <span
+            className={`block h-[0.55vh] min-h-[4px] transition-all duration-500 ${
+              i === active ? 'w-[3vw] min-w-[24px] bg-accent' : 'w-[1vw] min-w-[10px] bg-border hover:bg-muted-foreground'
+            }`}
+          />
+        </button>
       ))}
+    </div>
+  )
+}
+
+function FloorplanScene({ floorplan, shot }: { floorplan: KioskFloorplan; shot: number }) {
+  const { t } = useTranslation()
+  const [webglFallback, setWebglFallback] = useState(false)
+
+  const seats = useMemo(
+    () => computeSeats(floorplan.tables),
+    [floorplan.tables],
+  )
+  const ergonomics = useMemo(
+    () => computeErgonomics(floorplan.room_width_m, floorplan.room_depth_m, floorplan.tables),
+    [floorplan.room_width_m, floorplan.room_depth_m, floorplan.tables],
+  )
+  const bookingsByKey = useMemo(
+    () => new Map(floorplan.seats.map((s) => [s.seat_key, s])),
+    [floorplan.seats],
+  )
+  const noop = useCallback(() => {}, [])
+
+  return (
+    <div className="w-full h-full flex flex-col gap-3 min-h-0" data-testid="kiosk-floorplan-scene" data-shot={shot}>
+      <div className="flex flex-wrap items-baseline justify-between gap-3 shrink-0">
+        <div className="font-mono-kiosk text-accent text-[clamp(12px,1.2vw,20px)] tracking-widest">
+          {t('kiosk.floorplanTitle')}
+        </div>
+        <div className="flex items-center gap-4 font-mono-kiosk text-[clamp(11px,1.05vw,18px)] text-muted-foreground">
+          <span>
+            <span className="text-foreground font-bold">{floorplan.seats.length}</span>/{floorplan.total_seats}{' '}
+            {t('kiosk.floorplanSeats')}
+          </span>
+          {floorplan.checked_in_count > 0 && (
+            <span className="text-emerald-400">
+              ✓ {t('kiosk.floorplanInRoom', { count: floorplan.checked_in_count })}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 relative">
+        <Suspense
+          fallback={
+            <div className="w-full h-full border border-border/60 bg-[#07070A] flex items-center justify-center font-mono-kiosk text-muted-foreground">
+              {t('common.loading')}
+            </div>
+          }
+        >
+          {webglFallback ? (
+            <Floorplan2DBlueprint
+              roomWidthM={floorplan.room_width_m}
+              roomDepthM={floorplan.room_depth_m}
+              roomHeightM={floorplan.room_height_m}
+              tables={floorplan.tables}
+              markers={floorplan.markers}
+              seats={seats}
+              bookingsByKey={bookingsByKey}
+              ergonomics={ergonomics}
+              editMode={false}
+              selectedTableId={null}
+              selectedMarkerId={null}
+              selectedSeatKey={null}
+              onSelectTable={noop}
+              onSelectMarker={noop}
+              onUpdateTable={noop}
+              onUpdateMarker={noop}
+              onSeatClick={noop}
+            />
+          ) : (
+            <Floorplan3DCanvas
+              roomWidthM={floorplan.room_width_m}
+              roomDepthM={floorplan.room_depth_m}
+              roomHeightM={floorplan.room_height_m}
+              tables={floorplan.tables}
+              markers={floorplan.markers}
+              seats={seats}
+              bookingsByKey={bookingsByKey}
+              editMode={false}
+              kioskMode
+              cinematicShot={shot}
+              cinematicDurationMs={FLOORPLAN_SCENE_MS}
+              selectedTableId={null}
+              selectedMarkerId={null}
+              selectedSeatKey={null}
+              onSelectTable={noop}
+              onSelectMarker={noop}
+              onUpdateTable={noop}
+              onUpdateMarker={noop}
+              onSeatClick={noop}
+              onWebglFallback={() => setWebglFallback(true)}
+            />
+          )}
+        </Suspense>
+      </div>
     </div>
   )
 }

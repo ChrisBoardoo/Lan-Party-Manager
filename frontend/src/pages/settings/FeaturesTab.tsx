@@ -6,6 +6,7 @@ import LoadError from '../../components/ui/LoadError'
 import WargamingApiKey from '../../components/WargamingApiKey'
 import type { AppSetting } from '../../types'
 import { FeatureToggleRow } from './SettingsControls'
+import type { FeaturePresetId } from './featurePresets'
 
 function TrackedGameToggles({
   settings,
@@ -64,7 +65,7 @@ export default function FeaturesTab({
   loading: boolean
   planningEnabled: boolean
   applyingPreset: string | null
-  onApplyPreset: (presetId: 'essential' | 'friends' | 'all') => Promise<void>
+  onApplyPreset: (presetId: FeaturePresetId) => Promise<void>
   onSave: (key: string, value: string) => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -83,18 +84,27 @@ export default function FeaturesTab({
       {/* 1-click presets */}
       <div className="mb-6">
         <p className="font-mono-label text-[10px] text-muted-foreground mb-2.5">{t('settings.presets.title')}</p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {(['essential', 'friends', 'all'] as const).map((presetId) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {(['firstLan', 'essential', 'friends', 'all'] as const).map((presetId) => (
             <button
               key={presetId}
               type="button"
               disabled={loading || applyingPreset !== null}
               onClick={() => void onApplyPreset(presetId)}
-              className="border border-border bg-card p-4 text-left hover:border-accent transition-colors disabled:opacity-50"
+              className={`border bg-card p-4 text-left hover:border-accent transition-colors disabled:opacity-50 ${
+                presetId === 'firstLan' ? 'border-accent/60' : 'border-border'
+              }`}
             >
-              <p className="font-mono-label text-xs text-accent mb-1">
-                {applyingPreset === presetId ? t('common.saving') : t(`settings.presets.${presetId}`)}
-              </p>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <p className="font-mono-label text-xs text-accent">
+                  {applyingPreset === presetId ? t('common.saving') : t(`settings.presets.${presetId}`)}
+                </p>
+                {presetId === 'firstLan' && (
+                  <span className="font-mono-label text-[9px] px-1.5 py-0.5 bg-accent/15 border border-accent/40 text-accent shrink-0">
+                    {t('settings.presets.recommended')}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {t(`settings.presets.${presetId}Desc`)}
               </p>
