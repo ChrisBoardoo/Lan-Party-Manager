@@ -48,7 +48,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 import link_preview
-from activity import add_activity
+from activity import add_activity, add_audit, clip
 from auth import (
     WS_RECHECK_EVERY,
     authenticate_websocket,
@@ -59,8 +59,8 @@ from auth import (
 from database import SessionLocal, get_db
 from limiter import account_key, limiter
 from models import (
-    AppSetting, ChatMessage, ChatMessageMention, ChatMessageReaction, ChatPollOption, ChatPollVote, ChatRead,
-    LanEvent, User, WarmUpRSVP, WarmUpSession,
+    ActivityLog, AppSetting, ChatMessage, ChatMessageMention, ChatMessageReaction, ChatPollOption, ChatPollVote,
+    ChatRead, LanEvent, User, WarmUpRSVP, WarmUpSession,
 )
 from router_warmups import serialize_warmup
 from schemas import (
@@ -151,12 +151,17 @@ def _members(db: Session) -> list[User]:
     )
 
 
+MAX_MENTIONS_PER_MESSAGE = 10
+MENTION_NOTIFY_COOLDOWN = timedelta(minutes=10)
+
+
 def _resolve_mentions(db: Session, content: str, author_id: int) -> list[User]:
     """Which members does `content` @-mention? Matched against the member list
     (never a free-form "@token" regex), so only someone the autocomplete could
     have proposed is ever recorded or notified — and "@Cross" can't match both
     "CrossWax" and "Crossy". Usernames can't contain '@' or whitespace
-    (schemas._check_username); regex-special characters are escaped."""
+    (schemas._check_username); regex-special characters are escaped.
+    Capped at MAX_MENTIONS_PER_MESSAGE (2026-12/P3-2)."""
     mentioned = []
     for member in _members(db):
         if member.id == author_id:
@@ -164,6 +169,8 @@ def _resolve_mentions(db: Session, content: str, author_id: int) -> list[User]:
         pattern = r"(?:^|\s)@" + re.escape(member.username) + r"(?=$|\s|[.,!?;:])"
         if re.search(pattern, content, re.IGNORECASE):
             mentioned.append(member)
+            if len(mentioned) >= MAX_MENTIONS_PER_MESSAGE:
+                break
     return mentioned
 
 
@@ -565,8 +572,27 @@ def _after_post(db: Session, msg: ChatMessage, user: User, background_tasks: Bac
     link preview."""
     content = msg.content
     mentioned = _resolve_mentions(db, content, user.id)
+    mention_cutoff = datetime.utcnow() - MENTION_NOTIFY_COOLDOWN
+    recently_notified: set[int] = set()
+    if mentioned:
+        recently_notified = {
+            rid
+            for (rid,) in db.query(ActivityLog.recipient_user_id)
+            .filter(
+                ActivityLog.user_id == user.id,
+                ActivityLog.action == "chat_mention",
+                ActivityLog.recipient_user_id.in_([m.id for m in mentioned]),
+                ActivityLog.created_at >= mention_cutoff,
+            )
+            .all()
+            if rid is not None
+        }
     for member in mentioned:
         db.add(ChatMessageMention(message_id=msg.id, user_id=member.id))
+        # 2026-12/P3-2: throttle repeat mention notifications per (sender, recipient)
+        # pair to at most once every 10 min so mention spam can't flood Web Push.
+        if member.id in recently_notified:
+            continue
         # recipient_user_id-scoped: only this member's feed and desktop app
         # ever see this row (router_activity.py's _visible_to).
         add_activity(
@@ -608,6 +634,8 @@ def edit_message(
         raise HTTPException(403, "You can only edit your own messages")
     if datetime.utcnow() - msg.created_at > EDIT_WINDOW:
         raise HTTPException(403, "This message is too old to edit (10-minute window)")
+    if msg.poll_options and msg.poll_votes:
+        raise HTTPException(400, "Cannot edit a poll question once members have voted")
 
     old_url = link_preview.first_url(msg.content)
     content = data.content.strip()
@@ -674,7 +702,28 @@ def react_to_message(
     # only sign the WebSocket poll has that this row changed.
     msg.updated_at = datetime.utcnow()
     author_id = msg.user_id
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Concurrent double-click on the same message (2026-12/P3-4): another
+        # request just inserted this member's reaction row — update it cleanly
+        # instead of returning 500.
+        db.rollback()
+        existing = (
+            db.query(ChatMessageReaction)
+            .filter(ChatMessageReaction.message_id == message_id, ChatMessageReaction.user_id == user.id)
+            .first()
+        )
+        if existing is None:
+            raise HTTPException(409, "Your reaction wasn't recorded, try again")
+        if existing.emoji == data.emoji:
+            db.delete(existing)
+        else:
+            existing.emoji = data.emoji
+        db.query(ChatMessage).filter(ChatMessage.id == message_id).update(
+            {ChatMessage.updated_at: datetime.utcnow()}, synchronize_session=False
+        )
+        db.commit()
     _notify_ws_change()
     other_ids = [author_id] if author_id and author_id != user.id else []
     background_tasks.add_task(_sync_chat_achievements_bg, user.id, other_ids)
@@ -741,8 +790,11 @@ def delete_message(
     msg = db.query(ChatMessage).filter(ChatMessage.id == message_id).first()
     if not msg:
         raise HTTPException(404, "Message not found")
-    if msg.user_id != user.id:
+    if msg.user_id != user.id and user.role != "admin":
         raise HTTPException(403, "You can only delete your own messages")
+    is_admin_moderation = msg.user_id != user.id and user.role == "admin"
+    author_id = msg.user_id
+    snippet = msg.content or "[image]"
     # Links the ORM doesn't follow, cleared before the delete (foreign keys
     # are enforced): replies keep their text without the quote, the thread's
     # pin goes, and so does a LAN pin from before 1.6.0 (lan_events still
@@ -763,6 +815,13 @@ def delete_message(
     db.query(ChatPollOption).filter(ChatPollOption.message_id == msg.id).delete(synchronize_session=False)
     image = msg.image_url
     db.delete(msg)
+    if is_admin_moderation:
+        add_audit(
+            db,
+            user.id,
+            "chat_message_deleted",
+            clip(f"Message #{message_id} (user #{author_id}): {snippet}"),
+        )
     db.commit()
     remove_upload(image, UPLOAD_SUBDIR)  # after the commit: a failed delete keeps its file
     _deleted.append((datetime.utcnow(), message_id))
@@ -803,6 +862,97 @@ def unpin_message(db: Session = Depends(get_db), user: User = Depends(get_curren
     db.commit()
     _notify_ws_change()
     return {"ok": True}
+
+
+# ── Auto-welcome messages (opt-in `craving_chat_welcome_enabled`) ─────────────
+
+_WELCOME_POOL = (
+    "🔌 @{username} just plugged in their RJ-45 — welcome to the crew!",
+    "🎮 New player joined the lobby: welcome @{username}!",
+    "⚡ @{username} connected to LAN HQ — grab a seat and say hi!",
+    "🏆 @{username} just joined the crew — ready for the next LAN!",
+)
+_WELCOME_BURST_WINDOW = timedelta(minutes=5)
+_WELCOME_BURST_THRESHOLD = 3
+# Tracks recent welcomes in-process: (timestamp, user_id, username) + active burst msg id.
+_recent_welcomes: list[tuple[datetime, int, str]] = []
+_welcome_burst_msg_id: Optional[int] = None
+
+
+def reset_welcome_burst_state() -> None:
+    """Test helper to clear the in-process welcome anti-flood window."""
+    global _welcome_burst_msg_id
+    _recent_welcomes.clear()
+    _welcome_burst_msg_id = None
+
+
+def post_welcome_message(db: Session, new_user: User, event: Optional[LanEvent] = None) -> Optional[ChatMessage]:
+    """Post an opt-in Discord-style welcome message in Craving Chat when a new
+    member creates their account. Groups bursts (> 3 joins within 5 min) into a
+    single updated message so big LAN sign-up waves never flood the room."""
+    global _welcome_burst_msg_id
+    if not is_feature_enabled(db, "craving_chat_welcome"):
+        return None
+    target_event = event or thread_event(db)
+    if target_event is None:
+        return None
+    poster = (
+        db.query(User)
+        .filter(User.role == "admin", User.is_active == True, User.deleted_at.is_(None))  # noqa: E712
+        .order_by(User.id.asc())
+        .first()
+    )
+    if poster is None:
+        return None
+
+    now = datetime.utcnow()
+    cutoff = now - _WELCOME_BURST_WINDOW
+    _recent_welcomes[:] = [entry for entry in _recent_welcomes if entry[0] >= cutoff]
+    if not _recent_welcomes:
+        _welcome_burst_msg_id = None
+    _recent_welcomes.append((now, new_user.id, new_user.username))
+
+    # Anti-flood: 4+ joins in 5 minutes collapse into one grouped message.
+    if len(_recent_welcomes) > _WELCOME_BURST_THRESHOLD:
+        burst_users = _recent_welcomes[_WELCOME_BURST_THRESHOLD:]
+        names = ", ".join(f"@{uname}" for _, _, uname in burst_users)
+        content = (
+            f"🎉 New wave joining the crew — welcome {names}!"
+            if len(burst_users) == 1
+            else f"🎉 {len(burst_users)} new players just joined the crew: {names}!"
+        )
+        if _welcome_burst_msg_id is not None:
+            existing = db.query(ChatMessage).filter(ChatMessage.id == _welcome_burst_msg_id).first()
+            if existing is not None:
+                existing.content = content
+                existing.updated_at = now
+                if not db.query(ChatMessageMention).filter(
+                    ChatMessageMention.message_id == existing.id,
+                    ChatMessageMention.user_id == new_user.id,
+                ).first():
+                    db.add(ChatMessageMention(message_id=existing.id, user_id=new_user.id))
+                db.commit()
+                _notify_ws_change()
+                return existing
+        msg = ChatMessage(event_id=target_event.id, user_id=poster.id, content=content)
+        db.add(msg)
+        db.flush()
+        for _, uid, _ in burst_users:
+            db.add(ChatMessageMention(message_id=msg.id, user_id=uid))
+        db.commit()
+        _welcome_burst_msg_id = msg.id
+        _notify_ws_change()
+        return msg
+
+    template = _WELCOME_POOL[new_user.id % len(_WELCOME_POOL)]
+    content = template.format(username=new_user.username)
+    msg = ChatMessage(event_id=target_event.id, user_id=poster.id, content=content)
+    db.add(msg)
+    db.flush()
+    db.add(ChatMessageMention(message_id=msg.id, user_id=new_user.id))
+    db.commit()
+    _notify_ws_change()
+    return msg
 
 
 # ── WebSocket (live push) ────────────────────────────────────────────────────

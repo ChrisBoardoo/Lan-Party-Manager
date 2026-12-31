@@ -1131,6 +1131,22 @@
 .lpm-frame[data-frame='holo'] {
   --lpm-foil: conic-gradient(#7f9cff, #e58cff, #5ef2d0, #ffe27a, #8fb0ff, #e58cff, #7f9cff);
 }
+.lpm-frame[data-frame='orange_holo'] {
+  --lpm-foil: conic-gradient(#ff3d00, #ff8c2b, #ffe4b5, #ff6b00, #ffab40, #ffe4b5, #ff3d00);
+  box-shadow: 0 0 10px rgba(255, 61, 0, 0.28);
+}
+.lpm-frame[data-frame='cyan_holo'] {
+  --lpm-foil: conic-gradient(#00b8d9, #38f2ff, #dcfbff, #0ea5e9, #67e8f9, #dcfbff, #00b8d9);
+  box-shadow: 0 0 10px rgba(0, 212, 255, 0.28);
+}
+.lpm-frame[data-frame='green_holo'] {
+  --lpm-foil: conic-gradient(#10b981, #4ade80, #dcfce7, #16a34a, #6ee7b7, #dcfce7, #10b981);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.28);
+}
+.lpm-frame[data-frame='red_holo'] {
+  --lpm-foil: conic-gradient(#dc2626, #ff2a55, #ffd6e0, #b91c1c, #fb7185, #ffd6e0, #dc2626);
+  box-shadow: 0 0 10px rgba(225, 29, 72, 0.28);
+}
 .lpm-frame[data-frame='gold'] {
   --lpm-foil: conic-gradient(#8a5a12, #ffd666, #fff8d6, #ffbe32, #a86e16, #ffd666, #8a5a12);
 }
@@ -1167,27 +1183,46 @@
   background-blend-mode: screen, normal;
   animation-duration: 14s;
 }
-/* Chroma Tron Legacy signature frame (1.9.0-rc1): razor-sharp cybernetic neon
-   chroma circuit sweeping cyan Grid light, Tron orange and electric violet. */
+/* Chroma Tron Legacy signature frame (1.9.0-rc1, refined 1.9.2): continuous
+   luminous neon circuit sweeping cyan Grid light, Tron orange and electric violet
+   with zero dark gaps. */
 .lpm-frame[data-frame='chroma_tron'] {
   --lpm-foil:
     conic-gradient(
       from 0deg,
       #00e5ff 0deg,
-      #00ffd5 42deg,
-      #0a0a0a 72deg,
-      #ff3d00 112deg,
-      #ff7a00 148deg,
-      #0a0a0a 180deg,
-      #a855f7 220deg,
-      #ff007a 262deg,
-      #0a0a0a 296deg,
+      #00ffd5 55deg,
+      #3b82f6 105deg,
+      #ff3d00 155deg,
+      #ff8a00 200deg,
+      #ff007a 255deg,
+      #a855f7 310deg,
       #00e5ff 360deg
     );
-  box-shadow: 0 0 12px rgba(0, 229, 255, 0.3), 0 0 22px rgba(255, 61, 0, 0.22);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.32), 0 0 22px rgba(255, 61, 0, 0.24);
 }
 .lpm-frame[data-frame='chroma_tron'] .lpm-frame__foil > span {
   animation-duration: 8s;
+}
+/* Nova 2027 New Year signature frame (1.9.2): continuous champagne gold,
+   warm starburst amber, white-gold sheen and starlight ice-blue sparkle. */
+.lpm-frame[data-frame='nova_2027'] {
+  --lpm-foil:
+    conic-gradient(
+      from 0deg,
+      #f5c451 0deg,
+      #fff7cc 52deg,
+      #ff9f1c 110deg,
+      #ffd166 168deg,
+      #7dd3fc 225deg,
+      #fff7cc 282deg,
+      #f59e0b 325deg,
+      #f5c451 360deg
+    );
+  box-shadow: 0 0 12px rgba(245, 196, 81, 0.36), 0 0 22px rgba(255, 159, 28, 0.22);
+}
+.lpm-frame[data-frame='nova_2027'] .lpm-frame__foil > span {
+  animation-duration: 9s;
 }
 @keyframes lpm-kenburns {
   from { transform: scale(1) translate3d(0, 0, 0); }

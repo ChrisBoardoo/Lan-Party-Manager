@@ -411,3 +411,41 @@ def test_each_event_gets_its_own_share_token(client):
 
     assert _shared(client, first_token).json()["event"]["title"] == "First"
     assert _shared(client, second_token).json()["event"]["title"] == "Second"
+
+
+def test_annual_wrapped_aggregates_year_stats(client):
+    founder_id = make_user("founder", role="admin")
+    bob_id = make_user("bob")
+    event_id = _seed_full_event(founder_id, bob_id)
+
+    # Seed a chat message and a media item explicitly dated in 2026 so the year
+    # query is deterministic regardless of the host clock.
+    session = database.SessionLocal()
+    try:
+        session.query(models.MediaItem).update({models.MediaItem.created_at: datetime(2026, 8, 2, 18, 0)})
+        session.add(models.ChatMessage(
+            event_id=event_id, user_id=bob_id, content="GG WP!", created_at=datetime(2026, 8, 2, 19, 0),
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    token = login(client, "bob")
+    resp = client.get("/api/recap/year/2026", headers=auth_header(token))
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["year"] == 2026
+    assert 2026 in data["available_years"]
+    assert data["lan_count"] == 1
+    assert data["total_lan_nights"] == 2
+    assert data["total_person_nights"] == 3
+    assert data["tournaments_count"] == 1
+    assert data["matches_completed"] == 1
+    assert data["photos_count"] == 1
+    assert data["chat_messages_count"] == 1
+    assert data["top_winner"]["username"] == "founder"
+    assert data["top_chatter"]["username"] == "bob"
+    assert data["top_photographer"]["username"] == "bob"
+
+    # Invalid year returns 400
+    assert client.get("/api/recap/year/1990", headers=auth_header(token)).status_code == 400

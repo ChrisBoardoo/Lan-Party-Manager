@@ -441,6 +441,76 @@ export const WHATS_NEW: Record<string, WhatsNewItem[]> = {
         text: 'Opt in from My Profile → Account to receive a concise weekly email recap of crew activity every Sunday at 19:00.',
       },
     },
+    {
+      key: 'cravingChatInstant',
+      when: (c) => c.cravingChatEnabled,
+      fr: {
+        title: 'Craving Chat instantané',
+        text: 'Envoi de messages, photos et sondages sans à-coup sur web et mobile, synchronisation temps réel quasi instantanée et accueil automatique des nouveaux membres (en option).',
+      },
+      en: {
+        title: 'Instant Craving Chat',
+        text: 'Smooth, jitter-free message, photo, and poll publishing on web and mobile, near-instant WebSocket updates, and optional auto-welcome messages for newcomers.',
+      },
+    },
+    {
+      key: 'floorplanArchive',
+      when: (c) => c.floorplanEnabled,
+      fr: {
+        title: 'Plan 3D réutilisable & export JSON',
+        text: 'Duplique la salle d’une ancienne LAN en un clic ou exporte/importe ton plan 3D au format JSON portable pour la prochaine édition.',
+      },
+      en: {
+        title: 'Reusable 3D Floorplan & JSON Export',
+        text: 'Clone a past LAN room layout in one click or export/import your 3D floorplan as portable JSON for the next event.',
+      },
+    },
+    {
+      key: 'teamRosterModal',
+      fr: {
+        title: 'Hall of Fame ex-æquo, équipes cliquables & Copier Discord',
+        text: 'Tous les coéquipiers champions partagent désormais le #1 or. Clique sur n’importe quelle équipe (Arène, Récap, Page LAN) pour voir son effectif, ou copie le podium formaté pour Discord en un clic.',
+      },
+      en: {
+        title: 'Co-Champion Ties, Clickable Rosters & Copy for Discord',
+        text: 'Co-champion teammates now share gold #1 in the Hall of Fame. Click any team anywhere (Arena, Recap, LAN page) to inspect its roster, or copy tournament standings formatted for Discord in one click.',
+      },
+    },
+    {
+      key: 'kioskMultiDay',
+      when: (c) => c.kioskEnabled,
+      fr: {
+        title: 'Kiosque multi-jours & plein écran 1 clic',
+        text: 'La scène Programmé affiche désormais le jour de la LAN (J1, J2…), la date et le badge « En cours », avec un bouton Plein écran directement dans l’en-tête.',
+      },
+      en: {
+        title: 'Multi-Day Kiosk Schedule & 1-Click Fullscreen',
+        text: 'The Up Next scene now displays the LAN day badge (D1, D2…), date, and live indicator, plus a 1-click Fullscreen button in the header.',
+      },
+    },
+    {
+      key: 'annualWrapped',
+      fr: {
+        title: 'Crew Wrapped annuel & poster PNG',
+        text: 'Retrouve le bilan complet de l’année de la crew directement depuis le Hub, avec téléchargement d’un poster PNG 1080×1350 et résumé prêt à coller sur Discord.',
+      },
+      en: {
+        title: 'Annual Crew Wrapped & PNG Poster',
+        text: 'Explore the crew’s full year in review right from the Hub, complete with a downloadable 1080×1350 PNG poster and one-click Discord summary.',
+      },
+    },
+    {
+      key: 'nova2027Frame',
+      when: (c) => c.avatarFramesEnabled,
+      fr: {
+        title: '5 nouveaux cadres animés (Nova 2027 + collection Holo)',
+        text: 'Pour fêter 2027, découvre le cadre Nova 2027 (270 XP) et les 4 nouveaux cadres Orange, Cyan, Green et Red Holo (220 XP) dans la boutique de ton profil.',
+      },
+      en: {
+        title: '5 New Animated Frames (Nova 2027 + Holo Collection)',
+        text: 'Ring in 2027 with the Nova 2027 frame (270 XP) plus 4 new Orange, Cyan, Green, and Red Holo frames (220 XP) in your profile cosmetics shop.',
+      },
+    },
   ],
 }
 

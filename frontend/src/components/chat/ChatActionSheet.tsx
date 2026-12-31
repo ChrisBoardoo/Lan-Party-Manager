@@ -268,7 +268,7 @@ export default function ChatActionSheet({
             </button>
           )}
 
-          {message.is_mine && (
+          {(message.is_mine || isAdmin) && (
             <button
               type="button"
               onClick={onDelete}

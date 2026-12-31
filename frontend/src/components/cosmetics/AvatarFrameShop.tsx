@@ -62,12 +62,12 @@ export default function AvatarFrameShop({ username, avatarUrl }: { username: str
         <p className="font-mono-label text-muted-foreground animate-pulse">{t('common.loading')}</p>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-px bg-border border border-border">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
             {data.frames.map((f) => {
               const worn = data.frame === f.key
               const affordable = data.balance != null && data.balance >= f.price
               return (
-                <div key={f.key} className="bg-card p-4 flex sm:flex-col items-center gap-4 sm:gap-3 sm:text-center">
+                <div key={f.key} className="bg-background/40 border border-border p-4 flex sm:flex-col items-center gap-4 sm:gap-3 sm:text-center">
                   <FramedAvatar frame={f.key} large>
                     <div className="w-14 h-14 bg-muted border border-border overflow-hidden flex items-center justify-center">
                       {avatarUrl ? (

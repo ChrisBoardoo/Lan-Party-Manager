@@ -25,9 +25,11 @@ import { chainErrorMessage, redrawTournament } from '../lib/quickTournament'
 import SponsorStrip from '../components/SponsorStrip'
 import GameStatsTab from '../components/GameStatsTab'
 import NemesisBanner from '../components/rivalries/NemesisBanner'
+import TeamMembersModal from '../components/tournaments/TeamMembersModal'
+import { formatTournamentDiscordSummary } from '../lib/tournamentDiscord'
 import {
   Plus, Trophy, Users, User as UserIcon, ChevronRight, ChevronDown, ChevronUp, X,
-  Zap, Trash2, RefreshCw, Table2, Check, Pencil, ExternalLink, BarChart3, Dices, Swords,
+  Zap, Trash2, RefreshCw, Table2, Check, Copy, Pencil, ExternalLink, BarChart3, Dices, Swords,
 } from 'lucide-react'
 
 // ── Add Team Modal ────────────────────────────────────────────────────────────
@@ -308,7 +310,15 @@ function AddTeamModal({
 
 // ── Round-Robin Standings Table ───────────────────────────────────────────────
 
-function StandingsTable({ standings, isSwiss = false }: { standings: RoundRobinStanding[]; isSwiss?: boolean }) {
+function StandingsTable({
+  standings,
+  isSwiss = false,
+  onSelectTeam,
+}: {
+  standings: RoundRobinStanding[]
+  isSwiss?: boolean
+  onSelectTeam?: (teamId: number, subtitle: string) => void
+}) {
   const { t } = useTranslation()
   if (standings.length === 0) return (
     <p className="text-center font-mono-label text-muted-foreground py-6">{t('tournaments.standingsTable.noMatchesYet')}</p>
@@ -346,13 +356,40 @@ function StandingsTable({ standings, isSwiss = false }: { standings: RoundRobinS
             <tr key={row.team_id} className={`border-b border-border last:border-0 ${idx === 0 ? 'bg-accent/5' : ''}`}>
               <td className="px-2 sm:px-4 py-3 font-mono-label text-muted-foreground">{idx + 1}</td>
               <td className="px-2 sm:px-4 py-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  {row.color && <div className="w-2.5 h-2.5 flex-shrink-0" style={{ backgroundColor: row.color }} />}
-                  <span className="font-bold text-foreground break-words min-w-0">{row.team_name}</span>
-                  {row.seed != null && (
-                    <span className="font-mono-label text-muted-foreground text-[10px]">#{row.seed}</span>
-                  )}
-                </div>
+                {onSelectTeam ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectTeam(
+                        row.team_id,
+                        t('tournaments.rosterModal.standingSummary', {
+                          wins: row.wins,
+                          draws: row.draws,
+                          losses: row.losses,
+                          points: row.points,
+                        }),
+                      )
+                    }
+                    aria-label={t('tournaments.rosterModal.viewRoster', { team: row.team_name })}
+                    className="group flex items-center gap-2 min-w-0 text-left min-h-[32px]"
+                  >
+                    {row.color && <div className="w-2.5 h-2.5 flex-shrink-0" style={{ backgroundColor: row.color }} />}
+                    <span className="font-bold text-foreground group-hover:text-accent group-hover:underline decoration-accent/60 underline-offset-2 transition-colors break-words min-w-0">
+                      {row.team_name}
+                    </span>
+                    {row.seed != null && (
+                      <span className="font-mono-label text-muted-foreground text-[10px]">#{row.seed}</span>
+                    )}
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 min-w-0">
+                    {row.color && <div className="w-2.5 h-2.5 flex-shrink-0" style={{ backgroundColor: row.color }} />}
+                    <span className="font-bold text-foreground break-words min-w-0">{row.team_name}</span>
+                    {row.seed != null && (
+                      <span className="font-mono-label text-muted-foreground text-[10px]">#{row.seed}</span>
+                    )}
+                  </div>
+                )}
               </td>
               <td className={`${td} text-muted-foreground`}>{row.played}</td>
               <td className={`${td} text-foreground`}>{row.wins}</td>
@@ -386,7 +423,10 @@ export default function Tournaments() {
   const [showAddTeam, setShowAddTeam] = useState(false)
   const [showDraw, setShowDraw] = useState(false)
   const [editingTeam, setEditingTeam] = useState<Team | undefined>(undefined)
+  const [inspectedTeam, setInspectedTeam] = useState<{ team: Team; subtitle?: string } | null>(null)
+  const [copiedDiscordId, setCopiedDiscordId] = useState<number | null>(null)
   const [generatingBrackets, setGeneratingBrackets] = useState(false)
+  const usersById = useMemo(() => new Map(allUsers.map((u) => [u.id, u])), [allUsers])
   const [showQuick, setShowQuick] = useState(false)
   const [editingTournament, setEditingTournament] = useState(false)
   const [redrawing, setRedrawing] = useState(false)
@@ -601,7 +641,7 @@ export default function Tournaments() {
 
       {/* Arena stays 100% focused on structured competition: Tournaments & Hall of Fame.
           Mini-games live on their dedicated /minigames route (no duplicate tab). */}
-      <div className="flex gap-px border-b border-border mb-8 overflow-x-auto">
+      <div className="grid grid-cols-2 sm:flex gap-px border-b border-border mb-8">
         {([
           ['tournaments', t('tournaments.tabTournaments'), Trophy],
           ['stats', t('tournaments.tabStats'), BarChart3],
@@ -609,7 +649,7 @@ export default function Tournaments() {
           <button
             key={key}
             onClick={() => setTab(key)}
-            className={`flex items-center gap-2 px-4 py-3 font-mono-label border-b-2 -mb-px transition-colors duration-150 whitespace-nowrap ${
+            className={`flex items-center justify-center sm:justify-start gap-2 px-3 sm:px-4 py-3 font-mono-label border-b-2 -mb-px transition-colors duration-150 whitespace-nowrap ${
               tab === key
                 ? 'border-accent text-accent'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -835,9 +875,56 @@ export default function Tournaments() {
                     </div>
                   )}
                 </div>
-                <p className="font-mono-label text-muted-foreground text-[10px]">
-                  {t('tournaments.byLine', { name: selected.organizer.username, date: formatDate(selected.created_at) })}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-mono-label text-muted-foreground text-[10px]">
+                    {t('tournaments.byLine', { name: selected.organizer.username, date: formatDate(selected.created_at) })}
+                  </p>
+                  {(selected.status === 'completed'
+                    || selected.matches.some((m) => m.status === 'completed')
+                    || (selected.ffa_results?.length ?? 0) > 0) && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const bracketLabel = ({
+                          single_elimination: t('tournaments.modal.bracketSingleElim'),
+                          round_robin: t('tournaments.modal.bracketRoundRobin'),
+                          groups_then_knockout: t('tournaments.modal.bracketGroupsKnockout'),
+                          double_elimination: t('tournaments.modal.bracketDoubleElim'),
+                          swiss: t('tournaments.modal.bracketSwiss'),
+                          ffa_points: t('tournaments.modal.bracketFfaPoints'),
+                        }[selected.bracket_type] ?? selected.bracket_type.replace(/_/g, ' '))
+                        const text = formatTournamentDiscordSummary(
+                          selected,
+                          standings,
+                          {
+                            formatLabel: `${bracketLabel} · ${formatSummary(selected, t)}`,
+                            ptsUnit: t('tournaments.discordPts'),
+                            firstPlaceShort: t('tournaments.discordFirstShort'),
+                            wShort: t('tournaments.standingsTable.w'),
+                            dShort: t('tournaments.standingsTable.d'),
+                            lShort: t('tournaments.standingsTable.l'),
+                          },
+                          usersById,
+                        )
+                        try {
+                          await navigator.clipboard.writeText(text)
+                          setCopiedDiscordId(selected.id)
+                          push(t('tournaments.copiedDiscord'), 'success')
+                          window.setTimeout(() => setCopiedDiscordId((cur) => (cur === selected.id ? null : cur)), 1800)
+                        } catch {
+                          push(t('errors.generic'), 'error')
+                        }
+                      }}
+                      className="min-h-[32px] px-2.5 py-1 border border-border hover:border-accent text-muted-foreground hover:text-accent font-mono-label text-[10px] inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      {copiedDiscordId === selected.id ? (
+                        <><Check size={11} /> {t('tournaments.copiedDiscord')}</>
+                      ) : (
+                        <><Copy size={11} /> {t('tournaments.copyDiscord')}</>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Teams section */}
@@ -885,23 +972,30 @@ export default function Tournaments() {
                     {selected.teams.map((team) => (
                       <div
                         key={team.id}
-                        className="flex items-center justify-between px-4 py-3 border-b border-border last:border-0 hover:bg-muted/30 group"
+                        className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border last:border-0 hover:bg-muted/30 group"
                       >
-                        <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setInspectedTeam({ team })}
+                          aria-label={t('tournaments.rosterModal.viewRoster', { team: team.team_name })}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                        >
                           {team.color && <div className="w-3 h-3 flex-shrink-0" style={{ backgroundColor: team.color }} />}
-                          <div>
+                          <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <p className="font-semibold text-sm text-foreground">{team.team_name}</p>
+                              <p className="font-semibold text-sm text-foreground group-hover:text-accent transition-colors truncate">
+                                {team.team_name}
+                              </p>
                               {team.seed != null && (
                                 <span className="font-mono-label text-muted-foreground text-[10px]">{t('tournaments.seedPrefix', { seed: team.seed })}</span>
                               )}
                             </div>
-                            <p className="font-mono-label text-muted-foreground text-[10px]">
+                            <p className="font-mono-label text-muted-foreground text-[10px] truncate">
                               {team.members.map((m) => m.player_name).join(', ')}
                             </p>
                           </div>
-                        </div>
-                        <div className="flex items-center gap-2">
+                        </button>
+                        <div className="flex items-center gap-2 flex-shrink-0">
                           {isOrganizer && selected.status === 'pending' && (
                             <>
                               <button
@@ -966,7 +1060,14 @@ export default function Tournaments() {
                       <RefreshCw size={10} /> {t('tournaments.refresh')}
                     </button>
                   </div>
-                  <StandingsTable standings={standings} isSwiss={selected?.bracket_type === 'swiss'} />
+                  <StandingsTable
+                    standings={standings}
+                    isSwiss={selected?.bracket_type === 'swiss'}
+                    onSelectTeam={(teamId, subtitle) => {
+                      const found = selected?.teams.find((tm) => tm.id === teamId)
+                      if (found) setInspectedTeam({ team: found, subtitle })
+                    }}
+                  />
                 </div>
               )}
 
@@ -1012,7 +1113,12 @@ export default function Tournaments() {
                       </button>
                     </div>
                   </div>
-                  <TournamentBracket tournament={selected} onUpdate={loadSelected} />
+                  <TournamentBracket
+                    tournament={selected}
+                    onUpdate={loadSelected}
+                    usersById={usersById}
+                    onSelectTeam={(team, subtitle) => setInspectedTeam({ team, subtitle })}
+                  />
                 </div>
               )}
             </div>
@@ -1048,6 +1154,14 @@ export default function Tournaments() {
           allUsers={allUsers}
           onClose={() => setShowDraw(false)}
           onDone={loadSelected}
+        />
+      )}
+      {inspectedTeam && (
+        <TeamMembersModal
+          team={inspectedTeam.team}
+          subtitle={inspectedTeam.subtitle}
+          usersById={usersById}
+          onClose={() => setInspectedTeam(null)}
         />
       )}
     </main>

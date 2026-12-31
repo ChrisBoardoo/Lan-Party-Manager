@@ -355,6 +355,7 @@ function EloLine({ rating, provisional, bestWin }: { rating: number; provisional
       </p>
       {provisional && <p className="text-xs text-muted-foreground mt-1">{t('duels.bot.provisionalHint')}</p>}
       {bestWin !== null && <p className="text-sm text-muted-foreground mt-1">{t('duels.bot.bestWin', { elo: bestWin })}</p>}
+      <p className="text-[11px] text-muted-foreground/80 mt-1.5">{t('duels.bot.scaleNote')}</p>
     </div>
   )
 }

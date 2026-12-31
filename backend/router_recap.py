@@ -15,26 +15,30 @@ kiosk's rule that usernames and avatars are already projector-visible but money
 is not.
 """
 import secrets
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 import badges as badges_mod
-from auth import require_admin
+from auth import get_current_user, require_admin
 from database import get_db
 from bingo_utils import completed_line_indices
 from event_utils import event_prorata_inputs
 from models import (
+    Card,
     ChatMessage,
     ChatMessageReaction,
     EventBingoCell,
     EventMeal,
     EventRSVP,
+    EventTrophy,
     LanEvent,
+    Match,
     MediaItem,
+    MediaReaction,
     RecapShare,
     Tournament,
     User,
@@ -48,11 +52,15 @@ from router_settings import (
     require_feature,
 )
 from schemas import (
+    AnnualWrappedEventBrief,
+    AnnualWrappedOut,
+    AnnualWrappedTopPlayer,
     BadgeOut,
     MediaItemOut,
     RecapAttendance,
     RecapBingo,
     RecapChampion,
+    RecapChampionMember,
     RecapChatAwards,
     RecapCulinary,
     RecapEvent,
@@ -150,18 +158,41 @@ def _attendance(db: Session, event: LanEvent) -> RecapAttendance:
 
 
 def _tournaments(db: Session, event_id: int) -> List[RecapTournament]:
-    out: List[RecapTournament] = []
-    for t in _tournaments_with_relations(db, event_id):
-        champion = None
+    tournaments = _tournaments_with_relations(db, event_id)
+    champ_teams = []
+    for t in tournaments:
         wt_id = winning_team_id(t)
-        if wt_id:
-            team = next((tm for tm in t.teams if tm.id == wt_id), None)
-            if team:
-                champion = RecapChampion(
-                    team_name=team.team_name,
-                    color=team.color,
-                    members=[m.player_name for m in team.members],
-                )
+        team = next((tm for tm in t.teams if tm.id == wt_id), None) if wt_id else None
+        champ_teams.append((t, team))
+
+    member_user_ids = {
+        m.user_id for _, tm in champ_teams if tm is not None for m in tm.members if m.user_id is not None
+    }
+    users_by_id = (
+        {u.id: u for u in db.query(User).filter(User.id.in_(member_user_ids)).all()}
+        if member_user_ids
+        else {}
+    )
+
+    out: List[RecapTournament] = []
+    for t, team in champ_teams:
+        champion = None
+        if team is not None:
+            details = []
+            for m in team.members:
+                u = users_by_id.get(m.user_id) if m.user_id is not None else None
+                details.append(RecapChampionMember(
+                    id=m.id,
+                    player_name=u.username if u else m.player_name,
+                    user_id=m.user_id,
+                    avatar_url=u.avatar_url if u else None,
+                ))
+            champion = RecapChampion(
+                team_name=team.team_name,
+                color=team.color,
+                members=[m.player_name for m in team.members],
+                member_details=details,
+            )
         out.append(RecapTournament(
             tournament_id=t.id,
             game_name=t.game_name,
@@ -425,7 +456,246 @@ def _build_recap(db: Session, event: LanEvent, *, viewer_id: Optional[int], shar
     )
 
 
+# ── Annual Crew Wrapped ───────────────────────────────────────────────────────
+
+def _year_from_dt(val) -> Optional[int]:
+    if val is None:
+        return None
+    if isinstance(val, (datetime, date)):
+        return val.year
+    if isinstance(val, str) and len(val) >= 4 and val[:4].isdigit():
+        return int(val[:4])
+    return None
+
+
+def _available_wrapped_years(db: Session, requested_year: int) -> List[int]:
+    years = {requested_year, datetime.utcnow().year}
+    for (d,) in db.query(LanEvent.start_date).all():
+        y = _year_from_dt(d)
+        if y:
+            years.add(y)
+    for model, col in (
+        (MediaItem, MediaItem.created_at),
+        (ChatMessage, ChatMessage.created_at),
+        (Match, Match.created_at),
+        (Card, Card.created_at),
+    ):
+        for fn in (func.min, func.max):
+            val = db.query(fn(col)).scalar()
+            y = _year_from_dt(val)
+            if y:
+                years.add(y)
+    return sorted(years, reverse=True)
+
+
+def _build_annual_wrapped(db: Session, year: int, viewer_id: int) -> AnnualWrappedOut:
+    start_d = date(year, 1, 1)
+    end_d = date(year, 12, 31)
+    start_dt = datetime(year, 1, 1, 0, 0, 0)
+    end_dt = datetime(year + 1, 1, 1, 0, 0, 0)
+
+    events = (
+        db.query(LanEvent)
+        .filter(LanEvent.start_date >= start_d, LanEvent.start_date <= end_d)
+        .order_by(LanEvent.start_date.asc())
+        .all()
+    )
+    event_ids = [e.id for e in events]
+    event_briefs: List[AnnualWrappedEventBrief] = []
+    total_lan_nights = 0
+    total_person_nights = 0
+    for ev in events:
+        nights = max(0, (ev.end_date - ev.start_date).days)
+        total_lan_nights += nights
+        att = _attendance(db, ev)
+        total_person_nights += att.total_person_nights
+        event_briefs.append(
+            AnnualWrappedEventBrief(
+                id=ev.id,
+                title=ev.title,
+                start_date=ev.start_date,
+                end_date=ev.end_date,
+                nights=nights,
+            )
+        )
+
+    # Tournaments belonging to the year's LANs or created standalone in this year.
+    t_filters = [
+        (Tournament.event_id.is_(None))
+        & (Tournament.created_at >= start_dt)
+        & (Tournament.created_at < end_dt)
+    ]
+    if event_ids:
+        t_filters.append(Tournament.event_id.in_(event_ids))
+    tournaments = (
+        db.query(Tournament)
+        .options(*stats_load_options())
+        .filter(or_(*t_filters))
+        .all()
+    )
+    tournament_ids = [t.id for t in tournaments]
+
+    matches_completed = (
+        db.query(func.count(Match.id))
+        .filter(
+            Match.status == "completed",
+            or_(
+                (Match.played_at >= start_dt) & (Match.played_at < end_dt),
+                (Match.played_at.is_(None)) & (Match.created_at >= start_dt) & (Match.created_at < end_dt),
+                Match.tournament_id.in_(tournament_ids) if tournament_ids else False,
+            ),
+        )
+        .scalar()
+        or 0
+    )
+
+    # Top winner: most tournament titles won in this year.
+    win_counts: dict[int, int] = {}
+    for t in tournaments:
+        for uid in winning_user_ids(t):
+            win_counts[uid] = win_counts.get(uid, 0) + 1
+    top_winner = None
+    if win_counts:
+        best_wins = max(win_counts.values())
+        winner_uid = min(uid for uid, n in win_counts.items() if n == best_wins)
+        u = db.query(User).filter(User.id == winner_uid).first()
+        if u:
+            top_winner = AnnualWrappedTopPlayer(
+                user_id=u.id, username=u.username, avatar_url=u.avatar_url, count=best_wins
+            )
+
+    # Media stats + top photographer + up to 4 highlight photos.
+    media_year_filter = (MediaItem.created_at >= start_dt) & (MediaItem.created_at < end_dt)
+    photos_count = (
+        db.query(func.count(MediaItem.id))
+        .filter(media_year_filter, MediaItem.file_type == "image")
+        .scalar()
+        or 0
+    )
+    videos_count = (
+        db.query(func.count(MediaItem.id))
+        .filter(media_year_filter, MediaItem.file_type == "video")
+        .scalar()
+        or 0
+    )
+    top_photo_row = (
+        db.query(MediaItem.uploaded_by, func.count(MediaItem.id).label("cnt"))
+        .filter(media_year_filter)
+        .group_by(MediaItem.uploaded_by)
+        .order_by(func.count(MediaItem.id).desc(), MediaItem.uploaded_by.asc())
+        .first()
+    )
+    top_photographer = None
+    if top_photo_row:
+        u = db.query(User).filter(User.id == top_photo_row[0]).first()
+        if u:
+            top_photographer = AnnualWrappedTopPlayer(
+                user_id=u.id, username=u.username, avatar_url=u.avatar_url, count=top_photo_row[1]
+            )
+
+    top_media_rows = (
+        db.query(MediaItem)
+        .outerjoin(MediaReaction, MediaReaction.media_id == MediaItem.id)
+        .filter(media_year_filter, MediaItem.file_type == "image")
+        .group_by(MediaItem.id)
+        .order_by(func.count(MediaReaction.id).desc(), MediaItem.id.desc())
+        .limit(4)
+        .all()
+    )
+    highlight_media = [
+        MediaItemOut.model_validate(i)
+        for i in hydrate_reactions(db, top_media_rows, viewer_id)
+    ]
+
+    # Chat stats + top chatter.
+    chat_year_filter = (ChatMessage.created_at >= start_dt) & (ChatMessage.created_at < end_dt)
+    chat_messages_count = (
+        db.query(func.count(ChatMessage.id)).filter(chat_year_filter).scalar() or 0
+    )
+    top_chat_row = (
+        db.query(ChatMessage.user_id, func.count(ChatMessage.id).label("cnt"))
+        .filter(chat_year_filter)
+        .group_by(ChatMessage.user_id)
+        .order_by(func.count(ChatMessage.id).desc(), ChatMessage.user_id.asc())
+        .first()
+    )
+    top_chatter = None
+    if top_chat_row:
+        u = db.query(User).filter(User.id == top_chat_row[0]).first()
+        if u:
+            top_chatter = AnnualWrappedTopPlayer(
+                user_id=u.id, username=u.username, avatar_url=u.avatar_url, count=top_chat_row[1]
+            )
+
+    # Cards pulled + trophies revealed in the year.
+    cards_pulled_count = (
+        db.query(func.count(Card.id))
+        .filter(Card.created_at >= start_dt, Card.created_at < end_dt)
+        .scalar()
+        or 0
+    )
+    trophies_revealed_count = (
+        db.query(func.count(EventTrophy.id))
+        .filter(
+            EventTrophy.status == "revealed",
+            or_(
+                (EventTrophy.revealed_at >= start_dt) & (EventTrophy.revealed_at < end_dt),
+                EventTrophy.event_id.in_(event_ids) if event_ids else False,
+            ),
+        )
+        .scalar()
+        or 0
+    )
+
+    member_count = (
+        db.query(func.count(User.id))
+        .filter(User.is_active.is_(True), User.deleted_at.is_(None))
+        .scalar()
+        or 0
+    )
+
+    return AnnualWrappedOut(
+        year=year,
+        available_years=_available_wrapped_years(db, year),
+        crew_name=(get_setting(db, "crew_name") or "").strip() or None,
+        crew_tagline=(get_setting(db, "crew_tagline") or "").strip() or None,
+        show_signature=is_feature_enabled(db, "public_signature"),
+        member_count=member_count,
+        lan_count=len(events),
+        total_lan_nights=total_lan_nights,
+        total_person_nights=total_person_nights,
+        events=event_briefs,
+        tournaments_count=len(tournaments),
+        matches_completed=matches_completed,
+        photos_count=photos_count,
+        videos_count=videos_count,
+        chat_messages_count=chat_messages_count,
+        cards_pulled_count=cards_pulled_count,
+        trophies_revealed_count=trophies_revealed_count,
+        top_winner=top_winner,
+        top_chatter=top_chatter,
+        top_photographer=top_photographer,
+        highlight_media=highlight_media,
+        generated_at=datetime.utcnow(),
+    )
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────────────
+
+@router.get("/year/{year}", response_model=AnnualWrappedOut)
+def get_annual_wrapped(
+    year: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Year-in-review ("Crew Wrapped YYYY") aggregated on read from existing tables.
+
+    Declared before /{event_id} so "year" is never parsed as an event id.
+    """
+    if year < 2000 or year > 2100:
+        raise HTTPException(400, "Invalid year")
+    return _build_annual_wrapped(db, year, viewer_id=user.id)
+
 
 @router.get("/shared", response_model=RecapOut)
 def get_shared_recap(

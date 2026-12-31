@@ -158,16 +158,20 @@ def render_weekly_digest_email(
     user: User,
     data: dict[str, Any],
 ) -> tuple[str, str, str]:
-    crew_name = (get_setting(db, "instance_name") or "LAN Party Manager").strip()
+    crew_name = (
+        get_setting(db, "crew_name")
+        or get_setting(db, "instance_name")
+        or "LAN Party Manager"
+    ).strip()
     app_url = (get_setting(db, "app_base_url") or "").strip().rstrip("/")
     week_key = _iso_week_key(db)
-    subject = f"[{crew_name}] Digest de la semaine ({week_key})"
+    subject = f"Récap de la semaine — {crew_name} ({week_key})"
 
     lines: list[str] = []
     ev = data.get("next_event")
     if ev:
-        d_txt = f"J-{ev['days_until']}" if ev["days_until"] > 0 else "EN COURS"
-        rsvp_txt = " — tu es inscrit !" if ev["rsvp_status"] == "in" else " — pense à ton RSVP !"
+        d_txt = f"J-{ev['days_until']}" if ev["days_until"] > 0 else "en cours"
+        rsvp_txt = " — tu es inscrit" if ev["rsvp_status"] == "in" else " — pense à ton RSVP"
         lines.append(f"Prochaine LAN : {ev['title']} ({d_txt}, {ev['attendees']} inscrits{rsvp_txt})")
 
     if data["chat_count"] > 0:
@@ -179,46 +183,46 @@ def render_weekly_digest_email(
     if data["xp_rank"] is not None:
         lines.append(f"Ton rang XP : #{data['xp_rank']} ({data['xp_total']} XP)")
     if data["pending_duels"] > 0:
-        lines.append(f"Duels Échecs : c'est à ton tour sur {data['pending_duels']} partie(s) !")
+        lines.append(f"Duels Échecs : c'est à ton tour sur {data['pending_duels']} partie(s)")
     wc = data.get("weekly_challenge")
     if wc:
-        status = "VALIDÉ" if wc["completed"] else f"{wc['current']}/{wc['target']}"
+        status = "validé" if wc["completed"] else f"{wc['current']}/{wc['target']}"
         lines.append(f"Défi hebdo du crew : {status}")
     if not lines:
-        lines.append("Semaine calme sur le QG — passe dire bonjour au crew sur le Hub !")
+        lines.append("Semaine calme sur le QG — passe dire bonjour au crew sur le Hub.")
 
-    bullet_plain = "\n".join(f"• {line}" for line in lines)
+    bullet_plain = "\n".join(f"- {line}" for line in lines)
     cta_plain = f"\n\nOuvrir le Hub : {app_url}" if app_url else ""
     plain_body = (
         f"Salut {user.username},\n\n"
         f"Voici le récapitulatif de la semaine sur {crew_name} :\n\n"
         f"{bullet_plain}{cta_plain}\n\n"
-        f"— Tu reçois cet email car tu as activé le digest hebdo dans ton profil."
+        f"Tu reçois cet email car tu as activé le digest hebdo dans ton profil."
     )
 
     items_html = "".join(
-        f'<li style="margin:6px 0;color:#e4e4e7;font-size:14px;">{html.escape(line)}</li>'
+        f'<li style="margin:6px 0;color:#1F2937;font-size:14px;line-height:1.5;">{html.escape(line)}</li>'
         for line in lines
     )
     cta_html = (
-        f'<p style="margin-top:24px;"><a href="{html.escape(app_url)}" '
-        f'style="display:inline-block;padding:12px 22px;background:#FF3D00;color:#ffffff;'
-        f'text-decoration:none;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;font-size:12px;">'
-        f'OUVRIR LE HUB</a></p>'
+        f'<p style="margin:18px 0 6px;font-size:14px;"><a href="{html.escape(app_url)}" '
+        f'style="color:#D93800;font-weight:600;text-decoration:underline;">'
+        f'Ouvrir le Hub</a></p>'
         if app_url
         else ""
     )
     html_body = (
-        '<!doctype html><html><body style="margin:0;padding:24px;background:#0A0A0A;'
-        'font-family:Inter,Segoe UI,Arial,sans-serif;color:#f4f4f5;">'
-        '<div style="max-width:560px;margin:0 auto;border:1px solid #27272a;background:#111114;padding:28px;">'
-        f'<div style="font-family:monospace;font-size:11px;letter-spacing:0.18em;color:#FF3D00;text-transform:uppercase;">'
-        f'// DIGEST HEBDO · {html.escape(week_key)}</div>'
-        f'<h1 style="margin:8px 0 16px;font-size:22px;color:#ffffff;">Salut {html.escape(user.username)}</h1>'
-        f'<ul style="padding-left:18px;margin:0;">{items_html}</ul>'
+        '<!doctype html><html><body style="margin:0;padding:20px;background:#FFFFFF;'
+        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#111827;">'
+        '<div style="max-width:560px;">'
+        f'<p style="margin:0 0 8px;font-family:monospace;font-size:11px;letter-spacing:0.12em;color:#D93800;">'
+        f'DIGEST HEBDO · {html.escape(week_key)}</p>'
+        f'<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Salut {html.escape(user.username)},</p>'
+        f'<p style="margin:0 0 10px;font-size:14px;font-weight:600;color:#111827;">'
+        f'Récapitulatif de la semaine sur {html.escape(crew_name)} ({html.escape(week_key)}) :</p>'
+        f'<ul style="padding-left:20px;margin:0 0 12px;">{items_html}</ul>'
         f'{cta_html}'
-        '<p style="margin-top:28px;padding-top:14px;border-top:1px solid #27272a;'
-        'font-size:11px;color:#71717a;">'
+        '<p style="margin-top:18px;font-size:12px;color:#6B7280;">'
         'Digest hebdomadaire opt-in — désactivable à tout moment depuis ton profil.'
         '</p></div></body></html>'
     )

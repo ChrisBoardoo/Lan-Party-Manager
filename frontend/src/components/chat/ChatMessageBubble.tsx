@@ -253,7 +253,7 @@ export default function ChatMessageBubble({
                   )}
                 </button>
               )}
-              {m.is_mine && (
+              {(m.is_mine || isAdmin) && (
                 <button
                   type="button"
                   onClick={menuAction(() => onRemove(m.id))}

@@ -13,9 +13,10 @@ interface FfaGrandPrixViewProps {
   tournament: Tournament
   canEdit: boolean
   onUpdate: () => void
+  onSelectTeam?: (team: Tournament['teams'][number], subtitle?: string) => void
 }
 
-export default function FfaGrandPrixView({ tournament, canEdit, onUpdate }: FfaGrandPrixViewProps) {
+export default function FfaGrandPrixView({ tournament, canEdit, onUpdate, onSelectTeam }: FfaGrandPrixViewProps) {
   const { t } = useTranslation()
   const { push } = useToast()
   const totalRounds = Math.max(1, tournament.ffa_rounds ?? 4)
@@ -140,7 +141,28 @@ export default function FfaGrandPrixView({ tournament, canEdit, onUpdate }: FfaG
             {cumulative.map((row, idx) => (
               <tr key={row.team.id} className={`border-b border-border last:border-0 ${idx === 0 ? 'bg-accent/5' : ''}`}>
                 <td className="px-3 py-2.5 font-mono-label text-muted-foreground">{idx + 1}</td>
-                <td className="px-3 py-2.5 font-bold text-foreground">{row.team.team_name}</td>
+                <td className="px-3 py-2.5">
+                  {onSelectTeam ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSelectTeam(
+                          row.team,
+                          t('tournaments.rosterModal.ffaSummary', { points: row.points, wins: row.wins }),
+                        )
+                      }
+                      aria-label={t('tournaments.rosterModal.viewRoster', { team: row.team.team_name })}
+                      className="inline-flex items-center gap-2 font-bold text-foreground hover:text-accent transition-colors text-left min-h-[32px]"
+                    >
+                      {row.team.color && (
+                        <span className="w-2.5 h-2.5 flex-shrink-0" style={{ backgroundColor: row.team.color }} />
+                      )}
+                      <span className="hover:underline decoration-accent/60 underline-offset-2">{row.team.team_name}</span>
+                    </button>
+                  ) : (
+                    <span className="font-bold text-foreground">{row.team.team_name}</span>
+                  )}
+                </td>
                 <td className="px-3 py-2.5 text-center font-mono text-muted-foreground">{row.rounds}</td>
                 <td className="px-3 py-2.5 text-center font-mono text-foreground">{row.wins}</td>
                 <td className="px-3 py-2.5 text-right font-mono font-black text-accent">{row.points}</td>
@@ -181,7 +203,19 @@ export default function FfaGrandPrixView({ tournament, canEdit, onUpdate }: FfaG
             const val = entries[tm.id] ?? { placement: '', points: '0' }
             return (
               <div key={tm.id} className="p-3 flex flex-wrap items-center justify-between gap-3">
-                <span className="font-semibold text-sm text-foreground min-w-[120px] flex-1">{tm.team_name}</span>
+                {onSelectTeam ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTeam(tm)}
+                    aria-label={t('tournaments.rosterModal.viewRoster', { team: tm.team_name })}
+                    className="font-semibold text-sm text-foreground hover:text-accent transition-colors min-w-[120px] flex-1 text-left inline-flex items-center gap-2 min-h-[32px]"
+                  >
+                    {tm.color && <span className="w-2.5 h-2.5 flex-shrink-0" style={{ backgroundColor: tm.color }} />}
+                    <span className="truncate hover:underline decoration-accent/60 underline-offset-2">{tm.team_name}</span>
+                  </button>
+                ) : (
+                  <span className="font-semibold text-sm text-foreground min-w-[120px] flex-1">{tm.team_name}</span>
+                )}
                 <div className="flex items-center gap-2">
                   <label className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono-label">
                     {t('tournaments.ffa.rankLabel')}

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { tournamentsApi } from '../lib/api'
-import { Tournament } from '../types'
+import { tournamentsApi, usersApi } from '../lib/api'
+import { Tournament, User } from '../types'
 import TournamentBracket from '../components/TournamentBracket'
 import SponsorStrip from '../components/SponsorStrip'
 import { ArrowLeft, RefreshCw, Trophy } from 'lucide-react'
@@ -11,13 +11,20 @@ export default function TournamentBracketPage() {
   const { id } = useParams<{ id: string }>()
   const { t } = useTranslation()
   const [tournament, setTournament] = useState<Tournament | null>(null)
+  const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
+
+  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users])
 
   const load = async () => {
     if (!id) return
     try {
-      const data = await tournamentsApi.get(Number(id))
+      const [data, crew] = await Promise.all([
+        tournamentsApi.get(Number(id)),
+        usersApi.getAll().catch(() => [] as User[]),
+      ])
       setTournament(data)
+      if (crew.length > 0) setUsers(crew)
     } catch {
       setTournament(null)
     } finally {
@@ -59,7 +66,7 @@ export default function TournamentBracketPage() {
             <Trophy size={20} strokeWidth={1.5} className="text-accent" />
             <h1 className="text-3xl font-black tracking-tight text-foreground">{tournament.game_name}</h1>
           </div>
-          <TournamentBracket tournament={tournament} onUpdate={load} />
+          <TournamentBracket tournament={tournament} onUpdate={load} usersById={usersById} />
           <div className="mt-8">
             <SponsorStrip eventId={tournament.event_id ?? undefined} />
           </div>

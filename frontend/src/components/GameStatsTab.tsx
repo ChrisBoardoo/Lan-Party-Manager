@@ -120,8 +120,11 @@ export default function GameStatsTab() {
                       </tr>
                     </thead>
                     <tbody>
-                      {detail.players.map((p, idx) => (
-                        <tr key={p.user_id} className={`border-b border-border last:border-0 ${idx === 0 && p.wins > 0 ? 'bg-accent/5' : ''}`}>
+                      {detail.players.map((p) => {
+                        const top = detail.players[0]
+                        const isLeader = top != null && p.wins > 0 && p.wins === top.wins && p.titles === top.titles
+                        return (
+                        <tr key={p.user_id} className={`border-b border-border last:border-0 ${isLeader ? 'bg-accent/5' : ''}`}>
                           <td className="px-4 py-3">
                             <Link to={`/players/${p.user_id}`} className="flex items-center gap-2 group w-fit">
                               {p.avatar_url ? (
@@ -141,7 +144,8 @@ export default function GameStatsTab() {
                           <td className="px-3 py-3 text-center font-mono text-foreground">{formatWinRate(p.win_rate)}</td>
                           <td className="px-3 py-3 text-center font-mono font-black text-accent">{p.titles || ''}</td>
                         </tr>
-                      ))}
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>

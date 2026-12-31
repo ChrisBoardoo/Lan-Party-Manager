@@ -162,6 +162,11 @@ export default function FeaturesTab({
               <p className="font-mono-label text-[10px] text-accent">{t('settings.featureGroups.crew')}</p>
             </div>
             <FeatureToggleRow settingKey="craving_chat_enabled" label={t('settings.cravingChatToggleLabel')} description={t('settings.cravingChatToggleDesc')} value={val('craving_chat_enabled')} onToggle={onSave} />
+            {val('craving_chat_enabled') !== 'false' && (
+              <div className="sm:pl-4 bg-muted/15 border-b border-border last:border-0">
+                <FeatureToggleRow settingKey="craving_chat_welcome_enabled" label={t('settings.cravingChatWelcomeToggleLabel')} description={t('settings.cravingChatWelcomeToggleDesc')} value={val('craving_chat_welcome_enabled')} onToggle={onSave} defaultOff />
+              </div>
+            )}
             <FeatureToggleRow settingKey="warmups_enabled" label={t('settings.warmupsToggleLabel')} description={t('settings.warmupsToggleDesc')} value={val('warmups_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="bingo_enabled" label={t('settings.bingoToggleLabel')} description={t('settings.bingoToggleDesc')} value={val('bingo_enabled')} onToggle={onSave} defaultOff />
             <FeatureToggleRow settingKey="carpool_enabled" label={t('settings.carpoolToggleLabel')} description={t('settings.carpoolToggleDesc')} value={val('carpool_enabled')} onToggle={onSave} defaultOff />

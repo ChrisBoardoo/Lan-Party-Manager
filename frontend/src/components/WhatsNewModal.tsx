@@ -43,6 +43,12 @@ const ICONS: Record<string, LucideIcon> = {
   weeklyChallenge: Flame,
   chromaTron: Sparkles,
   sundayDigest: Mail,
+  cravingChatInstant: MessageCircle,
+  floorplanArchive: Box,
+  teamRosterModal: Trophy,
+  kioskMultiDay: Radio,
+  annualWrapped: Sparkles,
+  nova2027Frame: Sparkles,
 }
 
 // "What's new" in this milestone version (lib/whatsNew.ts): what a device

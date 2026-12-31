@@ -18,7 +18,10 @@ const mockSummary: KioskSummary = {
   matches: [],
   standings: [],
   arrivals: { expected: 8, online: 3, attendees: [] },
-  up_next: [],
+  up_next: [
+    { game: 'Counter-Strike 2', locked_start: '2027-01-10T20:00:00', locked_end: '2027-01-10T22:00:00' },
+    { game: 'Rocket League', locked_start: '2027-01-11T14:00:00', locked_end: '2027-01-11T16:00:00' },
+  ],
   media: [],
   media_total: 0,
   media_reactions_total: 0,
@@ -107,11 +110,14 @@ describe('Kiosk 3D floorplan scene & keyboard/swipe navigation', () => {
     fireEvent.keyDown(window, { key: ' ' })
     expect(screen.queryByRole('button', { name: /Paused/i })).not.toBeInTheDocument()
 
-    // Swipe left -> Scene 2 = join
+    // Swipe left -> Scene 2 = Scheduled (up_next) with multi-day badges D1 & D2
     const shell = fp1.closest('.fixed') as HTMLElement
     fireEvent.touchStart(shell, { touches: [{ clientX: 300, clientY: 200 }] })
     fireEvent.touchEnd(shell, { changedTouches: [{ clientX: 120, clientY: 205 }] })
     await waitFor(() => expect(screen.queryByTestId('mock-floorplan-3d')).not.toBeInTheDocument())
+    expect(await screen.findByText('Counter-Strike 2', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByText('D1')).toBeInTheDocument()
+    expect(screen.getByText('D2')).toBeInTheDocument()
 
     // Swipe right -> back to Scene 1 = 3D floorplan with a DIFFERENT cinematic shot!
     fireEvent.touchStart(shell, { touches: [{ clientX: 100, clientY: 200 }] })

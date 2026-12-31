@@ -125,10 +125,18 @@ class RecapAttendance(BaseModel):
     last_departure: Optional[date] = None
 
 
+class RecapChampionMember(BaseModel):
+    id: int
+    player_name: str
+    user_id: Optional[int] = None
+    avatar_url: Optional[str] = None
+
+
 class RecapChampion(BaseModel):
     team_name: str
     color: Optional[str] = None
     members: List[str] = []
+    member_details: List[RecapChampionMember] = []
 
 
 class RecapTournament(BaseModel):
@@ -242,6 +250,46 @@ class RecapPerson(BaseModel):
     user_id: int
     username: str
     avatar_url: Optional[str] = None
+
+
+class AnnualWrappedEventBrief(BaseModel):
+    id: int
+    title: str
+    start_date: date
+    end_date: date
+    nights: int
+
+
+class AnnualWrappedTopPlayer(BaseModel):
+    user_id: int
+    username: str
+    avatar_url: Optional[str] = None
+    count: int
+
+
+class AnnualWrappedOut(BaseModel):
+    year: int
+    available_years: List[int] = []
+    crew_name: Optional[str] = None
+    crew_tagline: Optional[str] = None
+    show_signature: bool = True
+    member_count: int = 0
+    lan_count: int = 0
+    total_lan_nights: int = 0
+    total_person_nights: int = 0
+    events: List[AnnualWrappedEventBrief] = []
+    tournaments_count: int = 0
+    matches_completed: int = 0
+    photos_count: int = 0
+    videos_count: int = 0
+    chat_messages_count: int = 0
+    cards_pulled_count: int = 0
+    trophies_revealed_count: int = 0
+    top_winner: Optional[AnnualWrappedTopPlayer] = None
+    top_chatter: Optional[AnnualWrappedTopPlayer] = None
+    top_photographer: Optional[AnnualWrappedTopPlayer] = None
+    highlight_media: List[MediaItemOut] = []
+    generated_at: datetime
 
 
 # RecapOut (above) refers to RecapTrophy and RecapPerson by name — resolve them

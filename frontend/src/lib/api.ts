@@ -7,7 +7,7 @@ import type {
   TournamentGame, GameStatsSummary, GameStatsDetail, UserGameStatsLine, UnlinkedTournament,
   Sponsor, Prize, PlanningEvent, ScheduleBlock, Announcement,
   KioskSummary, KioskAdmin, GearEvent, GearItem, GearSuggestion,
-  Recap, RecapShare, BadgeAward,
+  Recap, RecapShare, AnnualWrapped, BadgeAward,
   Setup, SetupComponents, SetupShare, SharedSetup,
   Checklist, ChecklistItems, ChecklistSuggestion,
   MiniGameInfo, MiniGameScore, MiniGameSubmitResult,
@@ -461,6 +461,7 @@ export const mediaApi = {
 
 export const recapApi = {
   get: (eventId: number) => client.get<Recap>(`/recap/${eventId}`).then((r) => r.data),
+  getYear: (year: number) => client.get<AnnualWrapped>(`/recap/year/${year}`).then((r) => r.data),
 
   // The public share view has no user session — it authorizes with the share
   // token via a plain fetch, deliberately bypassing the axios client so a bad
@@ -757,6 +758,9 @@ export const settingsApi = {
 
   testDiscord: (type: 'announcement' | 'reminder') =>
     client.post<{ ok: boolean }>('/settings/discord-test', { type }).then((r) => r.data),
+
+  testSmtp: (to_address?: string) =>
+    client.post<{ ok: boolean; to: string }>('/settings/smtp-test', { to_address: to_address || null }).then((r) => r.data),
 }
 
 // ── Sponsors ──────────────────────────────────────────────────────────────────

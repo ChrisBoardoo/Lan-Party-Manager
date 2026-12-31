@@ -80,7 +80,7 @@ export default function Footer() {
           onClick={handleVersionTap}
           className="font-mono-label text-muted-foreground text-[11px] hover:text-accent transition-colors cursor-default"
         >
-          1.9.1
+          1.9.2
         </button>
 
         <span className="w-px h-3 bg-border hidden sm:block" />

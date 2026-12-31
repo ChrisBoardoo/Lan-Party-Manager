@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { recapApi } from '../lib/api'
-import type { Recap } from '../types'
+import type { Recap, Team, User } from '../types'
 import { useAuth } from '../contexts/AuthContext'
 import { useNoindex } from '../hooks/useNoindex'
 import { formatDate } from '../lib/formatDate'
@@ -13,6 +13,7 @@ import Button from '../components/ui/Button'
 import QRModal from '../components/ui/QRModal'
 import Logo from '../components/ui/Logo'
 import LanWrappedModal from '../components/recap/LanWrappedModal'
+import TeamMembersModal from '../components/tournaments/TeamMembersModal'
 import { Trophy, Users, Moon, Camera, Wallet, Link2, Copy, Check, QrCode, Trash2, Sparkles } from 'lucide-react'
 
 // ── Pieces ────────────────────────────────────────────────────────────────────
@@ -44,6 +45,11 @@ export function RecapView({ recap }: { recap: Recap }) {
   const { t } = useTranslation()
   const [viewerIndex, setViewerIndex] = useState<number | null>(null)
   const [showWrapped, setShowWrapped] = useState(false)
+  const [inspectedTeam, setInspectedTeam] = useState<{
+    team: Team
+    subtitle: string
+    usersById: Map<number, Pick<User, 'id' | 'username' | 'avatar_url'>>
+  } | null>(null)
 
   const { event, attendance, media, money } = recap
 
@@ -139,22 +145,65 @@ export function RecapView({ recap }: { recap: Recap }) {
                   {t('recap.matchesPlayed', { count: tournament.match_count })}
                 </p>
                 {tournament.champion ? (
-                  <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const champ = tournament.champion!
+                      const details = champ.member_details && champ.member_details.length > 0
+                        ? champ.member_details
+                        : champ.members.map((name, idx) => ({
+                            id: idx + 1,
+                            player_name: name,
+                            user_id: null,
+                            avatar_url: null,
+                          }))
+                      const usersMap = new Map<number, Pick<User, 'id' | 'username' | 'avatar_url'>>()
+                      for (const d of details) {
+                        if (d.user_id != null) {
+                          usersMap.set(d.user_id, {
+                            id: d.user_id,
+                            username: d.player_name,
+                            avatar_url: d.avatar_url,
+                          })
+                        }
+                      }
+                      setInspectedTeam({
+                        team: {
+                          id: tournament.tournament_id,
+                          team_name: champ.team_name,
+                          score: 0,
+                          color: champ.color,
+                          seed: null,
+                          members: details.map((d) => ({
+                            id: d.id,
+                            player_name: d.player_name,
+                            user_id: d.user_id,
+                          })),
+                        },
+                        subtitle: `🏆 ${tournament.game_name}`,
+                        usersById: usersMap,
+                      })
+                    }}
+                    aria-label={t('tournaments.rosterModal.viewRoster', { team: tournament.champion.team_name })}
+                    className="group flex items-center gap-2 w-full text-left hover:opacity-95 transition-opacity"
+                  >
                     {tournament.champion.color && (
                       <span
                         className="w-3 h-3 shrink-0 border border-border"
                         style={{ backgroundColor: tournament.champion.color }}
                       />
                     )}
-                    <div className="min-w-0">
-                      <p className="text-foreground font-bold truncate">🏆 {tournament.champion.team_name}</p>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-foreground font-bold truncate group-hover:text-accent group-hover:underline decoration-accent/60 underline-offset-2 transition-colors">
+                        🏆 {tournament.champion.team_name}
+                      </p>
                       {tournament.champion.members.length > 0 && (
                         <p className="text-xs text-muted-foreground truncate">
                           {tournament.champion.members.join(' · ')}
                         </p>
                       )}
                     </div>
-                  </div>
+                  </button>
                 ) : (
                   <p className="text-sm text-muted-foreground">{t('recap.noChampion')}</p>
                 )}
@@ -251,6 +300,14 @@ export function RecapView({ recap }: { recap: Recap }) {
       )}
       {showWrapped && (
         <LanWrappedModal recap={recap} onClose={() => setShowWrapped(false)} />
+      )}
+      {inspectedTeam && (
+        <TeamMembersModal
+          team={inspectedTeam.team}
+          subtitle={inspectedTeam.subtitle}
+          usersById={inspectedTeam.usersById}
+          onClose={() => setInspectedTeam(null)}
+        />
       )}
     </>
   )

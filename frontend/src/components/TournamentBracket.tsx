@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronUp, Coins, Megaphone } from 'lucide-react'
-import { Tournament, Match, MatchPredictionSummary } from '../types'
+import { Tournament, Match, MatchPredictionSummary, Team, User } from '../types'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { predictionsApi, tournamentsApi } from '../lib/api'
@@ -11,10 +11,13 @@ import { gamesOfMatch, seriesState } from '../lib/matchSeries'
 import MatchResultDialog, { GameLines, roundName } from './MatchResultDialog'
 import MatchPredictionsBar from './tournaments/MatchPredictionsBar'
 import FfaGrandPrixView from './tournaments/FfaGrandPrixView'
+import TeamMembersModal from './tournaments/TeamMembersModal'
 
 interface TournamentBracketProps {
   tournament: Tournament
   onUpdate: () => void
+  usersById?: ReadonlyMap<number, Pick<User, 'id' | 'username' | 'avatar_url'>>
+  onSelectTeam?: (team: Team, subtitle?: string) => void
 }
 
 interface MatchCardProps {
@@ -29,6 +32,7 @@ interface MatchCardProps {
   xpBalance?: number
   wagerPresets?: number[]
   onPredictionUpdated?: (summary: MatchPredictionSummary, newBalance: number) => void
+  onSelectTeam?: (team: Team) => void
 }
 
 const actionBtn = 'w-full min-h-[40px] text-xs font-mono-label transition-colors'
@@ -45,6 +49,7 @@ function MatchCard({
   xpBalance,
   wagerPresets,
   onPredictionUpdated,
+  onSelectTeam,
 }: MatchCardProps) {
   const { t } = useTranslation()
   const { user } = useAuth()
@@ -83,9 +88,25 @@ function MatchCard({
       <div
         className={`flex items-center justify-between gap-2 px-3 py-2 ${side === 'a' ? 'border-b border-border' : ''} ${won ? 'bg-accent/10' : ''}`}
       >
-        <span className={`text-sm font-semibold truncate ${won ? 'text-accent' : team ? 'text-foreground' : 'text-muted-foreground'}`}>
-          {team?.team_name ?? t('tournaments.bracketView.tbd')}
-        </span>
+        {team && onSelectTeam ? (
+          <button
+            type="button"
+            onClick={() => onSelectTeam(team)}
+            aria-label={t('tournaments.rosterModal.viewRoster', { team: team.team_name })}
+            className={`inline-flex items-center gap-1.5 min-w-0 flex-1 text-left text-sm font-semibold hover:underline decoration-accent/60 underline-offset-2 transition-colors ${
+              won ? 'text-accent' : 'text-foreground hover:text-accent'
+            }`}
+          >
+            {team.color && (
+              <span className="w-2 h-2 flex-shrink-0" style={{ backgroundColor: team.color }} aria-hidden="true" />
+            )}
+            <span className="truncate">{team.team_name}</span>
+          </button>
+        ) : (
+          <span className={`text-sm font-semibold truncate ${won ? 'text-accent' : team ? 'text-foreground' : 'text-muted-foreground'}`}>
+            {team?.team_name ?? t('tournaments.bracketView.tbd')}
+          </span>
+        )}
         <span className="font-mono text-sm font-bold text-foreground tabular-nums">{shownScore(side)}</span>
       </div>
     )
@@ -248,7 +269,7 @@ function MatchCard({
   )
 }
 
-export default function TournamentBracket({ tournament, onUpdate }: TournamentBracketProps) {
+export default function TournamentBracket({ tournament, onUpdate, usersById, onSelectTeam }: TournamentBracketProps) {
   const { t } = useTranslation()
   const { user } = useAuth()
   const { predictionsEnabled } = useAppConfig()
@@ -257,6 +278,21 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
   // By id, so the dialog follows the match through a reload.
   const [entry, setEntry] = useState<{ matchId: number; mode: 'save' | 'report' } | null>(null)
   const entryMatch = entry ? tournament.matches.find((m) => m.id === entry.matchId) : undefined
+  const [inspectedTeam, setInspectedTeam] = useState<{ team: Team; subtitle?: string } | null>(null)
+
+  const handleSelectTeam = useCallback(
+    (team: Team, subtitle?: string) => {
+      // Resolve the full team record from tournament.teams when available so
+      // members are always up to date even if match.team_a/b is partial.
+      const resolved = tournament.teams.find((tm) => tm.id === team.id) ?? team
+      if (onSelectTeam) {
+        onSelectTeam(resolved, subtitle)
+      } else {
+        setInspectedTeam({ team: resolved, subtitle })
+      }
+    },
+    [onSelectTeam, tournament.teams],
+  )
 
   const [predByMatch, setPredByMatch] = useState<Record<number, MatchPredictionSummary>>({})
   const [xpBalance, setXpBalance] = useState<number>(0)
@@ -337,7 +373,24 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
         </div>
       )
     }
-    return <FfaGrandPrixView tournament={tournament} canEdit={canEdit} onUpdate={onUpdate} />
+    return (
+      <>
+        <FfaGrandPrixView
+          tournament={tournament}
+          canEdit={canEdit}
+          onUpdate={onUpdate}
+          onSelectTeam={handleSelectTeam}
+        />
+        {!onSelectTeam && inspectedTeam && (
+          <TeamMembersModal
+            team={inspectedTeam.team}
+            subtitle={inspectedTeam.subtitle}
+            usersById={usersById}
+            onClose={() => setInspectedTeam(null)}
+          />
+        )}
+      </>
+    )
   }
 
   if (tournament.matches.length === 0) {
@@ -384,6 +437,7 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
                       xpBalance={xpBalance}
                       wagerPresets={wagerPresets}
                       onPredictionUpdated={handlePredictionUpdated}
+                      onSelectTeam={(tm) => handleSelectTeam(tm)}
                     />
                   ))}
                 </div>
@@ -487,6 +541,15 @@ export default function TournamentBracket({ tournament, onUpdate }: TournamentBr
           mode={entry.mode}
           onClose={() => setEntry(null)}
           onDone={onUpdate}
+        />
+      )}
+
+      {!onSelectTeam && inspectedTeam && (
+        <TeamMembersModal
+          team={inspectedTeam.team}
+          subtitle={inspectedTeam.subtitle}
+          usersById={usersById}
+          onClose={() => setInspectedTeam(null)}
         />
       )}
     </div>

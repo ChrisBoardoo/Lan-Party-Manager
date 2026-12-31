@@ -186,6 +186,48 @@ def test_admin_fomo_nudge_preview_send_and_cooldown(client, monkeypatch):
     assert len(sent_calls) == 2
 
 
+def test_mailer_builds_rfc5322_deliverable_headers(client, db):
+    """Emails carry Date, domain-aligned Message-ID, friendly From, and Reply-To."""
+    import mailer
+
+    admin = _admin(client)
+    client.put("/api/settings/smtp_from_address", json={"value": "crew.host@gmail.com"}, headers=admin).raise_for_status()
+    client.put("/api/settings/crew_name", json={"value": "The LAN Crew"}, headers=admin).raise_for_status()
+
+    msg, envelope_addr, domain = mailer.build_email_message(
+        db, "friend@example.com", "Autumn LAN dans 5 jours", "Salut !", "<html><body>Salut !</body></html>"
+    )
+    assert envelope_addr == "crew.host@gmail.com"
+    assert domain == "gmail.com"
+    assert msg["Date"] is not None
+    assert msg["Message-ID"] is not None and "@gmail.com>" in msg["Message-ID"]
+    assert "crew.host@gmail.com" in msg["From"]
+    assert "The LAN Crew" in msg["From"]
+    assert msg["Reply-To"] == "crew.host@gmail.com"
+
+
+def test_admin_smtp_test_endpoint(client, monkeypatch):
+    """Admin can send a test email to any valid address (e.g. mail-tester.com)."""
+    import mailer
+
+    admin = _admin(client)
+    # Without smtp_host configured -> 400
+    assert client.post("/api/settings/smtp-test", json={}, headers=admin).status_code == 400
+
+    client.put("/api/settings/smtp_host", json={"value": "smtp.gmail.com"}, headers=admin).raise_for_status()
+    sent = []
+
+    def fake_send(db_sess, to_address, subject, body, html_body=None):
+        sent.append((to_address, subject, body, html_body))
+        return True
+
+    monkeypatch.setattr(mailer, "send_email", fake_send)
+    r = client.post("/api/settings/smtp-test", json={"to_address": "check@mail-tester.com"}, headers=admin)
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "to": "check@mail-tester.com"}
+    assert len(sent) == 1 and sent[0][0] == "check@mail-tester.com"
+
+
 def test_admin_update_check_offline_fallback(client, monkeypatch):
     import router_settings
     import urllib.request

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '../contexts/AuthContext'
 import { useAppConfig } from '../contexts/AppConfigContext'
 import { eventsApi, mediaApi, tournamentsApi, expensesApi, settingsApi, prizesApi, floorplanApi } from '../lib/api'
-import { LanEvent, MediaItem, Tournament, Expense, Prize, EventFloorplanData } from '../types'
+import { LanEvent, MediaItem, Tournament, Expense, Prize, EventFloorplanData, Team, User } from '../types'
 import { formatDate } from '../lib/formatDate'
 import { eventInProgress } from '../lib/eventDates'
 import { apiErrorMessage } from '../lib/apiError'
@@ -35,6 +35,7 @@ import SouvenirDeckSection from '../components/cards/SouvenirDeckSection'
 import FlashLanModal from '../components/media/FlashLanModal'
 import EventBingoSection from '../components/bingo/EventBingoSection'
 import CarpoolSection from '../components/events/CarpoolSection'
+import TeamMembersModal from '../components/tournaments/TeamMembersModal'
 import {
   ArrowLeft, MapPin, Clock, ImagePlus, Trophy, DollarSign,
   Plus, Play, MessageCircle, Gift, Package, ShoppingCart, Sparkles, ChevronRight,
@@ -77,6 +78,7 @@ export default function EventDetailPage() {
   const [event, setEvent] = useState<LanEvent | null>(null)
   const [media, setMedia] = useState<MediaItem[]>([])
   const [tournaments, setTournaments] = useState<Tournament[]>([])
+  const [inspectedTeam, setInspectedTeam] = useState<{ team: Team; subtitle: string } | null>(null)
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [prizes, setPrizes] = useState<Prize[]>([])
   const [floorplanSummary, setFloorplanSummary] = useState<EventFloorplanData | null>(null)
@@ -519,14 +521,33 @@ export default function EventDetailPage() {
                   ) : (
                     <div className="space-y-2">
                       {tournaments.map((tour) => (
-                        <Link
-                          key={tour.id}
-                          to={`/tournaments?t=${tour.id}`}
-                          className="flex items-center justify-between px-4 py-3 border border-border hover:border-accent transition-colors"
-                        >
-                          <span className="text-sm font-semibold text-foreground">{tour.game_name}</span>
-                          <Badge variant="muted">{t(`roundLabels.${tour.status}`, tour.status)}</Badge>
-                        </Link>
+                        <div key={tour.id} className="border border-border hover:border-border-hover transition-colors">
+                          <Link
+                            to={`/tournaments?t=${tour.id}`}
+                            className="flex items-center justify-between px-4 py-3 hover:bg-muted/30 transition-colors"
+                          >
+                            <span className="text-sm font-semibold text-foreground">{tour.game_name}</span>
+                            <Badge variant="muted">{t(`roundLabels.${tour.status}`, tour.status)}</Badge>
+                          </Link>
+                          {tour.teams.length > 0 && (
+                            <div className="px-4 py-2 border-t border-border/60 bg-background/40 flex flex-wrap gap-1.5">
+                              {tour.teams.map((tm) => (
+                                <button
+                                  key={tm.id}
+                                  type="button"
+                                  onClick={() => setInspectedTeam({ team: tm, subtitle: tour.game_name })}
+                                  aria-label={t('tournaments.rosterModal.viewRoster', { team: tm.team_name })}
+                                  className="inline-flex items-center gap-1.5 px-2 py-1 min-h-[28px] border border-border bg-card hover:border-accent hover:text-accent text-xs font-medium text-foreground transition-colors"
+                                >
+                                  {tm.color && (
+                                    <span className="w-2 h-2 flex-shrink-0" style={{ backgroundColor: tm.color }} aria-hidden="true" />
+                                  )}
+                                  <span className="truncate max-w-[160px]">{tm.team_name}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   )}
@@ -816,6 +837,16 @@ export default function EventDetailPage() {
           />
         )
       })()}
+      {inspectedTeam && (
+        <TeamMembersModal
+          team={inspectedTeam.team}
+          subtitle={inspectedTeam.subtitle}
+          usersById={new Map<number, Pick<User, 'id' | 'username' | 'avatar_url'>>(
+            event.attendees.map((a) => [a.user_id, { id: a.user_id, username: a.username, avatar_url: a.avatar_url }]),
+          )}
+          onClose={() => setInspectedTeam(null)}
+        />
+      )}
     </main>
   )
 }

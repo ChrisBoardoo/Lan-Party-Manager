@@ -30,7 +30,12 @@ COOLDOWN_DAYS = 7
 
 
 def _app_base_url(db: Session, fallback_origin: Optional[str] = None) -> str:
-    raw = (get_setting(db, "app_url") or fallback_origin or "").strip().rstrip("/")
+    raw = (
+        get_setting(db, "app_base_url")
+        or get_setting(db, "app_url")
+        or fallback_origin
+        or ""
+    ).strip().rstrip("/")
     return raw
 
 
@@ -213,7 +218,11 @@ def render_fomo_email(
 ) -> tuple[str, str, str, list[str]]:
     """Build (subject, plain_body, html_body, highlights) in FR or EN."""
     fr = lang.lower().startswith("fr")
-    crew_name = (get_setting(db, "instance_name") or "LAN Party Manager").strip()
+    crew_name = (
+        get_setting(db, "crew_name")
+        or get_setting(db, "instance_name")
+        or "LAN Party Manager"
+    ).strip()
     app_url = _app_base_url(db, fallback_origin)
     days = ctx["days_inactive"]
     ev = ctx["next_event"]
@@ -275,9 +284,9 @@ def render_fomo_email(
         )
     elif ctx["daily_booster_ready"]:
         highlights.append(
-            "Ton booster quotidien gratuit est prêt à être ouvert"
+            "Ton booster quotidien est prêt à être ouvert dans ta Collection"
             if fr
-            else "Your free daily booster is ready to open"
+            else "Your daily booster is ready to open in your Collection"
         )
     if ctx["achievements_total"] > 0:
         highlights.append(
@@ -303,36 +312,36 @@ def render_fomo_email(
 
     if fr:
         if ev and ev["days_until"] > 0:
-            subject = f"[{crew_name}] {ev['title']} dans J-{ev['days_until']} — le crew t'attend !"
+            subject = f"{ev['title']} dans {ev['days_until']} jours ({crew_name})"
         else:
-            subject = f"[{crew_name}] Ça bouge sur LPM — passe faire un tour !"
+            subject = f"Des nouvelles de {crew_name}"
         intro = (
-            f"Salut {target.username},\n\nÇa fait {days} jour(s) qu'on ne t'a pas vu sur {crew_name} !"
+            f"Salut {target.username},\n\nÇa fait {days} jour(s) qu'on ne t'a pas vu sur {crew_name}."
             if days > 0
-            else f"Salut {target.username},\n\nPetit coucou de {crew_name} !"
+            else f"Salut {target.username},\n\nPetit coucou de {crew_name}."
         )
-        what_missed = "Voici ce que tu es en train de manquer :"
-        cta_label = "Rejoindre le Hub"
-        ics_hint = "Bloquer la LAN dans ton agenda (.ics) :"
-        signoff = f"— L'équipe {crew_name}"
+        what_missed = "Les dernières nouvelles :"
+        cta_label = "Ouvrir le Hub"
+        ics_hint = "Page de la LAN et export agenda (.ics) :"
+        signoff = f"À bientôt,\n{crew_name}"
     else:
         if ev and ev["days_until"] > 0:
-            subject = f"[{crew_name}] {ev['title']} in D-{ev['days_until']} — the crew misses you!"
+            subject = f"{ev['title']} in {ev['days_until']} days ({crew_name})"
         else:
-            subject = f"[{crew_name}] Things are moving on LPM — drop by!"
+            subject = f"Quick update from {crew_name}"
         intro = (
-            f"Hey {target.username},\n\nIt's been {days} day(s) since we last saw you on {crew_name}!"
+            f"Hey {target.username},\n\nIt's been {days} day(s) since we last saw you on {crew_name}."
             if days > 0
-            else f"Hey {target.username},\n\nQuick ping from {crew_name}!"
+            else f"Hey {target.username},\n\nQuick ping from {crew_name}."
         )
-        what_missed = "Here's what you're missing:"
+        what_missed = "What's new since your last visit:"
         cta_label = "Open the Hub"
-        ics_hint = "Add the LAN to your calendar (.ics):"
-        signoff = f"— The {crew_name} crew"
+        ics_hint = "LAN page & calendar (.ics):"
+        signoff = f"See you soon,\n{crew_name}"
 
     plain_lines = [intro, ""]
     if clean_note:
-        plain_lines += [f"> {clean_note}", ""]
+        plain_lines += [clean_note, ""]
     plain_lines.append(what_missed)
     plain_lines += [f"- {h}" for h in highlights]
     if app_url:
@@ -342,51 +351,46 @@ def render_fomo_email(
     plain_lines += ["", signoff]
     plain_body = "\n".join(plain_lines)
 
-    # Dark Tron Legacy HTML email
+    # Lightweight personal-style HTML (avoids heavy dark-mode newsletter markup
+    # and CTA spam fingerprints on Gmail / Outlook / Orange).
     esc = html_lib.escape
     note_html = ""
     if clean_note:
         note_html = (
-            '<div style="border-left:3px solid #FF3D00;background:#1A1210;padding:12px 14px;'
-            'margin:16px 0;color:#F5F5F5;font-size:14px;line-height:1.5;">'
-            f"{esc(clean_note)}</div>"
+            '<p style="border-left:3px solid #FF3D00;padding:8px 12px;margin:14px 0;'
+            'background:#F9FAFB;color:#111827;font-size:14px;line-height:1.5;">'
+            f"{esc(clean_note)}</p>"
         )
     items_html = "".join(
-        '<li style="margin:8px 0;color:#E5E5E5;font-size:14px;line-height:1.5;">'
-        f'<span style="color:#FF3D00;font-weight:bold;">&#9656;</span> {esc(h)}</li>'
+        f'<li style="margin:6px 0;color:#1F2937;font-size:14px;line-height:1.5;">{esc(h)}</li>'
         for h in highlights
     )
     cta_html = ""
     if app_url:
         cta_html = (
-            '<div style="margin:24px 0 8px;">'
-            f'<a href="{esc(app_url)}" style="display:inline-block;background:#FF3D00;color:#0A0A0A;'
-            'font-family:monospace;font-weight:bold;text-transform:uppercase;letter-spacing:1.5px;'
-            f'text-decoration:none;padding:12px 22px;font-size:13px;">{esc(cta_label)}</a></div>'
+            '<p style="margin:18px 0 6px;font-size:14px;">'
+            f'<a href="{esc(app_url)}" style="color:#D93800;font-weight:600;text-decoration:underline;">'
+            f"{esc(cta_label)}</a></p>"
         )
         if ev:
             ev_url = f"{app_url}/events/{ev['id']}"
             cta_html += (
-                '<p style="margin:10px 0 0;font-size:12px;color:#A3A3A3;">'
-                f'{esc(ics_hint)} <a href="{esc(ev_url)}" style="color:#FF6B3D;">{esc(ev["title"])}</a></p>'
+                '<p style="margin:4px 0 0;font-size:13px;color:#4B5563;">'
+                f'{esc(ics_hint)} <a href="{esc(ev_url)}" style="color:#D93800;">{esc(ev["title"])}</a></p>'
             )
 
     intro_html = esc(intro).replace("\n\n", "<br><br>").replace("\n", "<br>")
+    signoff_html = esc(signoff).replace("\n", "<br>")
     html_body = (
-        '<!doctype html><html><body style="margin:0;padding:24px;background:#0A0A0A;'
-        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#F5F5F5;">'
-        '<div style="max-width:560px;margin:0 auto;background:#121212;border:1px solid #262626;'
-        'border-top:3px solid #FF3D00;padding:28px;">'
-        f'<div style="font-family:monospace;font-size:11px;letter-spacing:2px;text-transform:uppercase;'
-        f'color:#FF3D00;margin-bottom:12px;">// {esc(crew_name)}</div>'
-        f'<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#F5F5F5;">{intro_html}</p>'
+        '<!doctype html><html><body style="margin:0;padding:20px;background:#FFFFFF;'
+        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#111827;">'
+        '<div style="max-width:560px;">'
+        f'<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">{intro_html}</p>'
         f"{note_html}"
-        f'<p style="margin:18px 0 8px;font-family:monospace;font-size:11px;letter-spacing:1.5px;'
-        f'text-transform:uppercase;color:#A3A3A3;">{esc(what_missed)}</p>'
-        f'<ul style="list-style:none;padding:0;margin:0;">{items_html}</ul>'
+        f'<p style="margin:14px 0 6px;font-size:14px;font-weight:600;color:#111827;">{esc(what_missed)}</p>'
+        f'<ul style="margin:0 0 12px;padding-left:20px;">{items_html}</ul>'
         f"{cta_html}"
-        f'<p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #262626;'
-        f'font-size:12px;color:#737373;">{esc(signoff)}</p>'
+        f'<p style="margin:18px 0 0;font-size:13px;color:#6B7280;">{signoff_html}</p>'
         "</div></body></html>"
     )
 

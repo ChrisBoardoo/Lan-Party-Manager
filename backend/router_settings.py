@@ -54,6 +54,7 @@ ALLOWED_KEYS = {
     "minigames_enabled",
     "games_enabled",
     "craving_chat_enabled",
+    "craving_chat_welcome_enabled",
     "trophies_enabled",
     "lol_stats_enabled",
     "gametime_enabled",
@@ -229,6 +230,8 @@ def is_feature_enabled(db: Session, feature: str) -> bool:
         return get_setting(db, "merch_size_enabled") != "false"
     if feature == "craving_chat":
         return get_setting(db, "craving_chat_enabled") != "false"
+    if feature == "craving_chat_welcome":
+        return is_feature_enabled(db, "craving_chat") and get_setting(db, "craving_chat_welcome_enabled") == "true"
     if feature == "trophies":
         return get_setting(db, "trophies_enabled") == "true"
     if feature == "lol_stats":
@@ -524,6 +527,65 @@ def discord_test(
     if not send_discord_message(db, content):
         raise HTTPException(502, "Failed to post to Discord — check the webhook URL")
     return {"ok": True}
+
+
+class SmtpTestRequest(BaseModel):
+    to_address: Optional[str] = None
+
+
+@router.post("/smtp-test")
+def smtp_test(
+    data: SmtpTestRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Send a clean test email using the configured SMTP settings so an admin
+    can verify credentials and check deliverability (e.g. mail-tester.com)."""
+    import html as html_lib
+    from mailer import send_email
+
+    if not get_setting(db, "smtp_host"):
+        raise HTTPException(400, "SMTP host is not configured")
+
+    to_addr = (data.to_address or admin.email or "").strip()
+    if not to_addr or "@" not in to_addr or any(c.isspace() for c in to_addr) or len(to_addr) > 254:
+        raise HTTPException(400, "A valid recipient email address is required")
+
+    crew_name = (
+        get_setting(db, "crew_name")
+        or get_setting(db, "instance_name")
+        or "LAN Party Manager"
+    ).strip()
+    app_url = (get_setting(db, "app_base_url") or "").strip().rstrip("/")
+    subject = f"Test SMTP — {crew_name}"
+    plain = (
+        f"Bonjour {admin.username},\n\n"
+        f"Ceci est un email de test envoyé depuis {crew_name} pour vérifier la configuration SMTP "
+        f"et la délivrabilité (en-têtes RFC 5322, SPF/DKIM).\n"
+        + (f"\nInstance : {app_url}\n" if app_url else "")
+        + f"\nÀ bientôt,\n{crew_name}"
+    )
+    esc = html_lib.escape
+    html_body = (
+        '<!doctype html><html><body style="margin:0;padding:20px;background:#FFFFFF;'
+        'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#111827;">'
+        '<div style="max-width:560px;">'
+        f'<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Bonjour {esc(admin.username)},</p>'
+        f'<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">'
+        f'Ceci est un email de test envoyé depuis <strong>{esc(crew_name)}</strong> pour vérifier la '
+        f'configuration SMTP et la délivrabilité.</p>'
+        + (
+            f'<p style="margin:12px 0;font-size:14px;"><a href="{esc(app_url)}" '
+            f'style="color:#D93800;text-decoration:underline;">{esc(app_url)}</a></p>'
+            if app_url
+            else ""
+        )
+        + f'<p style="margin:16px 0 0;font-size:13px;color:#6B7280;">À bientôt,<br>{esc(crew_name)}</p>'
+        "</div></body></html>"
+    )
+    if not send_email(db, to_addr, subject, plain, html_body=html_body):
+        raise HTTPException(502, "Failed to send test email — check SMTP host, port, TLS and credentials")
+    return {"ok": True, "to": to_addr}
 
 
 _UPDATE_CHECK_CACHE: dict[str, object] = {"ts": 0.0, "data": None}

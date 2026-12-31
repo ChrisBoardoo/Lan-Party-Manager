@@ -103,6 +103,12 @@ def register(request: Request, data: UserCreate, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(user)
+    if not is_first:
+        try:
+            import router_chat
+            router_chat.post_welcome_message(db, user, event)
+        except Exception:
+            logger.exception("Auto-welcome message failed for user %s", user.id)
     return user
 
 
@@ -681,6 +687,12 @@ def _create_discord_user(
 
     db.commit()
     db.refresh(user)
+    if not is_first:
+        try:
+            import router_chat
+            router_chat.post_welcome_message(db, user, event)
+        except Exception:
+            logger.exception("Auto-welcome message failed for user %s", user.id)
     return user
 
 

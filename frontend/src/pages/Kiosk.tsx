@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import QRCode from 'react-qr-code'
 import { kioskApi } from '../lib/api'
 import type { KioskSummary, KioskMatch, KioskStanding, KioskChampion, KioskTrophy, KioskTrophyVote, KioskMedia, KioskServer, KioskMerchItem, KioskSoundEvent, KioskFlashEvent, KioskCheckinEvent, KioskFloorplan } from '../types'
@@ -46,6 +47,75 @@ const MAX_FLOATS = 6
 // A locked block time is wall-clock the organizer picked — show it literally.
 const hhmm = (iso: string) => iso.slice(11, 16)
 
+function parseIsoDayLocal(ymd: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd)
+  if (!m) return null
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0)
+}
+
+function localYmd(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function formatScheduledDay(
+  isoStart: string,
+  isoEnd: string,
+  serverTime: string,
+  eventStartDate: string | undefined,
+  eventEndDate: string | undefined,
+  lang: string,
+  t: (k: string, opts?: Record<string, unknown>) => string,
+): { label: string; dayTag: string | null; isToday: boolean; isLive: boolean } {
+  const blockYmd = isoStart.slice(0, 10)
+  const blockDate = parseIsoDayLocal(blockYmd)
+  const nowDate = new Date(serverTime)
+  const safeNow = Number.isNaN(nowDate.getTime()) ? new Date() : nowDate
+  const todayYmd = localYmd(safeNow)
+  const tomorrowDate = new Date(safeNow.getFullYear(), safeNow.getMonth(), safeNow.getDate() + 1, 12, 0, 0)
+  const tomorrowYmd = localYmd(tomorrowDate)
+
+  const isToday = blockYmd === todayYmd
+  const isTomorrow = blockYmd === tomorrowYmd
+
+  const nowHm = `${String(safeNow.getHours()).padStart(2, '0')}:${String(safeNow.getMinutes()).padStart(2, '0')}`
+  const startHm = hhmm(isoStart)
+  const endHm = hhmm(isoEnd)
+  const endYmd = isoEnd.slice(0, 10)
+  const isLive =
+    (isToday && nowHm >= startHm && (endYmd > blockYmd || nowHm < endHm))
+    || (endYmd === todayYmd && blockYmd < todayYmd && nowHm < endHm)
+
+  let dayTag: string | null = null
+  if (eventStartDate && eventEndDate && eventStartDate !== eventEndDate && blockDate) {
+    const startDate = parseIsoDayLocal(eventStartDate)
+    if (startDate) {
+      const diffDays = Math.round((blockDate.getTime() - startDate.getTime()) / 86_400_000)
+      if (diffDays >= 0 && diffDays < 30) {
+        dayTag = t('kiosk.dayNumber', { n: diffDays + 1 })
+      }
+    }
+  }
+
+  if (!blockDate) {
+    return { label: blockYmd, dayTag, isToday, isLive }
+  }
+
+  const locale = lang.startsWith('fr') ? 'fr-FR' : 'en-US'
+  const shortDay = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric' }).format(blockDate)
+  const fullShort = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(blockDate)
+
+  const label = isToday
+    ? `${t('kiosk.todayShort')} · ${shortDay}`
+    : isTomorrow
+      ? `${t('kiosk.tomorrowShort')} · ${shortDay}`
+      : fullShort
+
+  return { label, dayTag, isToday, isLive }
+}
+
 function useClock() {
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -86,6 +156,27 @@ export default function Kiosk() {
   const [audioEnabled, setAudioEnabled] = useState(false)
   const audioEnabledRef = useRef(false)
   audioEnabledRef.current = audioEnabled
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
+  )
+  const canFullscreen =
+    typeof document !== 'undefined' && typeof document.documentElement?.requestFullscreen === 'function'
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement))
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {})
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {})
+    }
+  }, [])
   // Trophy editions already on screen. Anything new is queued for a ceremony —
   // an admin revealing several in a row gets them one after the other.
   const seenTrophiesRef = useRef<Set<number> | null>(null)
@@ -432,6 +523,9 @@ export default function Kiosk() {
           if (!audioEnabled) unlockSoundboardAudio()
           setAudioEnabled((v) => !v)
         }}
+        canFullscreen={canFullscreen}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={toggleFullscreen}
       />
 
       <div
@@ -483,16 +577,21 @@ export default function Kiosk() {
       {summary.show_signature !== false && (
         <div
           data-testid="kiosk-signature"
-          className="fixed bottom-[1.8vh] right-[1.8vw] z-20 pointer-events-none flex items-center gap-2.5 bg-background/85 border border-border/60 px-2.5 py-1.5 opacity-80"
+          className="fixed bottom-[1.8vh] right-[1.8vw] z-20 pointer-events-none flex items-center gap-2.5 bg-background/85 border border-border/60 px-2.5 py-1.5 opacity-85"
         >
           <div className="bg-white p-1 shrink-0">
             <QRCode value="https://lanpartymanager.com" size={34} level="M" />
           </div>
-          <div className="font-mono-kiosk leading-tight">
-            <div className="text-[clamp(9px,0.75vw,13px)] font-bold tracking-wider text-foreground">
+          <div className="font-mono-kiosk leading-tight max-w-[22vw]">
+            {summary.crew_name && (
+              <div className="text-[clamp(9px,0.78vw,13px)] font-black tracking-wider text-accent truncate">
+                {summary.crew_name}
+              </div>
+            )}
+            <div className="text-[clamp(9px,0.75vw,13px)] font-bold tracking-wider text-foreground truncate">
               LAN PARTY MANAGER
             </div>
-            <div className="text-[clamp(8px,0.68vw,11px)] tracking-wider text-muted-foreground">
+            <div className="text-[clamp(8px,0.68vw,11px)] tracking-wider text-muted-foreground truncate">
               lanpartymanager.com
             </div>
           </div>
@@ -569,6 +668,9 @@ function KioskHeader({
   paused,
   onTogglePause,
   onToggleAudio,
+  canFullscreen,
+  isFullscreen,
+  onToggleFullscreen,
 }: {
   summary: KioskSummary
   live: number
@@ -576,6 +678,9 @@ function KioskHeader({
   paused: boolean
   onTogglePause: () => void
   onToggleAudio: () => void
+  canFullscreen: boolean
+  isFullscreen: boolean
+  onToggleFullscreen: () => void
 }) {
   const { t } = useTranslation()
   return (
@@ -613,6 +718,17 @@ function KioskHeader({
         >
           {audioEnabled ? `🔊 ${t('soundboard.kioskAudioOn')}` : `🔇 ${t('soundboard.kioskAudioOff')}`}
         </button>
+        {canFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            title={isFullscreen ? t('kiosk.fullscreenExit') : t('kiosk.fullscreenEnter')}
+            aria-label={isFullscreen ? t('kiosk.fullscreenExit') : t('kiosk.fullscreenEnter')}
+            className="px-2.5 py-1 border border-border bg-card/70 text-muted-foreground hover:text-foreground hover:border-foreground/50 text-[0.95vw] inline-flex items-center gap-1.5 transition-colors"
+          >
+            {isFullscreen ? <Minimize2 size={14} strokeWidth={1.75} /> : <Maximize2 size={14} strokeWidth={1.75} />}
+          </button>
+        )}
         <span className="flex items-center gap-2">
           <span className="w-[0.9vw] h-[0.9vw] bg-green-400 rounded-full kiosk-pulse" />
           {t('kiosk.online', { count: live })}
@@ -946,20 +1062,62 @@ function ArrivalsScene({ summary }: { summary: KioskSummary }) {
 }
 
 function UpNextScene({ summary }: { summary: KioskSummary }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   return (
-    <div className="w-full max-w-[70vw]">
+    <div className="w-full max-w-[78vw]">
       <div className="font-mono-kiosk text-accent text-[1.4vw] mb-[3vh] tracking-widest">{t('kiosk.scheduled')}</div>
       <div className="space-y-[2vh]">
-        {summary.up_next.map((b, i) => (
-          <div key={i} className="flex items-baseline gap-[2vw] border-b border-border pb-[1.6vh]">
-            <span className="font-mono-kiosk text-accent text-[2vw] tabular-nums">{hhmm(b.locked_start)}</span>
-            <span className="text-[2.6vw] font-black flex-1 truncate">{b.game}</span>
-            <span className="font-mono-kiosk text-muted-foreground text-[1.3vw] tabular-nums">
-              {hhmm(b.locked_start)}–{hhmm(b.locked_end)}
-            </span>
-          </div>
-        ))}
+        {summary.up_next.map((b, i) => {
+          const info = formatScheduledDay(
+            b.locked_start,
+            b.locked_end,
+            summary.server_time,
+            summary.event?.start_date,
+            summary.event?.end_date,
+            i18n.resolvedLanguage ?? i18n.language ?? 'en',
+            t,
+          )
+          return (
+            <div key={i} className="flex items-center gap-[1.8vw] border-b border-border pb-[1.6vh]">
+              <div className="flex items-center gap-[0.6vw] min-w-[15vw] flex-shrink-0">
+                {info.dayTag && (
+                  <span
+                    className={`font-mono-kiosk text-[1vw] px-[0.6vw] py-[0.35vh] border ${
+                      info.isToday
+                        ? 'border-accent bg-accent text-accent-foreground font-black'
+                        : 'border-border bg-muted/60 text-muted-foreground'
+                    }`}
+                  >
+                    {info.dayTag}
+                  </span>
+                )}
+                <span
+                  className={`font-mono-kiosk text-[1.15vw] px-[0.75vw] py-[0.35vh] border whitespace-nowrap ${
+                    info.isToday
+                      ? 'border-accent/60 bg-accent/15 text-accent font-bold'
+                      : 'border-border bg-card text-foreground/85'
+                  }`}
+                >
+                  {info.label}
+                </span>
+              </div>
+              <span className={`font-mono-kiosk text-[2vw] tabular-nums flex-shrink-0 ${info.isToday ? 'text-accent' : 'text-foreground/90'}`}>
+                {hhmm(b.locked_start)}
+              </span>
+              <div className="flex items-center gap-[1vw] flex-1 min-w-0">
+                <span className="text-[2.5vw] font-black truncate">{b.game}</span>
+                {info.isLive && (
+                  <span className="font-mono-kiosk text-[1vw] px-[0.6vw] py-[0.3vh] bg-accent text-accent-foreground font-black tracking-widest flex-shrink-0 kiosk-pulse">
+                    {t('kiosk.liveNow')}
+                  </span>
+                )}
+              </div>
+              <span className="font-mono-kiosk text-muted-foreground text-[1.3vw] tabular-nums flex-shrink-0">
+                {hhmm(b.locked_start)}–{hhmm(b.locked_end)}
+              </span>
+            </div>
+          )
+        })}
       </div>
     </div>
   )

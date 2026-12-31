@@ -75,10 +75,18 @@ export interface XpCrewEntry {
   title: string
 }
 
+export interface RecapChampionMember {
+  id: number
+  player_name: string
+  user_id: number | null
+  avatar_url: string | null
+}
+
 export interface RecapChampion {
   team_name: string
   color: string | null
   members: string[]
+  member_details?: RecapChampionMember[]
 }
 
 export interface RecapTournament {
@@ -160,6 +168,46 @@ export interface Recap {
 export interface RecapShare {
   event_id: number
   token: string | null
+}
+
+export interface AnnualWrappedEventBrief {
+  id: number
+  title: string
+  start_date: string
+  end_date: string
+  nights: number
+}
+
+export interface AnnualWrappedTopPlayer {
+  user_id: number
+  username: string
+  avatar_url: string | null
+  count: number
+}
+
+export interface AnnualWrapped {
+  year: number
+  available_years: number[]
+  crew_name?: string | null
+  crew_tagline?: string | null
+  show_signature?: boolean
+  member_count: number
+  lan_count: number
+  total_lan_nights: number
+  total_person_nights: number
+  events: AnnualWrappedEventBrief[]
+  tournaments_count: number
+  matches_completed: number
+  photos_count: number
+  videos_count: number
+  chat_messages_count: number
+  cards_pulled_count: number
+  trophies_revealed_count: number
+  top_winner: AnnualWrappedTopPlayer | null
+  top_chatter: AnnualWrappedTopPlayer | null
+  top_photographer: AnnualWrappedTopPlayer | null
+  highlight_media: MediaItem[]
+  generated_at: string
 }
 // ── Cards & boosters (backend/cards.py) ──────────────────────────────────────
 
@@ -278,7 +326,17 @@ export interface RecycleStatus {
 }
 
 /** Avatar frames (backend cosmetics.py): the Souvenir foils. */
-export type FrameKey = 'holo' | 'gold' | 'rainbow' | 'damascus' | 'chroma_tron'
+export type FrameKey =
+  | 'holo'
+  | 'orange_holo'
+  | 'cyan_holo'
+  | 'green_holo'
+  | 'red_holo'
+  | 'gold'
+  | 'nova_2027'
+  | 'rainbow'
+  | 'damascus'
+  | 'chroma_tron'
 /** A name colour, unlocked by owning a frame (cosmetics.NAME_COLORS, lib/nameColors.ts). */
 export type NameColorKey = 'gold' | 'coral' | 'rose' | 'lilac' | 'sky' | 'cyan' | 'mint' | 'lime'
 

@@ -660,3 +660,102 @@ def test_posting_a_message_wakes_open_websocket_waiters_immediately(client, admi
             router_chat._ws_waiters.discard(waiter)
     finally:
         loop.close()
+
+
+def test_whitespace_only_message_and_edit_are_rejected(client, admin):
+    """2026-12/P3-9: blank whitespace-only messages and edits are rejected (422)."""
+    _make_event(client, admin)
+    member = _member(client)
+    assert _post(client, member, "   \n\t  ").status_code == 422
+    msg = _post(client, member, "valid").json()
+    r = client.patch(f"/api/chat/messages/{msg['id']}", json={"content": "   "}, headers=auth_header(member))
+    assert r.status_code == 422
+
+
+def test_admin_can_delete_member_message_with_audit_log(client, admin, db):
+    """2026-12/P3-3: admin moderation delete removes the message and writes an AuditLog entry."""
+    _make_event(client, admin)
+    member = _member(client)
+    msg_id = _post(client, member, "oops bad image").json()["id"]
+    r = client.delete(f"/api/chat/messages/{msg_id}", headers=auth_header(admin))
+    assert r.status_code == 200
+    assert _thread(client, admin)["messages"] == []
+    audit = db.query(models.AuditLog).filter(models.AuditLog.action == "chat_message_deleted").first()
+    assert audit is not None and f"#{msg_id}" in (audit.details or "")
+
+
+def test_auto_welcome_message_opt_in_and_anti_flood_grouping(client, admin):
+    """Opt-in auto welcome posts on registration and collapses >3 joins in 5 min."""
+    router_chat.reset_welcome_burst_state()
+    event_id = _make_event(client, admin)
+    ev_resp = client.get(f"/api/events/{event_id}", headers=auth_header(admin))
+    invite = client.post(f"/api/events/{event_id}/invite", headers=auth_header(admin)).json()["code"]
+    start = ev_resp.json()["start_date"]
+    end = ev_resp.json()["end_date"]
+
+    def reg(name):
+        r = client.post(
+            "/api/auth/register",
+            json={
+                "username": name,
+                "email": f"{name}@example.com",
+                "password": "Password123!",
+                "invite_code": invite,
+                "arrival_date": start,
+                "departure_date": end,
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    # Default OFF: no welcome message posted.
+    reg("quietone")
+    assert _thread(client, admin)["messages"] == []
+
+    # Turn ON: first 3 arrivals get individual welcomes; 4th & 5th collapse into 1 grouped message.
+    client.put(
+        "/api/settings/craving_chat_welcome_enabled",
+        json={"value": "true"},
+        headers=auth_header(admin),
+    ).raise_for_status()
+    for name in ("newbie1", "newbie2", "newbie3", "newbie4", "newbie5"):
+        reg(name)
+
+    msgs = _thread(client, admin)["messages"]
+    assert len(msgs) == 4  # 3 individual + 1 collapsed burst message
+    assert "@newbie1" in msgs[0]["content"]
+    assert "@newbie2" in msgs[1]["content"]
+    assert "@newbie3" in msgs[2]["content"]
+    assert "@newbie4" in msgs[3]["content"] and "@newbie5" in msgs[3]["content"]
+    router_chat.reset_welcome_burst_state()
+
+
+def test_poll_question_cannot_be_edited_after_a_vote(client, admin):
+    """2026-12/P3-5: once a member has voted on a poll, editing its question is refused (400)."""
+    _make_event(client, admin)
+    member, voter = _member(client), _member(client, "voter")
+    poll = _post(client, member, "Pizza ce soir ?", poll_options=["Oui", "Non"]).json()
+    # Before any vote: typo fix is allowed.
+    ok_edit = client.patch(
+        f"/api/chat/messages/{poll['id']}", json={"content": "Pizza ce soir ?"}, headers=auth_header(member)
+    )
+    assert ok_edit.status_code == 200
+    # After a vote: question is locked.
+    opt_id = poll["poll"]["options"][0]["id"]
+    assert client.post(
+        f"/api/chat/messages/{poll['id']}/vote", json={"option_id": opt_id}, headers=auth_header(voter)
+    ).status_code == 200
+    blocked = client.patch(
+        f"/api/chat/messages/{poll['id']}", json={"content": "Qui paie la tournée ?"}, headers=auth_header(member)
+    )
+    assert blocked.status_code == 400
+
+
+def test_mention_notifications_are_throttled_per_pair(client, admin, db):
+    """2026-12/P3-2: repeated @mentions from the same sender within 10 min emit only 1 notification."""
+    _make_event(client, admin)
+    sender, target = _member(client, "pinger"), _member(client, "victim")
+    assert _post(client, sender, "yo @victim 1").status_code == 201
+    assert _post(client, sender, "yo @victim 2").status_code == 201
+    assert _post(client, sender, "yo @victim 3").status_code == 201
+    notifs = db.query(models.ActivityLog).filter(models.ActivityLog.action == "chat_mention").all()
+    assert len(notifs) == 1

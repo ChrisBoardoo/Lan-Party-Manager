@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, CheckCircle2, Send } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Mail, Send } from 'lucide-react'
+import { useAuth } from '../../contexts/AuthContext'
 import { settingsApi } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/apiError'
 import type { AppSetting } from '../../types'
 import Button from '../../components/ui/Button'
 import ExternalLinkButton from '../../components/ui/ExternalLink'
@@ -45,6 +47,62 @@ function DiscordTest({ hasWebhook }: { hasWebhook: boolean }) {
           </span>
         )}
       </div>
+    </div>
+  )
+}
+
+function SmtpTest({ hasHost }: { hasHost: boolean }) {
+  const { t } = useTranslation()
+  const { user } = useAuth()
+  const [recipient, setRecipient] = useState(user?.email ?? '')
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
+
+  const run = async () => {
+    setBusy(true)
+    setResult(null)
+    try {
+      const res = await settingsApi.testSmtp(recipient.trim() || undefined)
+      setResult({ ok: true, message: t('settings.smtpTestSent', { to: res.to }) })
+    } catch (e) {
+      setResult({ ok: false, message: apiErrorMessage(e, t) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-4 border border-border bg-card p-4">
+      <p className="font-mono-label text-foreground mb-1">{t('settings.smtpTestLabel')}</p>
+      <p className="text-xs text-muted-foreground mb-3">
+        {hasHost ? t('settings.smtpTestDesc') : t('settings.smtpTestNoHost')}
+      </p>
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+        <input
+          type="email"
+          value={recipient}
+          onChange={(e) => setRecipient(e.target.value)}
+          placeholder={user?.email || 'test@example.com'}
+          disabled={!hasHost || busy}
+          aria-label={t('settings.smtpTestRecipient')}
+          className="h-9 px-3 bg-input border border-border text-sm text-foreground flex-1 min-w-0 focus:border-accent outline-none disabled:opacity-50"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          className="w-full sm:w-auto justify-center"
+          disabled={!hasHost || busy || !recipient.trim()}
+          onClick={run}
+        >
+          <Mail size={12} /> {busy ? t('settings.smtpTesting') : t('settings.smtpTestButton')}
+        </Button>
+      </div>
+      {result && (
+        <p className={`mt-2.5 flex items-center gap-1.5 font-mono-label text-[10px] ${result.ok ? 'text-green-400' : 'text-red-400'}`}>
+          {result.ok ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+          <span>{result.message}</span>
+        </p>
+      )}
     </div>
   )
 }
@@ -220,6 +278,7 @@ export default function IntegrationsTab({
         <div className="border border-border bg-card">
           {loading ? <div className="p-8 text-center"><p className="font-mono-label text-muted-foreground animate-pulse">{t('common.loading')}</p></div> : renderRows(EMAIL_META)}
         </div>
+        {!loading && <SmtpTest hasHost={!!settings.find((s) => s.key === 'smtp_host')?.value} />}
       </section>
     </>
   )

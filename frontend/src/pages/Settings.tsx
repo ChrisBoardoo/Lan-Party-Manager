@@ -17,7 +17,7 @@ import LanTab from './settings/LanTab'
 import IntegrationsTab from './settings/IntegrationsTab'
 import SystemTab from './settings/SystemTab'
 
-const IMAGE_TAG = ':1.9.1'
+const IMAGE_TAG = ':1.9.2'
 
 export default function Settings() {
   const { user } = useAuth()

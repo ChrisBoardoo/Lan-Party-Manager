@@ -268,6 +268,14 @@ class ChatMessageCreate(BaseModel):
         None, ge=CHAT_POLL_MIN_DURATION_MINUTES, le=CHAT_POLL_MAX_DURATION_MINUTES,
     )
 
+    @field_validator("content")
+    @classmethod
+    def _check_content(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Message content cannot be blank")
+        return cleaned
+
     @field_validator("poll_options")
     @classmethod
     def _check_poll(cls, v: Optional[List[str]]) -> Optional[List[str]]:
@@ -289,6 +297,14 @@ class ChatVoteIn(BaseModel):
 
 class ChatMessageUpdate(BaseModel):
     content: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def _check_content(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Message content cannot be blank")
+        return cleaned
 
 
 class ChatReactionIn(BaseModel):

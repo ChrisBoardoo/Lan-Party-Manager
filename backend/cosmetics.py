@@ -30,10 +30,20 @@ from sqlalchemy.orm import Session
 from models import User, UserCosmetic
 from router_settings import is_feature_enabled
 
-# The price of each frame, in spendable XP, cheapest first (CrossWax: "entre
-# 200 et 300" for the core trio + "damascus" prestige tier in 1.8.0-rc3 +
-# "chroma_tron" signature tier in 1.9.0-rc1).
-FRAMES = {"holo": 200, "gold": 250, "rainbow": 300, "damascus": 400, "chroma_tron": 500}
+# The price of each frame, in spendable XP (Row 1: Holo collection 200-220 XP;
+# Row 2: Prestige & Signature editions 250-500 XP — 2x5 grid on desktop).
+FRAMES = {
+    "holo": 200,
+    "orange_holo": 220,
+    "cyan_holo": 220,
+    "green_holo": 220,
+    "red_holo": 220,
+    "gold": 250,
+    "nova_2027": 270,
+    "rainbow": 300,
+    "damascus": 400,
+    "chroma_tron": 500,
+}
 _PREFIX = "frame_"
 # The name colours a frame owner picks from. Only the keys live here; the
 # shades are the front's (frontend/src/lib/nameColors.ts, each checked readable

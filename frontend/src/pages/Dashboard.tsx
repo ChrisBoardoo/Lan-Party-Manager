@@ -32,10 +32,11 @@ import XpLeaderboard from '../components/xp/XpLeaderboard'
 import { ReactionBar } from '../components/MediaReactions'
 import HubLayoutEditor from '../components/hub/HubLayoutEditor'
 import { DEFAULT_HUB_LAYOUT, hubSections, isDefaultHubLayout, mergeHubLayout, readCachedHubLayout, writeCachedHubLayout } from '../lib/hubLayout'
-import { ChefHat, Trophy, DollarSign, User as UserIcon, ArrowRight, Medal, Activity, ImageIcon, Play, UserX, UserCheck, Gamepad2, Download, CalendarDays, MessageCircle, ChevronDown, ChevronUp, LayoutGrid, Zap, Plus } from 'lucide-react'
+import { ChefHat, Trophy, DollarSign, User as UserIcon, ArrowRight, Medal, Activity, ImageIcon, Play, UserX, UserCheck, Gamepad2, Download, CalendarDays, MessageCircle, ChevronDown, ChevronUp, LayoutGrid, Zap, Plus, Sparkles } from 'lucide-react'
 import { formatMiniGameScore } from '../components/MiniGames'
 import { buildCsv, csvFormatFor, downloadCsv } from '../lib/csv'
 import { FramedAvatar } from '../components/ui/Framed'
+import { rankHallOfFame } from '../lib/hallOfFame'
 import { parseAchievementEvent } from '../components/achievements/AchievementToast'
 import LiveLanBanner from '../components/hub/LiveLanBanner'
 import HubMomentumCard from '../components/hub/HubMomentumCard'
@@ -44,6 +45,8 @@ import HubMediaSlideshow from '../components/hub/HubMediaSlideshow'
 import WeeklyChallengeCard from '../components/hub/WeeklyChallengeCard'
 import HypeTimelineBanner from '../components/hub/HypeTimelineBanner'
 import FlashLanModal from '../components/media/FlashLanModal'
+import NewYearBanner from '../components/hub/NewYearBanner'
+import AnnualWrappedModal, { defaultWrappedYear } from '../components/recap/AnnualWrappedModal'
 import { LIVE_STATUS_BY_ID } from '../lib/liveStatus'
 
 const ACTIVITY_PREVIEW_COUNT = 6
@@ -110,6 +113,7 @@ export default function Dashboard() {
   const [hallOfFame, setHallOfFame] = useState<HallOfFameEntry[]>([])
   const [recentMedia, setRecentMedia] = useState<MediaItem[]>([])
   const [viewer, setViewer] = useState<{ items: MediaItem[]; index: number } | null>(null)
+  const [annualWrappedYear, setAnnualWrappedYear] = useState<number | null>(null)
   const [reactingActivityId, setReactingActivityId] = useState<number | null>(null)
   const [activityExpanded, setActivityExpanded] = useState(false)
   // The Hub is where people land between two LANs, which is exactly when a mini-game
@@ -718,15 +722,22 @@ export default function Dashboard() {
               <h2 className="text-lg font-black tracking-tight text-foreground">{t('dashboard.hallOfFame')}</h2>
             </div>
             <div className={zone === 'side' ? 'border border-border bg-card' : 'grid grid-cols-1 sm:grid-cols-2 gap-px bg-border border border-border'}>
-              {hallOfFame.map((entry, idx) => (
-                <div
+              {rankHallOfFame(hallOfFame).map((entry) => (
+                <Link
                   key={entry.user_id}
-                  className={`flex items-center gap-3 px-4 py-3 bg-card ${zone === 'side' ? 'border-b border-border last:border-0' : ''}`}
+                  to={`/players/${entry.user_id}`}
+                  className={`group flex items-center gap-3 px-4 py-3 bg-card hover:bg-muted/30 transition-colors ${zone === 'side' ? 'border-b border-border last:border-0' : ''}`}
                 >
                   <span className={`font-mono font-black text-sm w-5 text-center ${
-                    idx === 0 ? 'text-yellow-400' : idx === 1 ? 'text-gray-400' : idx === 2 ? 'text-orange-400' : 'text-muted-foreground'
+                    entry.medalTone === 'gold'
+                      ? 'text-yellow-400'
+                      : entry.medalTone === 'silver'
+                        ? 'text-gray-400'
+                        : entry.medalTone === 'bronze'
+                          ? 'text-orange-400'
+                          : 'text-muted-foreground'
                   }`}>
-                    {idx + 1}
+                    {entry.rank}
                   </span>
                   <FramedAvatar userId={entry.user_id} keepSpace>
                   <div className="w-8 h-8 bg-muted border border-border overflow-hidden flex-shrink-0">
@@ -742,13 +753,13 @@ export default function Dashboard() {
                   </div>
                   </FramedAvatar>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-foreground truncate">{entry.username}</p>
+                    <p className="text-sm font-bold text-foreground group-hover:text-accent transition-colors truncate">{entry.username}</p>
                     <p className="font-mono-label text-muted-foreground text-[10px]">
                       {t('dashboard.hofLine', { wins: entry.wins, count: entry.participations })}
                     </p>
                   </div>
-                  {idx === 0 && <Trophy size={12} className="text-yellow-400 flex-shrink-0" />}
-                </div>
+                  {entry.isLeader && <Trophy size={14} className="text-yellow-400 flex-shrink-0" aria-hidden="true" />}
+                </Link>
               ))}
             </div>
           </div>
@@ -900,20 +911,34 @@ export default function Dashboard() {
             </p>
           </div>
         </div>
-        {/* Customize: wide screens only — below lg the Hub is a single column
-            (it keeps the standard layout there). */}
-        {!draft && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
           <Button
-            variant="ghost"
+            type="button"
+            variant="outline"
             size="sm"
-            className="hidden lg:inline-flex"
-            onClick={() => setDraft(layout.map((b) => ({ ...b })))}
-            title={t('hubLayout.customizeTitle')}
+            className="w-full sm:w-auto border-amber-400/50 text-amber-300 hover:border-amber-400 hover:bg-amber-400/10"
+            onClick={() => setAnnualWrappedYear(defaultWrappedYear())}
           >
-            <LayoutGrid size={14} strokeWidth={1.5} /> {t('hubLayout.customize')}
+            <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+            {t('annualWrapped.hubButton', { year: defaultWrappedYear() })}
           </Button>
-        )}
+          {/* Customize: wide screens only — below lg the Hub is a single column
+              (it keeps the standard layout there). */}
+          {!draft && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hidden lg:inline-flex"
+              onClick={() => setDraft(layout.map((b) => ({ ...b })))}
+              title={t('hubLayout.customizeTitle')}
+            >
+              <LayoutGrid size={14} strokeWidth={1.5} /> {t('hubLayout.customize')}
+            </Button>
+          )}
+        </div>
       </div>
+
+      <NewYearBanner onOpenWrapped={(y) => setAnnualWrappedYear(y)} />
 
       {/* Live LAN tactical banner (when active) or upcoming event countdown */}
       {nextEvent && (() => {
@@ -1077,6 +1102,12 @@ export default function Dashboard() {
           eventId={nextEvent?.id}
           onClose={() => setFlashLanOpen(false)}
           onUploaded={(item) => setRecentMedia((prev) => [item, ...prev].slice(0, RECENT_MEDIA_COUNT))}
+        />
+      )}
+      {annualWrappedYear !== null && (
+        <AnnualWrappedModal
+          initialYear={annualWrappedYear}
+          onClose={() => setAnnualWrappedYear(null)}
         />
       )}
     </main>
